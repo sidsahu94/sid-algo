@@ -1,0 +1,19 @@
+{
+  "name": "@trading-platform/backend",
+  "version": "1.0.0",
+  "description": "Backend API, data ingestion pipeline, WebSocket gateway, and market providers",
+  "main": "src/server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@trading-platform/shared": "1.0.0",
+    "@trading-platform/engine": "1.0.0",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "ws": "^8.17.0"
+  }
+}

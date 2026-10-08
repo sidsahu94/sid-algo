@@ -1,0 +1,209 @@
+/**
+ * Binance Market Data Provider (Crypto Spot)
+ * Streams real-time klines and trades; backfills via public REST.
+ */
+
+import WebSocket from 'ws';
+import { MarketDataProvider } from './MarketDataProvider.js';
+import { getSymbolSpec } from '@trading-platform/shared';
+
+const TIMEFRAME_MAP = {
+  '1m': '1m',
+  '5m': '5m',
+  '15m': '15m',
+  '30m': '30m',
+  '1H': '1h',
+  '4H': '4h',
+  '1D': '1d',
+  '1W': '1w'
+};
+
+export class BinanceProvider extends MarketDataProvider {
+  constructor() {
+    super('binance-spot', 'Binance Spot Live');
+    this.ws = null;
+    this.subscribedStreams = new Set();
+    this.reconnectAttempts = 0;
+    this.isClosing = false;
+    this.subscribers = new Set();
+  }
+
+  capabilities() {
+    return {
+      id: this.id,
+      assetClasses: ['CRYPTO'],
+      timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      realtime: true,
+      delayMinutes: 0,
+      volumeType: 'real',
+      hasBidAsk: true,
+      hasTrades: true,
+      streaming: 'ws',
+      maxHistoryBars: 1000,
+      rateLimit: { requests: 1200, perMs: 60000 },
+      symbolMap: {
+        'BTCUSDT': 'BTCUSDT',
+        'ETHUSDT': 'ETHUSDT'
+      }
+    };
+  }
+
+  async getServerTime() {
+    try {
+      const res = await fetch('https://api.binance.com/api/v3/time');
+      const data = await res.json();
+      return data.serverTime || Date.now();
+    } catch {
+      return Date.now();
+    }
+  }
+
+  async healthCheck() {
+    const start = Date.now();
+    try {
+      const res = await fetch('https://api.binance.com/api/v3/ping');
+      if (res.ok) {
+        return { healthy: true, latencyMs: Date.now() - start };
+      }
+      return { healthy: false, latencyMs: Date.now() - start, error: `HTTP ${res.status}` };
+    } catch (err) {
+      return { healthy: false, latencyMs: Date.now() - start, error: err.message };
+    }
+  }
+
+  async getHistoricalCandles({ symbol, timeframe = '1m', limit = 500 }) {
+    const tf = TIMEFRAME_MAP[timeframe] || '1m';
+    const sym = symbol.toUpperCase().replace(/[/_-]/g, '');
+    const url = `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`;
+
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`Binance REST klines returned status ${res.status}`);
+      }
+      const raw = await res.json();
+      const spec = getSymbolSpec(symbol);
+
+      return raw.map(bar => ({
+        symbol,
+        timeframe,
+        timestamp: Number(bar[0]),
+        closeTime: Number(bar[6]),
+        open: Number(bar[1]),
+        high: Number(bar[2]),
+        low: Number(bar[3]),
+        close: Number(bar[4]),
+        volume: Number(bar[5]),
+        tickCount: Number(bar[8]),
+        feed: this.id,
+        priceSide: 'mid',
+        volumeType: 'REAL',
+        state: 'CLOSED'
+      }));
+    } catch (err) {
+      console.warn(`[BinanceProvider] REST fetch error for ${symbol}:`, err.message);
+      return [];
+    }
+  }
+
+  subscribe({ symbols = ['BTCUSDT'], onData, onError }) {
+    this.subscribers.add(onData);
+
+    const streams = [];
+    for (const s of symbols) {
+      const lower = s.toLowerCase().replace(/[/_-]/g, '');
+      streams.push(`${lower}@kline_1m`);
+      streams.push(`${lower}@miniTicker`);
+    }
+
+    this._connectWs(streams, onError);
+
+    return () => {
+      this.subscribers.delete(onData);
+      if (this.subscribers.size === 0 && this.ws) {
+        this.isClosing = true;
+        this.ws.close();
+      }
+    };
+  }
+
+  _connectWs(streams, onError) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
+
+    const streamParam = streams.join('/');
+    const url = `wss://stream.binance.com:9443/stream?streams=${streamParam}`;
+
+    try {
+      this.ws = new WebSocket(url);
+
+      this.ws.on('open', () => {
+        this.reconnectAttempts = 0;
+        console.log(`[BinanceProvider] WebSocket connected to stream: ${streams.length} feeds`);
+      });
+
+      this.ws.on('message', (data) => {
+        try {
+          const msg = JSON.parse(data.toString());
+          if (msg.stream && msg.data) {
+            this._handleStreamMessage(msg.data);
+          }
+        } catch (err) {
+          if (onError) onError(err);
+        }
+      });
+
+      this.ws.on('error', (err) => {
+        console.warn('[BinanceProvider] WS error:', err.message);
+        if (onError) onError(err);
+      });
+
+      this.ws.on('close', () => {
+        if (!this.isClosing) {
+          const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts++), 30000) + (Math.random() * 500);
+          console.log(`[BinanceProvider] Disconnected. Reconnecting in ${Math.round(delay)}ms...`);
+          setTimeout(() => this._connectWs(streams, onError), delay);
+        }
+      });
+    } catch (err) {
+      console.warn('[BinanceProvider] Failed to initiate WS:', err.message);
+    }
+  }
+
+  _handleStreamMessage(data) {
+    if (data.e === 'kline') {
+      const k = data.k;
+      const event = {
+        type: 'candle',
+        symbol: data.s,
+        timeframe: '1m',
+        timestamp: k.t,
+        closeTime: k.T,
+        open: Number(k.o),
+        high: Number(k.h),
+        low: Number(k.l),
+        close: Number(k.c),
+        volume: Number(k.v),
+        tickCount: k.n,
+        state: k.x ? 'CLOSED' : 'FORMING',
+        feed: this.id,
+        priceSide: 'mid',
+        volumeType: 'REAL'
+      };
+
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    } else if (data.e === '24hrMiniTicker') {
+      const event = {
+        type: 'tick',
+        symbol: data.s,
+        price: Number(data.c),
+        timestamp: data.E,
+        feed: this.id
+      };
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    }
+  }
+}

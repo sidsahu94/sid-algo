@@ -1,0 +1,19 @@
+{
+  "name": "trading-platform-monorepo",
+  "version": "1.0.0",
+  "description": "Advanced Live-Market Trading Research, Analysis & Journal Platform",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "verify": "node scripts/verify.js",
+    "test": "node --test packages/shared/test/*.test.js packages/engine/test/*.test.js",
+    "start": "node backend/src/server.js",
+    "dev:backend": "node backend/src/server.js"
+  },
+  "devDependencies": {}
+}
