@@ -36,3 +36,9 @@ export * from './volume/Volume.js';
 export * from './confluence/Confluence.js';
 export * from './signals/SignalEngine.js';
 export * from './risk/RiskEngine.js';
+
+export * from './replay/ReplayEngine.js';
+export * from './backtest/Metrics.js';
+export * from './backtest/BacktestEngine.js';
+export * from './backtest/MonteCarlo.js';
+export * from './backtest/ConceptEdgeLab.js';
