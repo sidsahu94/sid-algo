@@ -19,3 +19,12 @@ export * from './structure/BOS.js';
 export * from './structure/CHoCH.js';
 export * from './structure/SupportResistance.js';
 export * from './structure/Breakout.js';
+
+export * from './liquidity/Liquidity.js';
+export * from './liquidity/Sweeps.js';
+
+export * from './smc/OrderBlocks.js';
+export * from './smc/FVG.js';
+export * from './smc/PremiumDiscount.js';
+export * from './smc/Killzones.js';
+export * from './smc/PowerOfThree.js';
