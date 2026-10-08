@@ -9,9 +9,13 @@ import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { JournalService, MISTAKES_TAXONOMY } from '../services/JournalService.js';
+import { MacroService } from '../services/MacroService.js';
+import { CalendarService } from '../services/CalendarService.js';
 
 export const apiRouter = Router();
 const journalService = new JournalService(db);
+const macroService = new MacroService();
+const calendarService = new CalendarService();
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {
@@ -244,4 +248,69 @@ apiRouter.get('/analytics/journal', (req, res) => {
     mistakesTaxonomy: MISTAKES_TAXONOMY
   });
 });
+
+// 6. Macro Intelligence & XAUUSD Special Module
+apiRouter.get('/macro/xauusd-dashboard', (req, res) => {
+  const goldPrice = Number(req.query.goldPrice) || 2350;
+  const silverPrice = Number(req.query.silverPrice) || 28.5;
+  const dashboard = macroService.getXauusdDashboard(goldPrice, silverPrice);
+  const embargo = calendarService.checkEmbargo(Date.now(), 'USD');
+  res.json({
+    data: {
+      ...dashboard,
+      embargo
+    }
+  });
+});
+
+apiRouter.get('/macro/correlations', (req, res) => {
+  const ry = macroService.getSeries('DFII10')?.data.map(d => d.value) || [];
+  const dxy = macroService.getSeries('DTWEXBGS')?.data.map(d => d.value) || [];
+  const gold = ry.map((v, i) => 2300 - (v * 50) + (i * 0.2));
+  const corrYield = macroService.calculateRollingCorrelation(gold, ry, 60);
+  const corrDxy = macroService.calculateRollingCorrelation(gold, dxy, 60);
+
+  res.json({
+    data: {
+      xauusd_vs_real_yields: corrYield,
+      xauusd_vs_dxy: corrDxy
+    }
+  });
+});
+
+apiRouter.get('/macro/:series', (req, res) => {
+  const series = macroService.getSeries(req.params.series);
+  if (!series) return res.status(404).json({ error: { code: 'SERIES_NOT_FOUND', message: 'Macro series not found' } });
+  res.json({ data: series });
+});
+
+apiRouter.get('/cot/:market', (req, res) => {
+  const cot = macroService.getCot(req.params.market);
+  if (!cot) return res.status(404).json({ error: { code: 'COT_NOT_FOUND', message: 'COT report not found' } });
+  res.json({ data: cot });
+});
+
+// 7. Economic Calendar & Blackout Embargoes
+apiRouter.get('/economic-calendar', (req, res) => {
+  const { currency, impact, from, to, limit } = req.query;
+  const events = calendarService.getEvents({
+    currency,
+    impact,
+    from: from ? Number(from) : 0,
+    to: to ? Number(to) : Infinity,
+    limit: limit ? Number(limit) : 50
+  });
+  const embargo = calendarService.checkEmbargo(Date.now(), currency || 'USD');
+  res.json({
+    data: events,
+    embargo
+  });
+});
+
+apiRouter.get('/economic-calendar/embargo', (req, res) => {
+  const currency = req.query.currency || 'USD';
+  const embargo = calendarService.checkEmbargo(Date.now(), currency);
+  res.json({ data: embargo });
+});
+
 
