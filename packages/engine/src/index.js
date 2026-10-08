@@ -42,3 +42,4 @@ export * from './backtest/Metrics.js';
 export * from './backtest/BacktestEngine.js';
 export * from './backtest/MonteCarlo.js';
 export * from './backtest/ConceptEdgeLab.js';
+export * from './backtest/DriftDetector.js';

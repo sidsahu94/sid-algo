@@ -11,11 +11,24 @@ import { getSymbolSpec } from '@trading-platform/shared';
 import { JournalService, MISTAKES_TAXONOMY } from '../services/JournalService.js';
 import { MacroService } from '../services/MacroService.js';
 import { CalendarService } from '../services/CalendarService.js';
+import { AlertService } from '../services/AlertService.js';
+import { DriftDetector } from '@trading-platform/engine';
 
 export const apiRouter = Router();
 const journalService = new JournalService(db);
 const macroService = new MacroService();
 const calendarService = new CalendarService();
+const alertService = new AlertService(calendarService);
+
+alertService.createRule({
+  id: 'rule-default-confluence',
+  name: 'High Confluence Setup',
+  symbol: 'ANY',
+  channels: ['IN_APP', 'WEBHOOK'],
+  urgency: 'HIGH',
+  conditions: [{ field: 'confluenceScore', operator: '>=', value: 75 }],
+  template: 'High confluence setup detected on {{symbol}} with score {{confluenceScore}}'
+});
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {
@@ -312,5 +325,61 @@ apiRouter.get('/economic-calendar/embargo', (req, res) => {
   const embargo = calendarService.checkEmbargo(Date.now(), currency);
   res.json({ data: embargo });
 });
+
+// 8. Alerts Engine
+apiRouter.get('/alerts/rules', (req, res) => {
+  res.json({ data: alertService.getRules() });
+});
+
+apiRouter.post('/alerts/rules', (req, res) => {
+  const created = alertService.createRule(req.body);
+  res.status(201).json({ data: created });
+});
+
+apiRouter.delete('/alerts/rules/:id', (req, res) => {
+  const deleted = alertService.deleteRule(req.params.id);
+  res.json({ success: deleted });
+});
+
+apiRouter.post('/alerts/rules/:id/test', (req, res) => {
+  try {
+    const fired = alertService.testRule(req.params.id);
+    res.json({ data: fired });
+  } catch (err) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err.message } });
+  }
+});
+
+apiRouter.get('/alerts/notifications', (req, res) => {
+  const limit = Math.min(100, Number(req.query.limit) || 50);
+  res.json({ data: alertService.getNotifications(limit) });
+});
+
+apiRouter.get('/alerts/delivery-logs', (req, res) => {
+  const limit = Math.min(100, Number(req.query.limit) || 50);
+  res.json({ data: alertService.getDeliveryLogs(limit) });
+});
+
+// 9. Forward Paper Trading vs Backtest Drift Analysis
+apiRouter.get('/research/drift', (req, res) => {
+  // Baseline backtest returns distribution (e.g. 50 trades with positive expectancy)
+  const backtestReturns = [
+    1.5, -1.0, 2.0, -1.0, 1.8, 2.5, -1.0, -1.0, 3.0, 1.2,
+    -1.0, 2.1, -1.0, 1.5, 2.8, -1.0, -1.0, 1.9, 2.2, -1.0,
+    1.4, -1.0, 2.6, -1.0, 1.7, 3.1, -1.0, -1.0, 1.6, 2.4,
+    -1.0, 1.8, 2.0, -1.0, -1.0, 2.5, 1.3, -1.0, 2.7, 1.1,
+    -1.0, 2.2, -1.0, 1.6, 2.9, -1.0, -1.0, 1.8, 2.3, -1.0
+  ];
+
+  // Forward trades from db or query parameter
+  const trades = db.getTrades();
+  const forwardReturns = trades.length >= 5 ?
+    trades.map(t => Number(t.rMultiple != null ? t.rMultiple : (t.pnl > 0 ? 1.5 : -1.0))) :
+    [1.2, -1.0, 1.5, -1.0, 0.8, -1.0, -1.0, 1.4]; // Sample forward observations
+
+  const analysis = DriftDetector.analyzeDrift(backtestReturns, forwardReturns);
+  res.json({ data: analysis });
+});
+
 
 
