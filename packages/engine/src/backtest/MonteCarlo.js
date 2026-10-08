@@ -67,3 +67,17 @@ export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) 
     riskOfRuinPct: Number(((ruinCount / iterations) * 100).toFixed(2))
   };
 }
+
+export const MonteCarloSimulator = {
+  runSimulation(trades, options = {}) {
+    const formattedTrades = trades.map(t => (typeof t === 'number' ? { pnl: t * 100 } : t));
+    const result = runMonteCarlo(formattedTrades, options.initialCapital || 10000, options.iterations || 1000);
+    return {
+      iterations: result.iterations,
+      riskOfRuin: result.riskOfRuinPct,
+      medianMaxDrawdown: result.drawdownPercentiles.p50,
+      percentile95MaxDrawdown: result.drawdownPercentiles.p95
+    };
+  }
+};
+

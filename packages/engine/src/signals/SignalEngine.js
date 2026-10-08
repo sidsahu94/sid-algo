@@ -4,7 +4,7 @@
  * Implements Hard Vetoes, State Machine with Hysteresis, and SHA-256 Hash Chaining.
  */
 
-import crypto from 'node:crypto';
+import { sha256 } from './sha256.js';
 import { evaluateConfluence } from '../confluence/Confluence.js';
 
 export class SignalEngine {
@@ -114,7 +114,7 @@ export class SignalEngine {
 
     // Cryptographic hash chaining (SHA-256)
     const transitionStr = `${this.seq}:${signalData.symbol}:${signalData.timeframe}:${fromState}->${signalData.state}:${signalData.barCloseTime}:${this.previousLedgerHash}`;
-    const eventHash = crypto.createHash('sha256').update(transitionStr).digest('hex');
+    const eventHash = sha256(transitionStr);
     this.previousLedgerHash = eventHash;
 
     return {
