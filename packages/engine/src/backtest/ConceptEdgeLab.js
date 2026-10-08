@@ -116,3 +116,9 @@ function normalCDF(x) {
   const prob = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
   return x > 0 ? 1 - prob : prob;
 }
+
+export const ConceptEdgeLab = {
+  runEventStudy,
+  evaluateConceptEdge: runEventStudy
+};
+

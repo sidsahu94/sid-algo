@@ -13,12 +13,14 @@ import { MacroService } from '../services/MacroService.js';
 import { CalendarService } from '../services/CalendarService.js';
 import { AlertService } from '../services/AlertService.js';
 import { DriftDetector } from '@trading-platform/engine';
+import { AiService } from '../services/AiService.js';
 
 export const apiRouter = Router();
 const journalService = new JournalService(db);
 const macroService = new MacroService();
 const calendarService = new CalendarService();
 const alertService = new AlertService(calendarService);
+const aiService = new AiService({ db, macroService, calendarService, alertService });
 
 alertService.createRule({
   id: 'rule-default-confluence',
@@ -380,6 +382,44 @@ apiRouter.get('/research/drift', (req, res) => {
   const analysis = DriftDetector.analyzeDrift(backtestReturns, forwardReturns);
   res.json({ data: analysis });
 });
+
+// 10. Grounded AI Layer
+apiRouter.post('/ai/challenge-setup', (req, res) => {
+  try {
+    const analysis = aiService.challengeSetup(req.body);
+    res.json({ data: analysis });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'INVALID_SETUP', message: err.message } });
+  }
+});
+
+apiRouter.post('/ai/explain-signal', (req, res) => {
+  try {
+    const explanation = aiService.explainSignal(req.body);
+    res.json({ data: explanation });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'EXPLANATION_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/ai/post-mortem', (req, res) => {
+  try {
+    const postMortem = aiService.conductPostMortem(req.body);
+    res.json({ data: postMortem });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'POST_MORTEM_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/ai/chat', (req, res) => {
+  try {
+    const result = aiService.chat(req.body);
+    res.json({ data: result });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });
+  }
+});
+
 
 
 
