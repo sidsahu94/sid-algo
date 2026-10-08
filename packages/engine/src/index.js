@@ -28,3 +28,11 @@ export * from './smc/FVG.js';
 export * from './smc/PremiumDiscount.js';
 export * from './smc/Killzones.js';
 export * from './smc/PowerOfThree.js';
+
+export * from './classical/ChartPatterns.js';
+export * from './candles/CandlestickPatterns.js';
+export * from './volume/Volume.js';
+
+export * from './confluence/Confluence.js';
+export * from './signals/SignalEngine.js';
+export * from './risk/RiskEngine.js';
