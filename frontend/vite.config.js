@@ -9,17 +9,6 @@ export default defineConfig({
       '/api': {
         target: 'http://localhost:5000',
         changeOrigin: true
-      },
-      '/ws': {
-        target: 'ws://localhost:5000',
-        ws: true,
-        configure: (proxy) => {
-          proxy.on('error', (err) => {
-            // Gracefully handle benign client disconnects during HMR or tab reloads
-            if (err.code === 'ECONNABORTED' || err.code === 'ECONNRESET') return;
-            console.warn('[Vite WS Proxy]', err.message);
-          });
-        }
       }
     }
   }

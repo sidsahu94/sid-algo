@@ -3,7 +3,7 @@
  * Handles live WebSocket streaming, active symbol state, and candles cache.
  */
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 export function useMarketStore() {
   const [selectedSymbol, setSelectedSymbol] = useState('BTCUSDT');
@@ -18,6 +18,11 @@ export function useMarketStore() {
     bollinger: false,
     rsi: true
   });
+
+  const selectedSymbolRef = useRef(selectedSymbol);
+  useEffect(() => {
+    selectedSymbolRef.current = selectedSymbol;
+  }, [selectedSymbol]);
 
   // Fetch Watchlist
   const refreshWatchlist = useCallback(async () => {
@@ -64,75 +69,97 @@ export function useMarketStore() {
     checkHealth(selectedSymbol);
   }, [selectedSymbol, selectedTimeframe, loadCandles, checkHealth]);
 
-  // Connect WebSocket
+  // Connect WebSocket (Single stable lifecycle, no unnecessary reconnects on symbol change)
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${protocol}//${window.location.host}/ws`;
+    // Connect directly to backend port 5000 in dev mode to eliminate Vite proxy socket overhead and ECONNABORTED
+    const wsUrl = window.location.port === '3000'
+      ? `ws://${window.location.hostname}:5000/ws`
+      : `${protocol}//${window.location.host}/ws`;
+
     let ws = null;
     let reconnectTimeout = null;
+    let isMounted = true;
 
     function connect() {
+      if (!isMounted) return;
       setWsStatus('connecting');
-      ws = new WebSocket(wsUrl);
 
-      ws.onopen = () => {
-        setWsStatus('connected');
-      };
+      try {
+        ws = new WebSocket(wsUrl);
 
-      ws.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data);
+        ws.onopen = () => {
+          if (!isMounted) return;
+          setWsStatus('connected');
+        };
 
-          if (payload.type === 'tick') {
-            const tick = payload.data;
-            // Update active tick if matching selected symbol
-            if (tick.symbol === selectedSymbol) {
-              setActiveTick(tick);
+        ws.onmessage = (event) => {
+          if (!isMounted) return;
+          try {
+            const payload = JSON.parse(event.data);
+
+            if (payload.type === 'tick') {
+              const tick = payload.data;
+              // Update active tick if matching currently selected symbol
+              if (tick.symbol === selectedSymbolRef.current) {
+                setActiveTick(tick);
+              }
+              // Update watchlist live price
+              setWatchlist((prev) =>
+                prev.map((item) =>
+                  item.symbol === tick.symbol
+                    ? { ...item, price: tick.price, dataMode: tick.isSynthetic ? 'SYNTHETIC' : 'LIVE' }
+                    : item
+                )
+              );
+            } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed') {
+              const candle = payload.data;
+              if (candle.symbol === selectedSymbolRef.current) {
+                setCandles((prev) => {
+                  const idx = prev.findIndex((c) => c.timestamp === candle.timestamp);
+                  if (idx >= 0) {
+                    const updated = [...prev];
+                    updated[idx] = candle;
+                    return updated;
+                  }
+                  return [...prev, candle].slice(-200);
+                });
+              }
             }
-            // Update watchlist live price
-            setWatchlist((prev) =>
-              prev.map((item) =>
-                item.symbol === tick.symbol
-                  ? { ...item, price: tick.price, dataMode: tick.isSynthetic ? 'SYNTHETIC' : 'LIVE' }
-                  : item
-              )
-            );
-          } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed') {
-            const candle = payload.data;
-            if (candle.symbol === selectedSymbol) {
-              setCandles((prev) => {
-                const idx = prev.findIndex((c) => c.timestamp === candle.timestamp);
-                if (idx >= 0) {
-                  const updated = [...prev];
-                  updated[idx] = candle;
-                  return updated;
-                }
-                return [...prev, candle].slice(-200);
-              });
-            }
+          } catch {
+            // ignore malformed frame
           }
-        } catch {
-          // ignore parsing error
+        };
+
+        ws.onclose = () => {
+          if (!isMounted) return;
+          setWsStatus('disconnected');
+          reconnectTimeout = setTimeout(connect, 3000);
+        };
+
+        ws.onerror = () => {
+          if (ws) ws.close();
+        };
+      } catch (err) {
+        if (isMounted) {
+          setWsStatus('disconnected');
+          reconnectTimeout = setTimeout(connect, 3000);
         }
-      };
-
-      ws.onclose = () => {
-        setWsStatus('disconnected');
-        reconnectTimeout = setTimeout(connect, 3000);
-      };
-
-      ws.onerror = () => {
-        ws.close();
-      };
+      }
     }
 
     connect();
 
     return () => {
+      isMounted = false;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (ws) ws.close();
+      if (ws) {
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.close();
+      }
     };
-  }, [selectedSymbol]);
+  }, []); // Run once on mount
 
   const toggleOverlay = (name) => {
     setOverlays((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -149,6 +176,7 @@ export function useMarketStore() {
     dataHealth,
     wsStatus,
     overlays,
-    toggleOverlay
+    toggleOverlay,
+    refreshWatchlist
   };
 }
