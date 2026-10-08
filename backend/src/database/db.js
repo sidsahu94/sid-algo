@@ -89,6 +89,23 @@ class MemoryStore {
     return this.trades.filter(t => !t.deletedAt);
   }
 
+  getTrade(id) {
+    const numId = Number(id);
+    return this.trades.find(t => t.id === numId && !t.deletedAt) || null;
+  }
+
+  updateTrade(id, updates) {
+    const numId = Number(id);
+    const index = this.trades.findIndex(t => t.id === numId && !t.deletedAt);
+    if (index === -1) return null;
+    this.trades[index] = {
+      ...this.trades[index],
+      ...updates,
+      updatedAt: Date.now()
+    };
+    return this.trades[index];
+  }
+
   getWatchlist() {
     return [...this.watchlists];
   }

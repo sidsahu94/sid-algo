@@ -8,8 +8,10 @@ import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 import { getSymbolSpec } from '@trading-platform/shared';
+import { JournalService, MISTAKES_TAXONOMY } from '../services/JournalService.js';
 
 export const apiRouter = Router();
+const journalService = new JournalService(db);
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {
@@ -158,13 +160,88 @@ apiRouter.get('/ledger/verify', (req, res) => {
   });
 });
 
-// 5. Trades
+// 5. Trade Journal & Behavioral Analytics
 apiRouter.get('/trades', (req, res) => {
-  res.json({ data: db.getTrades() });
+  let trades = db.getTrades();
+  const { symbol, quadrant, mistake, limit } = req.query;
+
+  if (symbol) trades = trades.filter(t => t.symbol === symbol);
+  if (quadrant) trades = trades.filter(t => t.quality?.quadrant === quadrant);
+  if (mistake) trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(mistake));
+  if (limit) trades = trades.slice(-Number(limit));
+
+  res.json({ data: trades });
+});
+
+apiRouter.get('/trades/export', (req, res) => {
+  const format = req.query.format || 'json';
+  const trades = db.getTrades();
+  const exported = journalService.exportTrades(trades, format);
+
+  if (format === 'csv') {
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename="trades.csv"');
+    return res.send(exported);
+  }
+  res.json({ data: exported });
+});
+
+apiRouter.get('/trades/:id', (req, res) => {
+  const trade = db.getTrade(req.params.id);
+  if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  res.json({ data: trade });
 });
 
 apiRouter.post('/trades', (req, res) => {
-  const trade = req.body;
-  const saved = db.saveTrade(trade);
+  const tradeData = req.body;
+  if (!tradeData.symbol || !tradeData.side || tradeData.entryPrice == null) {
+    return res.status(400).json({ error: { code: 'INVALID_PAYLOAD', message: 'Symbol, side, and entryPrice are required' } });
+  }
+
+  // Calculate quality evaluation score
+  const quality = journalService.evaluateTradeQuality(tradeData);
+  const saved = db.saveTrade({
+    ...tradeData,
+    quality
+  });
   res.status(201).json({ data: saved });
 });
+
+apiRouter.put('/trades/:id', (req, res) => {
+  const existing = db.getTrade(req.params.id);
+  if (!existing) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+
+  const merged = { ...existing, ...req.body };
+  merged.quality = journalService.evaluateTradeQuality(merged);
+
+  const updated = db.updateTrade(req.params.id, merged);
+  res.json({ data: updated });
+});
+
+apiRouter.post('/trades/:id/attachments', (req, res) => {
+  const trade = db.getTrade(req.params.id);
+  if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+
+  const { filename, url, type } = req.body;
+  const attachments = Array.isArray(trade.attachments) ? [...trade.attachments] : [];
+  attachments.push({
+    id: attachments.length + 1,
+    filename: filename || 'chart_snapshot.png',
+    url: url || '',
+    type: type || 'IMAGE',
+    uploadedAt: Date.now()
+  });
+
+  const updated = db.updateTrade(req.params.id, { attachments });
+  res.status(201).json({ data: updated });
+});
+
+apiRouter.get('/analytics/journal', (req, res) => {
+  const trades = db.getTrades();
+  const analytics = journalService.getAnalytics(trades);
+  res.json({
+    data: analytics,
+    mistakesTaxonomy: MISTAKES_TAXONOMY
+  });
+});
+
