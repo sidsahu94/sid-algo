@@ -11,9 +11,11 @@
   ],
   "scripts": {
     "verify": "node scripts/verify.js",
-    "test": "node --test packages/shared/test/*.test.js packages/engine/test/*.test.js",
+    "test": "node --test packages/shared/test/*.test.js packages/engine/test/*.test.js backend/test/*.test.js",
     "start": "node backend/src/server.js",
-    "dev:backend": "node backend/src/server.js"
+    "dev:backend": "node backend/src/server.js",
+    "dev:frontend": "npm run dev --prefix frontend",
+    "build:frontend": "npm run build --prefix frontend"
   },
   "devDependencies": {}
 }
