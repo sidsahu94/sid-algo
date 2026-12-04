@@ -16,6 +16,11 @@ import { AutoTraderService } from '../src/services/AutoTraderService.js';
 import { JournalService } from '../src/services/JournalService.js';
 import { db } from '../src/database/db.js';
 import { apiRouter } from '../src/routes/api.js';
+import { AiService } from '../src/services/AiService.js';
+import { LiveAnalystService } from '../src/services/LiveAnalystService.js';
+import { StrategyService } from '../src/services/StrategyService.js';
+import { verifySignalChain } from '@trading-platform/engine';
+import { getSymbolSpec } from '@trading-platform/shared';
 
 test('BUG-06 & BUG-09 & DataHealth: GapDetector respects 5m/1H intervals, Validator rejects NaN/spikes without poisoning history', () => {
   const g5m = gapDetector.evaluateGap('BTCUSDT', '5m', 0, 300000);
@@ -182,5 +187,105 @@ test('WebSocketGateway supports symbol filter subscribe & sinceSeq replay', asyn
     gw.close();
     server.closeAllConnections?.();
     await new Promise(r => server.close(r));
+  }
+});
+
+test('v2 Audit: multi-symbol SHA-256 ledger verifies cleanly, AI rejects inverted SL, GapDetector respects 60h weekend & Kill Switch halts execution', async () => {
+  // 1. Dynamic instrument specs
+  const dogeSpec = getSymbolSpec('DOGEUSDT');
+  assert.equal(dogeSpec.assetClass, 'CRYPTO');
+  assert.equal(dogeSpec.pricePrecision, 5);
+  const relSpec = getSymbolSpec('RELIANCE.NS');
+  assert.equal(relSpec.assetClass, 'INDIAN_EQUITY');
+
+  // 2. Weekend 54h close for FX/Metals must be classified as market weekend, NOT dropout gap
+  const fridayNight = Date.UTC(2026, 11, 4, 21, 0); // Friday
+  const sundayReopen = fridayNight + 51 * 3600000;   // Sunday ~51h later
+  const wkGap = gapDetector.evaluateGap('XAUUSD', '1H', fridayNight, sundayReopen);
+  assert.equal(wkGap.isGap, true);
+  assert.equal(wkGap.isMarketHolidayOrWeekend, true);
+
+  // 3. AI Setup Challenger rejects inverted stop & chat resolves mentioned ticker
+  const prevCandles = new Map(db.candles);
+  const prevEvents = [...db.signalEvents];
+  try {
+    db.signalEvents = [];
+    const ai = new AiService({ db });
+    const rejected = ai.challengeSetup({ symbol: 'AAPL', side: 'BUY', entryPrice: 346.85, stopLoss: 50500, takeProfit: 52000, confluenceScore: 80 });
+    assert.equal(rejected.verdict, 'REJECT_SETUP');
+    assert.equal(rejected.rrr, 0);
+    assert.ok(rejected.objections.some(o => o.category === 'INVALID_STOP_LOSS'));
+
+    db.saveTick({ symbol: 'BTCUSDT', price: 51070.3, timestamp: Date.now() });
+    const chatReply = ai.chat({ message: 'Analyze BTCUSDT right now', symbol: 'AAPL' });
+    assert.equal(chatReply.symbol, 'BTCUSDT');
+    assert.ok(chatReply.response.startsWith('BTCUSDT'));
+    assert.equal(chatReply.verified, true);
+
+    // 4. Multi-symbol SHA-256 chain stays unbroken across BTCUSDT & ETHUSDT transitions
+    const barsBtc = Array.from({ length: 40 }, (_, i) => ({
+      symbol: 'BTCUSDT', timeframe: '5m',
+      timestamp: Date.UTC(2026, 4, 14, 13, 0) + i * 300000,
+      closeTime: Date.UTC(2026, 4, 14, 13, 0) + (i + 1) * 300000,
+      open: 50000 + i * 25 + Math.sin(i * 0.7) * 40,
+      high: 50030 + i * 25 + Math.sin(i * 0.7) * 40,
+      low: 49970 + i * 25 + Math.sin(i * 0.7) * 40,
+      close: 50020 + i * 25 + Math.sin(i * 0.7) * 40,
+      volume: 1000, state: 'CLOSED'
+    }));
+    const barsEth = barsBtc.map(b => ({ ...b, symbol: 'ETHUSDT', open: b.open / 20, high: b.high / 20, low: b.low / 20, close: b.close / 20 }));
+    for (const b of barsBtc) db.saveCandle(b);
+    for (const b of barsEth) db.saveCandle(b);
+
+    const analyst = new LiveAnalystService({ db });
+    await analyst.analyzeSymbol('BTCUSDT', '5m', { readOnly: false, commit: true, recordAll: true, skipFetch: true, skipHtfFetch: true });
+    await analyst.analyzeSymbol('ETHUSDT', '5m', { readOnly: false, commit: true, recordAll: true, skipFetch: true, skipHtfFetch: true });
+
+    const chainCheck = verifySignalChain(db.getSignalEvents());
+    assert.equal(chainCheck.verified, true);
+    assert.equal(chainCheck.tamperDetected, false);
+    assert.equal(db.getSignalEvents().length, 2);
+    // Re-running committed transition for BTCUSDT chains strictly as Seq #2 linking prevHash -> Seq #1 hash
+    await analyst.analyzeSymbol('BTCUSDT', '5m', { readOnly: false, commit: true, recordAll: true, skipFetch: true, skipHtfFetch: true });
+    assert.equal(verifySignalChain(db.getSignalEvents()).verified, true);
+    assert.equal(db.getSignalEvents()[2].seq, 2);
+
+    // 5. StrategyService CRUD & RiskFirewall Emergency Kill Switch
+    const strats = new StrategyService(db);
+    const created = strats.createStrategy({ name: 'London Judas Sweep', category: 'SMC_ICT', minConfluence: 75 });
+    assert.ok(strats.getStrategies().some(s => s.id === created.id));
+    assert.equal(strats.deleteStrategy(created.id), true);
+
+    const rf = new RiskFirewallService({ db });
+    const pb = new PaperBrokerService({ db, riskFirewall: rf, journalService: new JournalService(db) });
+    pb.emergencyKillSwitch('TEST_EMERGENCY');
+    const chk = rf.checkOrder({ symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, entryPrice: 51000, stopLoss: 50000, takeProfit: 53000 });
+    assert.equal(chk.passed, false);
+    assert.ok(chk.reasons.some(r => r.includes('kill_switch')));
+    rf.updateConfig({ kill_switch_active: false });
+
+    // 6. Pending LIMIT order rests until live mark crosses triggerPrice, then fills cleanly
+    db.saveTick({ symbol: 'BTCUSDT', price: 51000, timestamp: Date.now() });
+    const lim = pb.submitOrder({
+      symbol: 'BTCUSDT',
+      side: 'BUY',
+      orderType: 'LIMIT',
+      timeInForce: 'GTC',
+      qty: 0.1,
+      entryPrice: 50500,
+      stopLoss: 49800,
+      takeProfit: 52500,
+      confirmed: true
+    });
+    assert.ok(lim.pendingOrder);
+    assert.equal(lim.pendingOrder.status, 'WORKING_PENDING');
+    pb.onTick({ symbol: 'BTCUSDT', price: 50480, timestamp: Date.now(), isSynthetic: false });
+    const filledPos = db.paperAccount.positions.find(p => p.symbol === 'BTCUSDT');
+    assert.ok(filledPos);
+    assert.equal(db.paperAccount.pendingOrders.length, 0);
+    pb.closePosition(filledPos.id, 50500, 'TEST_CLEANUP', { internalTrigger: true });
+  } finally {
+    db.candles = prevCandles;
+    db.signalEvents = prevEvents;
   }
 });

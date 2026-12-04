@@ -26,6 +26,10 @@ export class AutoTraderService {
       timeframes: ['5m', '15m']
     };
 
+    if (this.db?.autoTraderConfig) {
+      Object.assign(this.config, this.db.autoTraderConfig);
+    }
+
     this.decisions = [];
     this.lastTradeBySymbol = new Map();
     this.stats = {
@@ -35,6 +39,12 @@ export class AutoTraderService {
       breakevenMoves: 0,
       lastEvaluationAt: null
     };
+  }
+
+  restoreFromDb() {
+    if (this.db?.autoTraderConfig) {
+      Object.assign(this.config, this.db.autoTraderConfig);
+    }
   }
 
   getConfig() {
@@ -57,6 +67,10 @@ export class AutoTraderService {
       }
     }
     this._recordAudit('AUTOTRADER_CONFIG_UPDATED', this.config);
+    if (this.db) {
+      this.db.autoTraderConfig = { ...this.config };
+      this.db._scheduleSnapshotSave?.();
+    }
     this.broadcast({
       type: 'autotrader.status',
       channel: 'autotrader',

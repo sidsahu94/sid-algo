@@ -12,6 +12,7 @@ export * from './indicators/ADX.js';
 export * from './indicators/StochRSI.js';
 export * from './indicators/VWAP.js';
 export * from './indicators/Ichimoku.js';
+export * from './indicators/ExtendedIndicators.js';
 
 export * from './structure/Swings.js';
 export * from './structure/Structure.js';

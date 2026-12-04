@@ -1,0 +1,279 @@
+{
+  "savedAt": 1796386620151,
+  "watchlists": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "XAUUSD",
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "AUDUSD",
+    "TSLA",
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "SPY",
+    "QQQ",
+    "AMD"
+  ],
+  "trades": [],
+  "paperAccount": {
+    "startingBalance": 25000,
+    "cash": 25000,
+    "positions": [],
+    "orders": [],
+    "pendingOrders": [],
+    "dailyRealizedPnl": 0,
+    "tradesToday": 0,
+    "ordersToday": 0,
+    "tradingDay": "2026-12-04"
+  },
+  "riskConfig": {
+    "budget": 25000,
+    "cash_buffer_pct": 10,
+    "max_position_pct": 75,
+    "max_order_usd": 15000,
+    "min_order_usd": 5,
+    "max_loss_per_trade_usd": 250,
+    "max_daily_loss_usd": 750,
+    "max_trades_per_day": 6,
+    "max_orders_per_day": 20,
+    "min_reward_risk": 1.5,
+    "require_stop": true,
+    "no_entries_before": "09:45",
+    "no_entries_after": "15:30",
+    "flat_by": "15:55",
+    "paper": true,
+    "allow_short": true,
+    "enforce_equity_window": false,
+    "pdt_guard": false,
+    "blocked": []
+  },
+  "signalEvents": [
+    {
+      "symbol": "BNBUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796386500000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 42.6,
+      "confidence": 15,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong support at 500.61",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 500.00",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.14)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Closed above SMA(20) at 499.84",
+          "strength": 0.7
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 502.38",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 499.96",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (511.07)",
+          "strength": 0.48
+        }
+      ],
+      "risks": [
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish FVG CE at 502.38",
+        "Opposing signal: Price in Premium zone above eq. 499.96",
+        "Opposing signal: Price below session VWAP (511.07)"
+      ],
+      "invalidation": "Close below key structural low 498.60",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "0428d316c20a4fa35aa4f01de338ca3085b2ee119b796e8b94de21f34bbe73d5",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    }
+  ],
+  "auditLog": [],
+  "strategies": [
+    {
+      "id": "strat-smc-mtf",
+      "name": "SMC Institutional Liquidity & MTF",
+      "category": "SMC_ICT",
+      "version": "2.1.0",
+      "enabled": true,
+      "assets": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "XAUUSD",
+        "EURUSD"
+      ],
+      "timeframes": [
+        "5m",
+        "15m",
+        "1H"
+      ],
+      "minConfluence": 70,
+      "minRRR": 2,
+      "stopRule": "ATR_1.5X",
+      "description": "Requires HTF directional alignment, fresh Order Block or FVG CE, and BOS/Liquidity Sweep confirmation.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-orb-daytrader",
+      "name": "5m Opening Range Breakout + VWAP",
+      "category": "BREAKOUT",
+      "version": "1.4.0",
+      "enabled": true,
+      "assets": [
+        "TSLA",
+        "NVDA",
+        "AAPL",
+        "SPY",
+        "QQQ",
+        "BTCUSDT"
+      ],
+      "timeframes": [
+        "5m"
+      ],
+      "minConfluence": 68,
+      "minRRR": 1.5,
+      "stopRule": "OR_MIDPOINT",
+      "description": "Tracks 09:30–09:35 NY / 00:00–00:15 UTC Opening Range breakout on >1.5x RVOL with VWAP alignment.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-supertrend-adx",
+      "name": "Supertrend + ADX Trend Follower",
+      "category": "TREND_FOLLOWING",
+      "version": "1.2.0",
+      "enabled": true,
+      "assets": [
+        "BTCUSDT",
+        "SOLUSDT",
+        "XAUUSD",
+        "NVDA"
+      ],
+      "timeframes": [
+        "15m",
+        "1H"
+      ],
+      "minConfluence": 65,
+      "minRRR": 2,
+      "stopRule": "SUPERTREND_BAND",
+      "description": "Follows EMA(20)/EMA(50) + Supertrend(10,3) slope when ADX(14) > 22 indicates directional expansion.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-vwap-reversion",
+      "name": "VWAP + Bollinger Extremes Mean Reversion",
+      "category": "MEAN_REVERSION",
+      "version": "1.0.0",
+      "enabled": false,
+      "assets": [
+        "EURUSD",
+        "GBPUSD",
+        "AUDUSD",
+        "SPY"
+      ],
+      "timeframes": [
+        "5m",
+        "15m"
+      ],
+      "minConfluence": 72,
+      "minRRR": 1.8,
+      "stopRule": "ATR_1.2X",
+      "description": "Fades 2.0 SD Bollinger stretch back to Session VWAP when RSI/MFI show exhaustion without breaking HTF structure.",
+      "createdAt": 1700000000000
+    }
+  ],
+  "alertRules": [
+    {
+      "id": "rule-default-confluence",
+      "name": "High Confluence Setup",
+      "enabled": true,
+      "symbol": "ANY",
+      "timeframe": null,
+      "channels": [
+        "IN_APP"
+      ],
+      "webhookUrl": null,
+      "urgency": "HIGH",
+      "soundFile": "chime.mp3",
+      "muteDuringBlackout": true,
+      "cooldownMinutes": 10,
+      "oneShot": false,
+      "conditions": [
+        {
+          "field": "confluenceScore",
+          "operator": ">=",
+          "value": 70
+        }
+      ],
+      "logic": "AND",
+      "template": "High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}",
+      "createdAt": 1796386614715
+    }
+  ],
+  "alertNotifications": [],
+  "autoTraderConfig": null
+}

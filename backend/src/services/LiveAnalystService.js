@@ -32,6 +32,16 @@ export class LiveAnalystService {
     this.lastRunAt = new Map();
   }
 
+  _getStreamTailFromDb(symbol, timeframe) {
+    const events = this.db?.getSignalEvents?.() || [];
+    for (let i = events.length - 1; i >= 0; i--) {
+      if (events[i].symbol === symbol && events[i].timeframe === timeframe) {
+        return events[i];
+      }
+    }
+    return null;
+  }
+
   setClosedAnalysisHook(fn) {
     this.onClosedAnalysisHook = fn;
   }
@@ -39,7 +49,15 @@ export class LiveAnalystService {
   _getSignalEngine(symbol, timeframe) {
     const key = `${symbol}:${timeframe}`;
     if (!this.engines.has(key)) {
-      this.engines.set(key, new SignalEngine());
+      const eng = new SignalEngine();
+      const tail = this._getStreamTailFromDb(symbol, timeframe);
+      if (tail) {
+        eng.previousLedgerHash = tail.eventHash;
+        eng.seq = tail.seq || 0;
+        eng.currentState = tail.state || 'NO_TRADE';
+        eng.currentDirection = tail.direction || 'neutral';
+      }
+      this.engines.set(key, eng);
     }
     return this.engines.get(key);
   }
@@ -143,8 +161,20 @@ export class LiveAnalystService {
 
     const vetoes = this._collectVetoes(sym, healthScore, dataMode, latestTick, closedCount >= 25);
 
-    // Clone engine state when performing read-only / intra-bar preview so GET calls stay idempotent
+    // Ensure persistent per-stream engine aligns strictly with the last recorded ledger tail in DB
+    const tail = this._getStreamTailFromDb(sym, timeframe);
     const persistentEngine = this._getSignalEngine(sym, timeframe);
+    if (tail) {
+      persistentEngine.previousLedgerHash = tail.eventHash;
+      persistentEngine.seq = tail.seq || 0;
+    } else {
+      persistentEngine.previousLedgerHash = '0'.repeat(64);
+      persistentEngine.seq = 0;
+    }
+    const prevHashBefore = persistentEngine.previousLedgerHash;
+    const prevSeqBefore = persistentEngine.seq;
+
+    // Clone engine state when performing read-only / intra-bar preview so GET calls stay idempotent
     let signalEngineToUse = persistentEngine;
     if (!opts.commit) {
       const preview = new SignalEngine();
@@ -188,6 +218,10 @@ export class LiveAnalystService {
           timeframe,
           data: sig
         });
+      } else {
+        // Revert seq/hash when same-state snapshot is not written to ledger so seq #1 -> #2 stays contiguous
+        persistentEngine.previousLedgerHash = prevHashBefore;
+        persistentEngine.seq = prevSeqBefore;
       }
 
       if (this.alertService && sig) {

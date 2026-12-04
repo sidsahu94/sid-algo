@@ -35,7 +35,7 @@ export class GapDetector {
     const prevDay = prevDate.getUTCDay();
     const nextDay = nextDate.getUTCDay();
     const isFridayToMon = (prevDay === 5 || prevDay === 6) && (nextDay === 0 || nextDay === 1);
-    const isReasonableWeekend = diffMs <= 60 * 60 * 1000;
+    const isReasonableWeekend = diffMs <= 60 * 3600 * 1000; // <= 60 hours weekend close
 
     const isMarketWeekend = Boolean(spec.weekendGaps && isFridayToMon && isReasonableWeekend);
 

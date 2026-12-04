@@ -1,32 +1,45 @@
 import React, { useState, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 
-export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null }) {
+export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null }) {
   const plan = analysis?.signal?.tradePlan;
+  const specPrec = getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
   const [symbol, setSymbol] = useState(selectedSymbol);
   const [side, setSide] = useState(plan?.side || 'BUY');
-  const [entryPrice, setEntryPrice] = useState(plan?.entry || analysis?.currentPrice || 51000);
-  const [stopLoss, setStopLoss] = useState(plan?.stopLoss || 50500);
-  const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || 52000);
+  const initEntry = plan?.entry || analysis?.currentPrice || 51000;
+  const initAtr = analysis?.indicators?.atr14 || initEntry * 0.01;
+  const [entryPrice, setEntryPrice] = useState(initEntry);
+  const [stopLoss, setStopLoss] = useState(plan?.stopLoss || Number((initEntry - initAtr * 1.5).toFixed(specPrec)));
+  const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || Number((initEntry + initAtr * 3.0).toFixed(specPrec)));
   const [challengeResult, setChallengeResult] = useState(null);
-  const [chatMessages, setChatMessages] = useState([
+  const [localMsgs, setLocalMsgs] = useState([
     {
       sender: 'AI_OFFICER',
       text: 'Adversarial Risk Officer online. Live tool grounding and numeric verification pass active.'
     }
   ]);
+  const chatMessages = extMsgs || localMsgs;
+  const setChatMessages = setExtMsgs || setLocalMsgs;
   const [inputMessage, setInputMessage] = useState('');
 
   useEffect(() => {
     setSymbol(selectedSymbol);
-    if (plan) {
+    const prec = getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
+    if (plan && analysis?.symbol === selectedSymbol) {
       setSide(plan.side || 'BUY');
       setEntryPrice(plan.entry);
       setStopLoss(plan.stopLoss);
       setTakeProfit(plan.takeProfit);
-    } else if (analysis?.currentPrice) {
-      setEntryPrice(analysis.currentPrice);
+    } else if (analysis?.symbol === selectedSymbol && analysis?.currentPrice) {
+      const px = Number(analysis.currentPrice);
+      const atr = Number(analysis.indicators?.atr14) || px * 0.01;
+      const isSell = side === 'SELL';
+      setEntryPrice(Number(px.toFixed(prec)));
+      setStopLoss(Number((isSell ? px + atr * 1.5 : px - atr * 1.5).toFixed(prec)));
+      setTakeProfit(Number((isSell ? px - atr * 3.0 : px + atr * 3.0).toFixed(prec)));
     }
-  }, [selectedSymbol, analysis]);
+    setChallengeResult(null);
+  }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
 
   const handleChallenge = async () => {
     try {
@@ -78,8 +91,8 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-        <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ minWidth: '240px', flex: '1 1 300px' }}>
           <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
             Grounded AI Risk Officer & Pair Research Assistant
           </h2>

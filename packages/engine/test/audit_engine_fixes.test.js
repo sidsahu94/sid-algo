@@ -8,7 +8,23 @@ import {
   calculateVWAP,
   getActiveKillzone,
   ReplayEngine,
-  RiskEngine
+  RiskEngine,
+  calculateSupertrend,
+  calculateOBV,
+  calculateMFI,
+  calculateCCI,
+  calculateWilliamsR,
+  calculateKeltnerChannels,
+  calculateDonchianChannels,
+  calculateHMA,
+  calculateVWMA,
+  calculateROC,
+  calculateCMF,
+  calculateParabolicSAR,
+  calculateClassicPivots,
+  detectOpeningGaps,
+  extractSessionLevels,
+  calculateMetrics
 } from '../src/index.js';
 import { evaluateConfluence } from '../src/confluence/Confluence.js';
 
@@ -167,4 +183,70 @@ test('RiskEngine normalizes non-USD quote currency sizing (USDJPY)', () => {
   assert.equal(sizing.rejected, false);
   // $100 / $666.67 per lot = ~0.15 lots (vs 0.001 under naive USD error!)
   assert.ok(sizing.lots >= 0.14 && sizing.lots <= 0.16);
+});
+
+test('ExtendedIndicators & Institutional Metrics compute Supertrend, MFI, CCI, PDH/PDL, Sortino, Calmar & VaR', () => {
+  const baseTs = Date.UTC(2026, 4, 10, 10, 0);
+  const bars = Array.from({ length: 40 }, (_, i) => ({
+    timestamp: baseTs + i * 3600000,
+    open: 100 + i * 0.5,
+    high: 102 + i * 0.5,
+    low: 99 + i * 0.5,
+    close: 101 + i * 0.5,
+    volume: 1000 + i * 25
+  }));
+
+  const st = calculateSupertrend(bars, 10, 3.0);
+  const obv = calculateOBV(bars);
+  const mfi = calculateMFI(bars, 14);
+  const cci = calculateCCI(bars, 20);
+  const wr = calculateWilliamsR(bars, 14);
+  const kc = calculateKeltnerChannels(bars, 20, 2);
+  const dc = calculateDonchianChannels(bars, 20);
+  const levels = extractSessionLevels(bars);
+
+  assert.equal(st[bars.length - 1].direction, 'bull');
+  assert.ok(obv[bars.length - 1] > 0);
+  assert.ok(mfi[bars.length - 1] >= 0 && mfi[bars.length - 1] <= 100);
+  assert.ok(cci[bars.length - 1] > 0);
+  assert.ok(wr[bars.length - 1] <= 0 && wr[bars.length - 1] >= -100);
+  assert.ok(kc[bars.length - 1].upper > kc[bars.length - 1].lower);
+  assert.ok(dc[bars.length - 1].upper > dc[bars.length - 1].lower);
+  assert.ok(levels.pdh > levels.pdl);
+
+  const metrics = calculateMetrics([
+    { pnl: 300, rMultiple: 2.0 },
+    { pnl: -150, rMultiple: -1.0 },
+    { pnl: 450, rMultiple: 3.0 },
+    { pnl: -100, rMultiple: -0.67 },
+    { pnl: 250, rMultiple: 1.67 }
+  ], 10000);
+
+  assert.ok(metrics.sortinoRatio > 0);
+  assert.ok(metrics.sharpeRatio > 0);
+  assert.ok(metrics.calmarRatio > 0);
+  assert.ok(metrics.sqn > 0);
+  assert.ok(metrics.var95Pct >= 0);
+
+  // Extended indicators (HMA, VWMA, ROC, CMF, Parabolic SAR, Classic Pivots & NDOG/NWOG)
+  const hma = calculateHMA(bars.map(b => b.close), 16);
+  const vwma = calculateVWMA(bars, 20);
+  const roc = calculateROC(bars.map(b => b.close), 12);
+  const cmf = calculateCMF(bars, 20);
+  const sar = calculateParabolicSAR(bars);
+  const pivots = calculateClassicPivots(levels);
+  assert.ok(hma[bars.length - 1] > 0);
+  assert.ok(vwma[bars.length - 1] > 0);
+  assert.ok(roc[bars.length - 1] > 0);
+  assert.ok(cmf[bars.length - 1] != null);
+  assert.equal(sar[bars.length - 1].direction, 'bull');
+  assert.ok(pivots.r1 > pivots.pp && pivots.pp > pivots.s1);
+
+  const gapBars = [
+    { timestamp: Date.UTC(2026, 4, 1, 23, 0), open: 100, high: 101, low: 99, close: 100 },
+    { timestamp: Date.UTC(2026, 4, 4, 1, 0), open: 103, high: 104, low: 102, close: 103 }
+  ];
+  const og = detectOpeningGaps(gapBars);
+  assert.ok(og.ndog && og.nwog);
+  assert.equal(og.nwog.ce, 101.5);
 });

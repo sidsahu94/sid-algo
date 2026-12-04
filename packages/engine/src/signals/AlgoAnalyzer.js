@@ -13,6 +13,23 @@ import { calculateMACD } from '../indicators/MACD.js';
 import { calculateADX } from '../indicators/ADX.js';
 import { calculateBollingerBands } from '../indicators/Bollinger.js';
 import { calculateVWAP } from '../indicators/VWAP.js';
+import {
+  calculateSupertrend,
+  calculateOBV,
+  calculateMFI,
+  calculateCCI,
+  calculateWilliamsR,
+  calculateKeltnerChannels,
+  calculateDonchianChannels,
+  calculateHMA,
+  calculateVWMA,
+  calculateROC,
+  calculateCMF,
+  calculateParabolicSAR,
+  calculateClassicPivots,
+  detectOpeningGaps,
+  extractSessionLevels
+} from '../indicators/ExtendedIndicators.js';
 import { detectFractalSwings } from '../structure/Swings.js';
 import { analyzeStructure } from '../structure/Structure.js';
 import { detectBOS } from '../structure/BOS.js';
@@ -143,6 +160,21 @@ export class AlgoAnalyzer {
     const adxArr = calculateADX(closedBars, 14);
     const bbArr = calculateBollingerBands(closes, 20, 2);
     const vwapArr = calculateVWAP(closedBars);
+    const supertrendArr = calculateSupertrend(closedBars, 10, 3.0);
+    const obvArr = calculateOBV(closedBars);
+    const mfiArr = calculateMFI(closedBars, 14);
+    const cciArr = calculateCCI(closedBars, 20);
+    const williamsArr = calculateWilliamsR(closedBars, 14);
+    const keltnerArr = calculateKeltnerChannels(closedBars, 20, 2.0);
+    const donchianArr = calculateDonchianChannels(closedBars, 20);
+    const hmaArr = calculateHMA(closes, 16);
+    const vwmaArr = calculateVWMA(closedBars, 20);
+    const rocArr = calculateROC(closes, 12);
+    const cmfArr = calculateCMF(closedBars, 20);
+    const sarArr = calculateParabolicSAR(closedBars);
+    const sessionLevels = extractSessionLevels(closedBars);
+    const pivots = calculateClassicPivots(sessionLevels);
+    const openingGaps = detectOpeningGaps(closedBars);
 
     const ema20 = ema20Arr[lastIdx];
     const ema50 = ema50Arr[lastIdx];
@@ -153,6 +185,18 @@ export class AlgoAnalyzer {
     const adx = adxArr[lastIdx];
     const bb = bbArr[lastIdx];
     const vwap = vwapArr[lastIdx]?.vwap ?? null;
+    const supertrend = supertrendArr[lastIdx];
+    const obv = obvArr[lastIdx] ?? null;
+    const mfi = mfiArr[lastIdx] ?? null;
+    const cci = cciArr[lastIdx] ?? null;
+    const williamsR = williamsArr[lastIdx] ?? null;
+    const keltner = keltnerArr[lastIdx] ?? null;
+    const donchian = donchianArr[lastIdx] ?? null;
+    const hma16 = hmaArr[lastIdx] ?? null;
+    const vwma20 = vwmaArr[lastIdx] ?? null;
+    const roc12 = rocArr[lastIdx] ?? null;
+    const cmf20 = cmfArr[lastIdx] ?? null;
+    const sar = sarArr[lastIdx] ?? null;
 
     // 2. Market Structure, Swings & Support/Resistance
     const swings = detectFractalSwings(closedBars, 2, 2);
@@ -530,6 +574,22 @@ export class AlgoAnalyzer {
         vwap: vwap ? Number(vwap.toFixed(precision)) : null,
         bbUpper: bb?.upper ? Number(bb.upper.toFixed(precision)) : null,
         bbLower: bb?.lower ? Number(bb.lower.toFixed(precision)) : null,
+        supertrendDir: supertrend?.direction || null,
+        supertrendLevel: supertrend?.value ? Number(supertrend.value.toFixed(precision)) : null,
+        mfi14: mfi,
+        cci20: cci,
+        williamsR14: williamsR,
+        obv: obv != null ? Number(obv.toFixed(2)) : null,
+        keltnerUpper: keltner?.upper ? Number(keltner.upper.toFixed(precision)) : null,
+        keltnerLower: keltner?.lower ? Number(keltner.lower.toFixed(precision)) : null,
+        donchianUpper: donchian?.upper ? Number(donchian.upper.toFixed(precision)) : null,
+        donchianLower: donchian?.lower ? Number(donchian.lower.toFixed(precision)) : null,
+        hma16: hma16 ? Number(hma16.toFixed(precision)) : null,
+        vwma20: vwma20 ? Number(vwma20.toFixed(precision)) : null,
+        roc12,
+        cmf20,
+        parabolicSar: sar?.sar ? Number(sar.sar.toFixed(precision)) : null,
+        parabolicSarDir: sar?.direction || null,
         rvol: latestVol.rvol || 1.0,
         vsaSignal: latestVol.vsaSignal || 'NEUTRAL'
       },
@@ -540,6 +600,12 @@ export class AlgoAnalyzer {
         bosEvents: bosEvents.slice(-5),
         chochEvents: chochEvents.slice(-5),
         srLevels: srLevels.slice(-6),
+        sessionLevels,
+        pivots: pivots ? {
+          pp: Number(pivots.pp.toFixed(precision)),
+          r1: Number(pivots.r1.toFixed(precision)),
+          s1: Number(pivots.s1.toFixed(precision))
+        } : null,
         nearestSupport,
         nearestResistance
       },
@@ -548,6 +614,7 @@ export class AlgoAnalyzer {
         fvgs: openFvgs.slice(-6),
         liquidityPools: liquidityPools.slice(-6),
         sweeps: sweeps.slice(-4),
+        openingGaps,
         dealingRange: dealingRange ? { ...dealingRange, zone: priceZone, inOTE } : null,
         killzone
       },

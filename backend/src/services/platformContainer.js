@@ -16,6 +16,7 @@ import { RiskFirewallService } from './RiskFirewallService.js';
 import { PaperBrokerService } from './PaperBrokerService.js';
 import { NewsIntelService } from './NewsIntelService.js';
 import { AutoTraderService } from './AutoTraderService.js';
+import { StrategyService } from './StrategyService.js';
 
 let broadcastFn = () => {};
 
@@ -35,19 +36,22 @@ export const runtimeState = {
 export const journalService = new JournalService(db);
 export const macroService = new MacroService();
 export const calendarService = new CalendarService();
-export const alertService = new AlertService(calendarService);
+export const alertService = new AlertService(calendarService, db);
+export const strategyService = new StrategyService(db);
 
-alertService.createRule({
-  id: 'rule-default-confluence',
-  name: 'High Confluence Setup',
-  symbol: 'ANY',
-  timeframe: '5m',
-  channels: ['IN_APP'],
-  urgency: 'HIGH',
-  cooldownMinutes: 10,
-  conditions: [{ field: 'confluenceScore', operator: '>=', value: 70 }],
-  template: 'High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}'
-});
+if (!alertService.getRule('rule-default-confluence')) {
+  alertService.createRule({
+    id: 'rule-default-confluence',
+    name: 'High Confluence Setup',
+    symbol: 'ANY',
+    timeframe: null,
+    channels: ['IN_APP'],
+    urgency: 'HIGH',
+    cooldownMinutes: 10,
+    conditions: [{ field: 'confluenceScore', operator: '>=', value: 70 }],
+    template: 'High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}'
+  });
+}
 
 export const newsIntel = new NewsIntelService({
   yahooProvider: providerRegistry.yahoo

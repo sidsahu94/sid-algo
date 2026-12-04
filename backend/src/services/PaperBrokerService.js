@@ -6,6 +6,7 @@
  */
 
 import { getSymbolSpec } from '@trading-platform/shared';
+import { calculateMetrics } from '@trading-platform/engine';
 import { getQuoteToUsdRate } from './RiskFirewallService.js';
 
 export class PaperBrokerService {
@@ -43,6 +44,9 @@ export class PaperBrokerService {
       };
     });
 
+    const closedTrades = this.db.getTrades();
+    const analytics = calculateMetrics(closedTrades, acct.startingBalance || 25000);
+
     return {
       startingBalance: acct.startingBalance,
       cash: Number(acct.cash.toFixed(2)),
@@ -52,8 +56,11 @@ export class PaperBrokerService {
       tradesToday: acct.tradesToday,
       ordersToday: acct.ordersToday,
       tradingDay: acct.tradingDay,
+      killSwitchActive: Boolean(this.riskFirewall.getConfig().kill_switch_active),
       positions: enrichedPositions,
-      recentOrders: acct.orders.slice(-30).reverse()
+      pendingOrders: [...(acct.pendingOrders || [])].reverse(),
+      recentOrders: acct.orders.slice(-30).reverse(),
+      analytics
     };
   }
 
@@ -67,12 +74,15 @@ export class PaperBrokerService {
     const sym = String(orderRequest.symbol || '').toUpperCase().trim();
     const spec = getSymbolSpec(sym);
     const side = String(orderRequest.side || '').toUpperCase();
+    const orderType = String(orderRequest.orderType || 'MARKET').toUpperCase();
+    const timeInForce = String(orderRequest.timeInForce || 'GTC').toUpperCase();
     const qty = Number(orderRequest.qty);
 
-    // Server authoritative fill price: use live mark price if client entry differs by > 2% or is omitted
+    // Server authoritative fill price for MARKET orders; LIMIT / STOP_MARKET preserve target trigger price
     const liveTick = this.db.getLatestTick(sym);
-    let fillPrice = Number(orderRequest.entryPrice || orderRequest.limitPrice || liveTick?.price);
-    if (liveTick?.price > 0) {
+    const requestedPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
+    let fillPrice = requestedPrice;
+    if (orderType === 'MARKET' && liveTick?.price > 0) {
       if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
         fillPrice = liveTick.price;
       } else {
@@ -95,6 +105,8 @@ export class PaperBrokerService {
       ...orderRequest,
       symbol: sym,
       side,
+      orderType,
+      timeInForce,
       qty,
       entryPrice: fillPrice
     };
@@ -111,6 +123,40 @@ export class PaperBrokerService {
     const stopLoss = orderRequest.stopLoss ? Number(Number(orderRequest.stopLoss).toFixed(spec.pricePrecision)) : null;
     const takeProfit = orderRequest.takeProfit ? Number(Number(orderRequest.takeProfit).toFixed(spec.pricePrecision)) : null;
     const acct = this.db.paperAccount;
+    if (!Array.isArray(acct.pendingOrders)) acct.pendingOrders = [];
+
+    // Check if LIMIT or STOP_MARKET should rest as a WORKING pending order until live mark crosses trigger
+    const mark = liveTick?.price;
+    const shouldRestPending = mark > 0 && !orderRequest._forceFill && (
+      (orderType === 'LIMIT' && ((side === 'BUY' && entryPrice < mark * 0.9995) || (side === 'SELL' && entryPrice > mark * 1.0005))) ||
+      (orderType === 'STOP_MARKET' && ((side === 'BUY' && entryPrice > mark * 1.0005) || (side === 'SELL' && entryPrice < mark * 0.9995)))
+    );
+
+    if (shouldRestPending) {
+      acct.ordersToday += 1;
+      const pending = {
+        id: `pnd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        symbol: sym,
+        side,
+        orderType,
+        timeInForce,
+        qty,
+        triggerPrice: entryPrice,
+        stopLoss,
+        takeProfit,
+        source: orderRequest.source || 'MANUAL_DESK',
+        fingerprint: check.fingerprint,
+        status: 'WORKING_PENDING',
+        lifecycle: ['CREATED', 'VALIDATED', 'SUBMITTED', 'ACKNOWLEDGED', 'WORKING_PENDING'],
+        createdAt: Date.now()
+      };
+      acct.pendingOrders.push(pending);
+      acct.orders.push({ ...pending, entryPrice });
+      this.db.recordAudit?.('PaperBroker', 'ORDER_SUBMITTED_PENDING', { id: pending.id, symbol: sym, orderType, triggerPrice: entryPrice });
+      this.db._scheduleSnapshotSave?.();
+      this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
+      return { pendingOrder: pending, portfolio: this.getPortfolio() };
+    }
 
     // Netting: if an opposite-side position exists on this symbol, close/reduce it first instead of hedging
     const oppositeIdx = acct.positions.findIndex(p => p.symbol === sym && p.side !== side);
@@ -147,6 +193,8 @@ export class PaperBrokerService {
       id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       symbol: sym,
       side,
+      orderType,
+      timeInForce,
       qty,
       entryPrice,
       stopLoss,
@@ -154,6 +202,7 @@ export class PaperBrokerService {
       source: orderRequest.source || 'MANUAL_DESK',
       fingerprint: check.fingerprint,
       status: 'FILLED_PAPER',
+      lifecycle: ['CREATED', 'VALIDATED', 'SUBMITTED', 'ACKNOWLEDGED', 'FILLED_PAPER'],
       mode: 'PAPER',
       createdAt: Date.now()
     };
@@ -197,8 +246,43 @@ export class PaperBrokerService {
    * Avoids double-broadcasting because closePosition() handles portfolio broadcast cleanly.
    */
   onTick(tick) {
-    if (!tick || !this.db.paperAccount?.positions?.length) return;
+    if (!tick) return;
     if (tick.isSynthetic && process.env.NODE_ENV === 'production') return;
+
+    // 1. Evaluate Resting LIMIT / STOP_MARKET Pending Orders
+    const pendingList = Array.isArray(this.db.paperAccount?.pendingOrders) ? [...this.db.paperAccount.pendingOrders] : [];
+    for (const p of pendingList) {
+      if (p.symbol !== tick.symbol) continue;
+      const hitLimit = p.orderType === 'LIMIT' && (
+        (p.side === 'BUY' && tick.price <= p.triggerPrice) ||
+        (p.side === 'SELL' && tick.price >= p.triggerPrice)
+      );
+      const hitStop = p.orderType === 'STOP_MARKET' && (
+        (p.side === 'BUY' && tick.price >= p.triggerPrice) ||
+        (p.side === 'SELL' && tick.price <= p.triggerPrice)
+      );
+      if (hitLimit || hitStop) {
+        this.db.paperAccount.pendingOrders = this.db.paperAccount.pendingOrders.filter(x => x.id !== p.id);
+        try {
+          this.submitOrder({
+            symbol: p.symbol,
+            side: p.side,
+            orderType: 'MARKET',
+            qty: p.qty,
+            entryPrice: p.triggerPrice,
+            stopLoss: p.stopLoss,
+            takeProfit: p.takeProfit,
+            source: p.source,
+            confirmed: true,
+            _forceFill: true
+          });
+        } catch (err) {
+          this.db.recordAudit?.('PaperBroker', 'PENDING_ORDER_REJECTED', { id: p.id, symbol: p.symbol, reason: err.message });
+        }
+      }
+    }
+
+    if (!this.db.paperAccount?.positions?.length) return;
 
     const positions = [...this.db.paperAccount.positions];
     for (const pos of positions) {
@@ -287,6 +371,116 @@ export class PaperBrokerService {
     return { closedTrade: savedTrade, reason, portfolio: this.getPortfolio() };
   }
 
+  updatePositionLevels(posId, { stopLoss, takeProfit } = {}) {
+    const pos = this.db.paperAccount.positions.find(p => p.id === posId);
+    if (!pos) throw new Error('Position not found');
+    const spec = getSymbolSpec(pos.symbol);
+
+    if (stopLoss !== undefined && stopLoss !== null && stopLoss !== '') {
+      const sl = Number(stopLoss);
+      if (!Number.isFinite(sl) || sl <= 0) throw new Error('Invalid stopLoss value');
+      if (pos.side === 'BUY' && sl >= pos.entryPrice) throw new Error('BUY stopLoss must stay below entry');
+      if (pos.side === 'SELL' && sl <= pos.entryPrice) throw new Error('SELL stopLoss must stay above entry');
+      pos.stopLoss = Number(sl.toFixed(spec.pricePrecision));
+      pos.slMoved = true;
+    }
+    if (takeProfit !== undefined && takeProfit !== null && takeProfit !== '') {
+      const tp = Number(takeProfit);
+      if (!Number.isFinite(tp) || tp <= 0) throw new Error('Invalid takeProfit value');
+      if (pos.side === 'BUY' && tp <= pos.entryPrice) throw new Error('BUY takeProfit must stay above entry');
+      if (pos.side === 'SELL' && tp >= pos.entryPrice) throw new Error('SELL takeProfit must stay below entry');
+      pos.takeProfit = Number(tp.toFixed(spec.pricePrecision));
+    }
+
+    this.db.recordAudit?.('PaperBroker', 'MODIFY_POSITION_LEVELS', { posId, symbol: pos.symbol, stopLoss: pos.stopLoss, takeProfit: pos.takeProfit });
+    this.db._scheduleSnapshotSave?.();
+    this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
+    return { position: pos, portfolio: this.getPortfolio() };
+  }
+
+  partialClosePosition(posId, fraction = 0.5) {
+    const frac = Math.min(0.95, Math.max(0.1, Number(fraction) || 0.5));
+    const acct = this.db.paperAccount;
+    const pos = acct.positions.find(p => p.id === posId);
+    if (!pos) throw new Error('Position not found');
+
+    const closeQty = Number((pos.qty * frac).toFixed(6));
+    if (closeQty <= 0 || closeQty >= pos.qty) {
+      return this.closePosition(posId, null, 'MANUAL_FULL_CLOSE');
+    }
+
+    const spec = getSymbolSpec(pos.symbol);
+    const tick = this.db.getLatestTick(pos.symbol);
+    const exitPrice = Number((tick?.price || pos.entryPrice).toFixed(spec.pricePrecision));
+    const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
+    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db);
+    const realizedPnl = Number((diff * closeQty * spec.contractSize * usdPerQuote).toFixed(2));
+    const stopDist = pos.initialRiskPerUnit || (pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : null);
+    const rMultiple = stopDist && stopDist > 0 ? Number((diff / stopDist).toFixed(2)) : null;
+
+    const releasedMargin = Number((pos.marginUsed * frac).toFixed(2));
+    pos.qty = Number((pos.qty - closeQty).toFixed(6));
+    pos.marginUsed = Number((pos.marginUsed - releasedMargin).toFixed(2));
+    acct.cash = Number((acct.cash + releasedMargin + realizedPnl).toFixed(2));
+    acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl + realizedPnl).toFixed(2));
+
+    const partialTrade = {
+      symbol: pos.symbol,
+      side: pos.side,
+      entryPrice: pos.entryPrice,
+      exitPrice,
+      stopLoss: pos.initialStopLoss ?? pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      lots: closeQty,
+      pnl: realizedPnl,
+      rMultiple,
+      source: pos.source || 'PAPER',
+      notes: `Partial scale-out (${Math.round(frac * 100)}%)`,
+      closedAt: Date.now()
+    };
+    if (this.journalService) partialTrade.quality = this.journalService.evaluateTradeQuality(partialTrade);
+    this.db.saveTrade(partialTrade);
+    this.db._scheduleSnapshotSave?.();
+    this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
+    return { partialQty: closeQty, realizedPnl, portfolio: this.getPortfolio() };
+  }
+
+  cancelPendingOrder(orderId) {
+    const acct = this.db.paperAccount;
+    if (!Array.isArray(acct.pendingOrders)) return false;
+    const before = acct.pendingOrders.length;
+    acct.pendingOrders = acct.pendingOrders.filter(p => p.id !== orderId);
+    const removed = acct.pendingOrders.length < before;
+    if (removed) {
+      this.db.recordAudit?.('PaperBroker', 'PENDING_ORDER_CANCELLED', { orderId });
+      this.db._scheduleSnapshotSave?.();
+      this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
+    }
+    return removed;
+  }
+
+  reconcilePositions() {
+    const acct = this.db.paperAccount;
+    const usedMarginSum = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
+    const expectedMinCash = 0;
+    const status = acct.cash >= expectedMinCash ? 'RECONCILED' : 'MARGIN_WARNING';
+    this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
+      status,
+      openPositions: acct.positions.length,
+      pendingOrders: acct.pendingOrders?.length || 0,
+      cash: acct.cash,
+      usedMargin: Number(usedMarginSum.toFixed(2))
+    });
+    return {
+      status,
+      timestamp: Date.now(),
+      openPositions: acct.positions.length,
+      pendingOrders: acct.pendingOrders?.length || 0,
+      cash: Number(acct.cash.toFixed(2)),
+      usedMargin: Number(usedMarginSum.toFixed(2))
+    };
+  }
+
   flattenAll() {
     const ids = this.db.paperAccount.positions.map(p => p.id);
     const closed = [];
@@ -294,5 +488,14 @@ export class PaperBrokerService {
       closed.push(this.closePosition(ids[i], null, 'FLATTEN_ALL', { broadcast: i === ids.length - 1 }));
     }
     return { closedCount: closed.length, portfolio: this.getPortfolio() };
+  }
+
+  emergencyKillSwitch(reason = 'OPERATOR_EMERGENCY_STOP') {
+    this.riskFirewall.updateConfig({ kill_switch_active: true });
+    const flattened = this.flattenAll();
+    this.db.recordAudit?.('RiskFirewall', 'EMERGENCY_KILL_SWITCH_ACTIVATED', { reason, closedCount: flattened.closedCount });
+    this.db._scheduleSnapshotSave?.();
+    this.broadcast({ type: 'risk.kill_switch', channel: 'status', data: { active: true, reason, closedCount: flattened.closedCount } });
+    return { active: true, reason, ...flattened };
   }
 }

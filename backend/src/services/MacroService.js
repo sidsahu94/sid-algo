@@ -29,6 +29,7 @@ export class MacroService {
     this.goldDaily = [];   // [{ date, close }]
     this.silverDaily = []; // [{ date, close }]
     this.cotData = this._initializeCotFallback();
+    this.fearAndGreed = null;
     this.lastLiveRefresh = 0;
   }
 
@@ -82,6 +83,7 @@ export class MacroService {
       tasks.push(this._fetchFredSeries(id));
     }
     tasks.push(this._fetchLiveCftcCot('088691'));
+    tasks.push(this._fetchFearAndGreed());
 
     if (yahooProvider) {
       tasks.push((async () => {
@@ -149,7 +151,9 @@ export class MacroService {
       const parsed = [];
       for (const line of tail) {
         const [date, valStr] = line.split(',');
-        const val = Number(valStr);
+        const cleanVal = (valStr || '').trim();
+        if (!cleanVal || cleanVal === '.') continue;
+        const val = Number(cleanVal);
         if (!date || !Number.isFinite(val)) continue;
         const ts = Date.parse(`${date.trim()}T16:00:00Z`);
         if (Number.isFinite(ts)) {
@@ -221,6 +225,26 @@ export class MacroService {
       };
     } catch {
       // Preserve bootstrap if CFTC endpoint unreachable
+    }
+  }
+
+  async _fetchFearAndGreed() {
+    try {
+      const res = await fetch('https://api.alternative.me/fng/?limit=7', { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) return;
+      const json = await res.json();
+      const rows = json?.data || [];
+      if (rows.length > 0) {
+        this.fearAndGreed = {
+          value: Number(rows[0].value),
+          classification: rows[0].value_classification,
+          timestamp: Number(rows[0].timestamp) * 1000,
+          history: rows.map(r => ({ value: Number(r.value), label: r.value_classification, ts: Number(r.timestamp) * 1000 })),
+          source: 'ALTERNATIVE_ME_LIVE'
+        };
+      }
+    } catch {
+      // Non-fatal
     }
   }
 
@@ -475,7 +499,8 @@ export class MacroService {
         },
         goldSilverRatio
       },
-      cotReport: cot
+      cotReport: cot,
+      fearAndGreed: this.fearAndGreed
     };
   }
 

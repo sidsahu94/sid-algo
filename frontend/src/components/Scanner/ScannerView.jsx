@@ -82,14 +82,14 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onNotice }) {
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
           <thead style={{ background: 'var(--bg-secondary)', position: 'sticky', top: 0 }}>
             <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-              <th style={{ padding: '10px 12px' }}>Symbol</th>
-              <th style={{ padding: '10px 12px' }}>Price</th>
-              <th style={{ padding: '10px 12px' }}>Trend / HTF</th>
-              <th style={{ padding: '10px 12px' }}>Support / Res</th>
-              <th style={{ padding: '10px 12px' }}>Signal State</th>
-              <th style={{ padding: '10px 12px' }}>Score</th>
-              <th style={{ padding: '10px 12px' }}>Setups</th>
-              <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Symbol</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Price</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Trend / HTF</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>S / R Levels</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Signal</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Score</th>
+              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Setups</th>
+              <th style={{ padding: '10px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
             </tr>
           </thead>
           <tbody>

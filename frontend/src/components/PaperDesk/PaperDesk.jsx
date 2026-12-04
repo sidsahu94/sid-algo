@@ -1,12 +1,18 @@
 import React, { useState, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 
 export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatus, onToggleAutoTrader, onRefreshPortfolio, onNotice }) {
   const plan = analysis?.signal?.tradePlan;
+  const specPrec = getSymbolSpec(selectedSymbol || 'BTCUSDT')?.pricePrecision ?? 2;
+  const initEntry = plan?.entry || analysis?.currentPrice || 0;
+  const initAtr = analysis?.indicators?.atr14 || (initEntry * 0.01);
   const [symbol, setSymbol] = useState(selectedSymbol || 'BTCUSDT');
   const [side, setSide] = useState(plan?.side || 'BUY');
-  const [entryPrice, setEntryPrice] = useState(plan?.entry || analysis?.currentPrice || 0);
-  const [stopLoss, setStopLoss] = useState(plan?.stopLoss || 0);
-  const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || 0);
+  const [orderType, setOrderType] = useState('MARKET');
+  const [timeInForce, setTimeInForce] = useState('GTC');
+  const [entryPrice, setEntryPrice] = useState(initEntry);
+  const [stopLoss, setStopLoss] = useState(plan?.stopLoss || (initEntry > 0 ? Number((initEntry - initAtr * 1.5).toFixed(specPrec)) : 0));
+  const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || (initEntry > 0 ? Number((initEntry + initAtr * 3.0).toFixed(specPrec)) : 0));
   const [sizedResult, setSizedResult] = useState(null);
   const [riskCheck, setRiskCheck] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
@@ -16,30 +22,38 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const [cfgDraft, setCfgDraft] = useState({});
 
   const [botDraft, setBotDraft] = useState(null);
+  const [strategies, setStrategies] = useState([]);
+  const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
 
   useEffect(() => {
     setSymbol(selectedSymbol);
-    if (plan) {
+    const prec = getSymbolSpec(selectedSymbol || 'BTCUSDT')?.pricePrecision ?? 2;
+    if (plan && analysis?.symbol === selectedSymbol) {
       setSide(plan.side);
       setEntryPrice(plan.entry);
       setStopLoss(plan.stopLoss);
       setTakeProfit(plan.takeProfit);
-    } else if (analysis?.currentPrice) {
-      setEntryPrice(analysis.currentPrice);
+    } else if (analysis?.symbol === selectedSymbol && analysis?.currentPrice) {
+      const px = Number(analysis.currentPrice);
+      const atr = Number(analysis.indicators?.atr14) || px * 0.01;
+      setEntryPrice(Number(px.toFixed(prec)));
+      setStopLoss(Number((px - atr * 1.5).toFixed(prec)));
+      setTakeProfit(Number((px + atr * 3.0).toFixed(prec)));
     }
     setSizedResult(null);
     setRiskCheck(null);
     setStatusMsg(null);
-  }, [selectedSymbol, analysis]);
+  }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
 
   const loadConfig = async () => {
     try {
-      const r = await fetch('/api/risk/config');
-      const j = await r.json();
-      if (j.data) {
-        setRiskConfig(j.data);
-        setCfgDraft(j.data);
+      const [rRes, sRes] = await Promise.all([fetch('/api/risk/config'), fetch('/api/strategies')]);
+      const [rJson, sJson] = await Promise.all([rRes.json(), sRes.json()]);
+      if (rJson.data) {
+        setRiskConfig(rJson.data);
+        setCfgDraft(rJson.data);
       }
+      if (sJson.data) setStrategies(sJson.data);
     } catch {}
   };
 
@@ -97,6 +111,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         body: JSON.stringify({
           symbol,
           side,
+          orderType,
+          timeInForce,
           qty: sizedResult.qty,
           entryPrice: sizedResult.entry,
           stopLoss: sizedResult.stopLoss,
@@ -111,7 +127,9 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         setStatusMsg({ type: 'error', text: json.error?.message || 'Blocked' });
         onNotice?.(json.error?.message || 'Order blocked', 'error');
       } else {
-        const msg = `Executed PAPER ${side} ${sizedResult.qty} ${symbol} @ ${json.data.position.entryPrice} (FP: ${json.data.order.fingerprint})`;
+        const msg = json.data?.pendingOrder
+          ? `Working ${orderType} ${side} ${sizedResult.qty} ${symbol} @ ${json.data.pendingOrder.triggerPrice} (${timeInForce})`
+          : `Executed PAPER ${side} ${sizedResult.qty} ${symbol} @ ${json.data.position.entryPrice} (FP: ${json.data.order.fingerprint})`;
         setStatusMsg({ type: 'success', text: msg });
         onNotice?.(msg, 'success');
         setRiskCheck(null);
@@ -178,7 +196,61 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
     }
   };
 
+  const handlePartialClose = async (posId) => {
+    try {
+      const res = await fetch(`/api/paper/positions/${posId}/partial-close`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fraction: 0.5 })
+      });
+      if (!res.ok) throw new Error('Partial close failed');
+      onNotice?.('Scaled out 50% of position at live mark', 'success');
+      onRefreshPortfolio?.();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleKillSwitch = async () => {
+    try {
+      const active = Boolean(portfolio?.killSwitchActive);
+      const endpoint = active ? '/api/risk/kill-switch/release' : '/api/risk/kill-switch';
+      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'OPERATOR_PANEL_TRIGGER' }) });
+      if (!res.ok) throw new Error('Kill switch call failed');
+      onNotice?.(active ? 'Kill switch released — risk firewall re-armed' : 'EMERGENCY KILL SWITCH ACTIVATED — Bot paused & positions flattened', active ? 'info' : 'error');
+      await loadConfig();
+      onRefreshPortfolio?.();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleToggleStrategy = async (strat) => {
+    const res = await fetch(`/api/strategies/${strat.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled: !strat.enabled })
+    });
+    if (res.ok) loadConfig();
+  };
+
+  const handleCreateStrategy = async (e) => {
+    e.preventDefault();
+    if (!newStrat.name.trim()) return;
+    const res = await fetch('/api/strategies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...newStrat, assets: [selectedSymbol || 'BTCUSDT'], timeframes: ['5m', '15m'] })
+    });
+    if (res.ok) {
+      setNewStrat({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
+      onNotice?.('Strategy saved to Strategy Registry', 'success');
+      loadConfig();
+    }
+  };
+
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
+  const killActive = Boolean(portfolio?.killSwitchActive);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
@@ -186,10 +258,10 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
         <div>
           <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Paper Execution Desk, Risk Firewall & Autonomous Algo Trader
+            Paper Execution Desk, Strategy Engine & Autonomous Algo Trader
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            13-Gate Risk Firewall + SHA-256 Fingerprints + Automatic Setup/Trend Execution + Trailing Breakeven Monitor
+            13-Gate Risk Firewall + Global Kill Switch + Configurable Strategies + Automatic Execution + Trailing Breakeven
           </span>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -197,15 +269,24 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
             ⚙ Risk Rules ({configOpen ? 'Hide' : 'Edit'})
           </button>
           <button onClick={onToggleAutoTrader} className="btn" style={{ borderColor: botEnabled ? '#10b981' : '#f59e0b', color: botEnabled ? '#34d399' : '#fbbf24' }}>
-            🤖 Auto-Algo: {botEnabled ? 'ACTIVE (Click Pause)' : 'PAUSED (Click Enable)'}
+            🤖 Auto-Algo: {botEnabled ? 'ACTIVE (Pause)' : 'PAUSED (Enable)'}
           </button>
           {(portfolio?.positions?.length || 0) > 0 && (
-            <button onClick={handleFlattenAll} className="btn" style={{ borderColor: '#ef4444', color: '#ef4444' }}>
+            <button onClick={handleFlattenAll} className="btn" style={{ borderColor: '#f59e0b', color: '#fbbf24' }}>
               Flatten All ({portfolio.positions.length})
             </button>
           )}
+          <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#10b981' : '#ef4444', color: '#030712', borderColor: killActive ? '#10b981' : '#ef4444', fontWeight: 800 }}>
+            {killActive ? '🔓 Release Kill Switch' : '🛑 EMERGENCY KILL SWITCH'}
+          </button>
         </div>
       </div>
+
+      {killActive && (
+        <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.18)', border: '1px solid #ef4444', borderRadius: '6px', color: '#fca5a5', fontSize: '12px', fontWeight: 700 }}>
+          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall Gate 0.
+        </div>
+      )}
 
       {/* Collapsible Risk Firewall Rules Editor (PUT /api/risk/config) */}
       {configOpen && riskConfig && (
@@ -323,6 +404,22 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
               </select>
             </div>
             <div>
+              <label htmlFor="po-otype" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ORDER TYPE</label>
+              <select id="po-otype" value={orderType} onChange={e => setOrderType(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="MARKET">MARKET</option>
+                <option value="LIMIT">LIMIT</option>
+                <option value="STOP_MARKET">STOP MARKET</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="po-tif" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TIME IN FORCE</label>
+              <select id="po-tif" value={timeInForce} onChange={e => setTimeInForce(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="GTC">GTC</option>
+                <option value="IOC">IOC</option>
+                <option value="DAY">DAY</option>
+              </select>
+            </div>
+            <div>
               <label htmlFor="po-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY PRICE</label>
               <input id="po-entry" type="number" step="any" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
@@ -380,9 +477,42 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
 
         {/* Open Positions + Recent Order History */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Live Open Paper Positions ({portfolio?.positions?.length || 0})
-          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase' }}>
+              Live Open Paper Positions ({portfolio?.positions?.length || 0})
+            </h3>
+            <button
+              onClick={async () => {
+                const r = await fetch('/api/paper/reconcile', { method: 'POST' });
+                const j = await r.json();
+                if (j.data) onNotice?.(`Reconciled: ${j.data.status} (${j.data.openPositions} pos, $${j.data.usedMargin} margin)`, 'info');
+              }}
+              className="btn"
+              style={{ padding: '3px 8px', fontSize: '10px' }}
+            >
+              ⚖ Reconcile Positions
+            </button>
+          </div>
+          {(portfolio?.pendingOrders?.length || 0) > 0 && (
+            <div style={{ padding: '8px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px', border: '1px solid rgba(245,158,11,0.3)', fontSize: '11px' }}>
+              <div style={{ fontWeight: 700, color: '#fbbf24', marginBottom: '4px' }}>Working Pending Orders ({portfolio.pendingOrders.length})</div>
+              {portfolio.pendingOrders.map(po => (
+                <div key={po.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '3px' }}>
+                  <span>{po.symbol} {po.orderType} {po.side} {po.qty} @ {po.triggerPrice} ({po.timeInForce})</span>
+                  <button
+                    onClick={async () => {
+                      await fetch(`/api/paper/orders/${po.id}`, { method: 'DELETE' });
+                      onRefreshPortfolio?.();
+                    }}
+                    className="btn"
+                    style={{ padding: '2px 6px', fontSize: '10px', color: '#ef4444' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
               <thead>
@@ -412,7 +542,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: pos.unrealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
                       {pos.unrealizedPnl >= 0 ? `+$${pos.unrealizedPnl}` : `-$${Math.abs(pos.unrealizedPnl)}`} {pos.currentR != null ? `(${pos.currentR}R)` : ''}
                     </td>
-                    <td style={{ padding: '8px', textAlign: 'right' }}>
+                    <td style={{ padding: '8px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                      <button onClick={() => handlePartialClose(pos.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', marginRight: '4px' }}>50% TP</button>
                       <button onClick={() => handleClosePos(pos.id)} className="btn" style={{ padding: '3px 8px', fontSize: '11px' }}>Close</button>
                     </td>
                   </tr>
@@ -439,6 +570,55 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
               </div>
             ))}
           </div>
+        </div>
+      </div>
+
+      {/* Institutional Analytics Strip + Configurable Strategy Registry */}
+      {portfolio?.analytics && (
+        <div className="card">
+          <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '10px', color: 'var(--accent-cyan)' }}>
+            Institutional Portfolio Risk &amp; Performance Analytics ({portfolio.analytics.totalTrades} Closed Trades • {portfolio.analytics.status})
+          </h4>
+          <div className="responsive-6col" style={{ fontSize: '12px' }}>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span><strong style={{ fontFamily: 'var(--font-mono)' }}>{portfolio.analytics.profitFactor ?? '--'}</strong></div>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SHARPE / SORTINO</span><strong style={{ fontFamily: 'var(--font-mono)' }}>{portfolio.analytics.sharpeRatio ?? 0} / {portfolio.analytics.sortinoRatio ?? 0}</strong></div>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>CALMAR / SQN</span><strong style={{ fontFamily: 'var(--font-mono)' }}>{portfolio.analytics.calmarRatio ?? 0} / {portfolio.analytics.sqn ?? 0}</strong></div>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>MAX DRAWDOWN</span><strong style={{ fontFamily: 'var(--font-mono)', color: '#ef4444' }}>{portfolio.analytics.maxDrawdownPct ?? 0}%</strong></div>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>95% HIST VAR</span><strong style={{ fontFamily: 'var(--font-mono)', color: '#f59e0b' }}>{portfolio.analytics.var95Pct ?? 0}%</strong></div>
+            <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>EXPECTANCY</span><strong style={{ fontFamily: 'var(--font-mono)' }}>${portfolio.analytics.expectancy ?? 0}</strong></div>
+          </div>
+        </div>
+      )}
+
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase' }}>
+            Algorithmic Strategy Registry &amp; Builder ({strategies.filter(s => s.enabled).length}/{strategies.length} Active)
+          </h3>
+          <form onSubmit={handleCreateStrategy} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <input placeholder="New strategy name..." value={newStrat.name} onChange={e => setNewStrat({ ...newStrat, name: e.target.value })} style={{ padding: '4px 8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+            <select value={newStrat.category} onChange={e => setNewStrat({ ...newStrat, category: e.target.value })} style={{ padding: '4px 6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+              <option value="SMC_ICT">SMC/ICT</option>
+              <option value="BREAKOUT">Breakout</option>
+              <option value="TREND_FOLLOWING">Trend Following</option>
+              <option value="MEAN_REVERSION">Mean Reversion</option>
+            </select>
+            <button type="submit" className="btn btn-primary" style={{ padding: '4px 10px', fontSize: '11px' }}>+ Add Strategy</button>
+          </form>
+        </div>
+        <div className="responsive-2col">
+          {strategies.map(st => (
+            <div key={st.id} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: `1px solid ${st.enabled ? 'rgba(16,185,129,0.4)' : 'var(--border-color)'}`, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700 }}>{st.name} <span style={{ fontSize: '10px', color: 'var(--accent-cyan)' }}>v{st.version}</span></div>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)', margin: '3px 0' }}>{st.description}</div>
+                <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}</div>
+              </div>
+              <button onClick={() => handleToggleStrategy(st)} className="btn" style={{ padding: '3px 8px', fontSize: '10px', color: st.enabled ? '#34d399' : '#94a3b8' }}>
+                {st.enabled ? 'ENABLED' : 'DISABLED'}
+              </button>
+            </div>
+          ))}
         </div>
       </div>
     </div>

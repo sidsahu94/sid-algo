@@ -25,11 +25,16 @@ class MemoryStore {
     ];
     this.auditLog = [];
     this.analyses = new Map();
+    this.strategies = [];
+    this.alertRules = [];
+    this.alertNotifications = [];
+    this.autoTraderConfig = null;
     this.paperAccount = {
       startingBalance: 25000,
       cash: 25000,
       positions: [],
       orders: [],
+      pendingOrders: [],
       dailyRealizedPnl: 0,
       tradesToday: 0,
       ordersToday: 0,
@@ -83,10 +88,36 @@ class MemoryStore {
         if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
         if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
         if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
+        if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
+        if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
+        if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
+        if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
         console.log(`[DB] Restored persisted state (${this.trades.length} trades, $${this.paperAccount.cash} cash)`);
       }
     } catch (err) {
       console.warn('[DB] Snapshot load notice:', err.message);
+    }
+  }
+
+  /**
+   * Optional PostgreSQL pool initialization when DATABASE_URL and `pg` package are installed.
+   */
+  async initPostgres(connectionString = process.env.DATABASE_URL) {
+    if (!connectionString) return false;
+    try {
+      const pg = await import('pg');
+      const Pool = pg.default?.Pool || pg.Pool;
+      this.pgPool = new Pool({
+        connectionString,
+        ssl: process.env.PG_SSL === 'false' ? false : { rejectUnauthorized: false }
+      });
+      await this.pgPool.query('SELECT 1');
+      console.log('[DB] PostgreSQL pool connected.');
+      return true;
+    } catch (err) {
+      console.warn('[DB] PostgreSQL unavailable (using MemoryStore + atomic JSON snapshot):', err.message);
+      this.pgPool = null;
+      return false;
     }
   }
 
@@ -111,7 +142,11 @@ class MemoryStore {
         paperAccount: this.paperAccount,
         riskConfig: this.riskConfig,
         signalEvents: this.signalEvents.slice(-1000),
-        auditLog: this.auditLog.slice(0, 500)
+        auditLog: this.auditLog.slice(0, 500),
+        strategies: this.strategies,
+        alertRules: this.alertRules,
+        alertNotifications: this.alertNotifications.slice(0, 200),
+        autoTraderConfig: this.autoTraderConfig
       };
       const tmp = `${this._snapshotPath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));

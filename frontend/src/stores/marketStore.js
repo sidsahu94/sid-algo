@@ -20,6 +20,22 @@ export function useMarketStore() {
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
   const [toasts, setToasts] = useState([]);
+  const [theme, setTheme] = useState(() => localStorage.getItem('sid_algo_theme') || 'dark');
+  const [chatMessages, setChatMessages] = useState([
+    {
+      sender: 'AI_OFFICER',
+      text: 'Adversarial Risk Officer online. Live tool grounding and numeric verification pass active.'
+    }
+  ]);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem('sid_algo_theme', theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
   const [overlays, setOverlays] = useState({
     ema: true,
     bollinger: false,
@@ -418,6 +434,10 @@ export function useMarketStore() {
     toggleOverlay,
     toasts,
     pushToast,
-    dismissToast
+    dismissToast,
+    theme,
+    toggleTheme,
+    chatMessages,
+    setChatMessages
   };
 }

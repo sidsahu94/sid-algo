@@ -89,6 +89,36 @@ export function calculateMetrics(trades, initialCapital = 10000) {
     }
   }
 
+  // Trade Return Distribution -> Sharpe, Sortino, Calmar, Recovery Factor, and Historical 95% VaR
+  const returnsPct = [];
+  for (let i = 1; i < equityCurve.length; i++) {
+    const prev = equityCurve[i - 1];
+    if (prev > 0) returnsPct.push((equityCurve[i] - prev) / prev);
+  }
+  let sharpeRatio = 0;
+  let sortinoRatio = 0;
+  let var95Pct = 0;
+  if (returnsPct.length > 1) {
+    const meanRet = returnsPct.reduce((a, b) => a + b, 0) / returnsPct.length;
+    const stdAll = Math.sqrt(returnsPct.reduce((a, r) => a + Math.pow(r - meanRet, 2), 0) / (returnsPct.length - 1));
+    const downside = returnsPct.filter(r => r < 0);
+    const downDev = downside.length > 0
+      ? Math.sqrt(downside.reduce((a, r) => a + r * r, 0) / returnsPct.length)
+      : 0;
+    const scale = Math.sqrt(252);
+    if (stdAll > 0) sharpeRatio = Number(((meanRet / stdAll) * scale).toFixed(2));
+    if (downDev > 0) sortinoRatio = Number(((meanRet / downDev) * scale).toFixed(2));
+    else if (meanRet > 0) sortinoRatio = 9.99;
+
+    const sortedRets = [...returnsPct].sort((a, b) => a - b);
+    const varIdx = Math.max(0, Math.floor(0.05 * sortedRets.length));
+    var95Pct = Number((Math.abs(Math.min(0, sortedRets[varIdx])) * 100).toFixed(2));
+  }
+
+  const totalReturnPct = initialCapital > 0 ? (netProfit / initialCapital) * 100 : 0;
+  const calmarRatio = maxDrawdownPct > 0 ? Number((totalReturnPct / maxDrawdownPct).toFixed(2)) : (netProfit > 0 ? 9.99 : 0);
+  const recoveryFactor = maxDrawdownAmount > 0 ? Number((netProfit / maxDrawdownAmount).toFixed(2)) : (netProfit > 0 ? 9.99 : 0);
+
   return {
     totalTrades: n,
     wins,
@@ -102,6 +132,11 @@ export function calculateMetrics(trades, initialCapital = 10000) {
     averageR: Number(meanR.toFixed(2)),
     expectancy,
     sqn,
+    sharpeRatio,
+    sortinoRatio,
+    calmarRatio,
+    recoveryFactor,
+    var95Pct,
     avgWin: Number(avgWin.toFixed(2)),
     avgLoss: Number(avgLoss.toFixed(2)),
     status: n < 30 ? 'INSUFFICIENT_SAMPLE' : n >= 100 ? 'STATISTICALLY_VALID' : 'DEVELOPING_SAMPLE'

@@ -18,6 +18,7 @@ export class DataHealthTracker {
         gapCount: 0,
         outlierCount: 0,
         reconnects: 0,
+        cleanTickStreak: 0,
         dataMode: 'UNKNOWN',
         isSynthetic: false
       });
@@ -40,11 +41,21 @@ export class DataHealthTracker {
     stat.totalTicks += 1;
     stat.isSynthetic = Boolean(meta.isSynthetic);
     stat.dataMode = meta.dataMode || (meta.isSynthetic ? 'SYNTHETIC' : 'LIVE');
+
+    // Recover gradually from transient startup/reconnect gaps after sustained healthy live ticks
+    if (!meta.isSynthetic) {
+      stat.cleanTickStreak += 1;
+      if (stat.cleanTickStreak >= 10 && stat.gapCount > 0) {
+        stat.gapCount = Math.max(0, stat.gapCount - 1);
+        stat.cleanTickStreak = 0;
+      }
+    }
   }
 
   recordOutlier(symbol) {
     const stat = this._ensureStat(symbol);
     stat.outlierCount += 1;
+    stat.cleanTickStreak = 0;
   }
 
   recordGap(symbol, missingBars = 1) {
@@ -69,10 +80,10 @@ export class DataHealthTracker {
       score -= 15;
     }
 
-    // Freshness against actual market quote timestamp (not just local poll time)
+    // Freshness against actual market quote timestamp (allow normal 75s REST polling cache cadence)
     const tickAgeMs = Math.max(0, Date.now() - stat.lastTickTs);
-    if (tickAgeMs > 30000) {
-      score -= Math.min(45, Math.floor((tickAgeMs - 30000) / 2000));
+    if (tickAgeMs > 75000) {
+      score -= Math.min(45, Math.floor((tickAgeMs - 75000) / 3000));
     }
 
     // Outlier rate penalty

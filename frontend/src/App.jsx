@@ -23,6 +23,9 @@ export function App() {
   const [secondaryCandles, setSecondaryCandles] = useState([]);
   const [tmPrefill, setTmPrefill] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [microstructure, setMicrostructure] = useState(null);
 
   const {
     selectedSymbol,
@@ -48,7 +51,11 @@ export function App() {
     toggleOverlay,
     toasts,
     pushToast,
-    dismissToast
+    dismissToast,
+    theme,
+    toggleTheme,
+    chatMessages,
+    setChatMessages
   } = useMarketStore();
 
   // Fetch secondary split-pane candles when comparison mode is enabled
@@ -60,9 +67,18 @@ export function App() {
       .catch(() => {});
   }, [splitChartMode, secondarySymbol, selectedTimeframe]);
 
-  // Global keyboard shortcuts (1-7 switch timeframes on Terminal)
+  // Global keyboard shortcuts (Ctrl+K symbol search, Escape close modal, 1-7 timeframes on Terminal)
   useEffect(() => {
     const onKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setSearchOpen(prev => !prev);
+        return;
+      }
+      if (e.key === 'Escape' && searchOpen) {
+        setSearchOpen(false);
+        return;
+      }
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (activeTab === 'TERMINAL' && e.key >= '1' && e.key <= '7') {
         const idx = Number(e.key) - 1;
@@ -71,7 +87,25 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, setSelectedTimeframe]);
+  }, [activeTab, setSelectedTimeframe, searchOpen]);
+
+  // Load L2 OrderBook & Perpetual Funding Telemetry for Crypto pairs on active terminal
+  useEffect(() => {
+    if (activeTab !== 'TERMINAL') return;
+    let active = true;
+    const fetchMicro = () => {
+      fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
+        .then(r => r.json())
+        .then(j => { if (active) setMicrostructure(j.data || null); })
+        .catch(() => {});
+    };
+    fetchMicro();
+    const timer = setInterval(fetchMicro, 15000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [selectedSymbol, activeTab]);
 
   const handleCopyAiBrief = async () => {
     try {
@@ -130,7 +164,7 @@ export function App() {
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div style={{ width: '10px', height: '10px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
             <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-              Apex Algo
+              Sid Algo
             </h1>
           </div>
           <a
@@ -172,8 +206,27 @@ export function App() {
           ))}
         </nav>
 
-        {/* System Telemetry, Auto-Algo Status & Portfolio Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        {/* System Telemetry, Search, Theme, Auto-Algo Status & Portfolio Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <button
+            onClick={() => setSearchOpen(true)}
+            className="btn"
+            style={{ fontSize: '10px', padding: '3px 7px' }}
+            title="Global Symbol Search (Ctrl+K)"
+          >
+            🔍 Ctrl+K
+          </button>
+
+          <button
+            onClick={toggleTheme}
+            className="btn"
+            style={{ fontSize: '10px', padding: '3px 7px' }}
+            aria-label="Toggle Light or Dark theme"
+            title="Switch Dark / Light Theme"
+          >
+            {theme === 'dark' ? '☀' : '🌙'}
+          </button>
+
           <button
             onClick={toggleAutoTrader}
             className="btn"
@@ -233,17 +286,7 @@ export function App() {
               role="tab"
               aria-selected={mobilePane === p.id}
               onClick={() => setMobilePane(p.id)}
-              style={{
-                flex: 1,
-                padding: '6px 4px',
-                borderRadius: '4px',
-                border: 'none',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                background: mobilePane === p.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                color: mobilePane === p.id ? '#030712' : 'var(--text-muted)'
-              }}
+              className={`mobile-pane-btn ${mobilePane === p.id ? 'active' : ''}`}
             >
               {p.label}
             </button>
@@ -413,6 +456,26 @@ export function App() {
                   </div>
                 </div>
 
+                {/* 3-Layer Independent Decision Separation */}
+                {analysis && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', fontSize: '9px', marginBottom: '8px' }}>
+                    <div style={{ padding: '4px 6px', background: 'rgba(6,182,212,0.08)', borderRadius: '4px', borderTop: '2px solid var(--accent-cyan)' }}>
+                      <div style={{ color: 'var(--text-muted)' }}>1. ANALYSIS</div>
+                      <strong style={{ color: '#fff' }}>{analysis.structure?.trend}</strong>
+                    </div>
+                    <div style={{ padding: '4px 6px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px', borderTop: `2px solid ${sigStateColor}` }}>
+                      <div style={{ color: 'var(--text-muted)' }}>2. DECISION</div>
+                      <strong style={{ color: sigStateColor }}>{sig?.state || 'NO_TRADE'}</strong>
+                    </div>
+                    <div style={{ padding: '4px 6px', background: 'rgba(16,185,129,0.08)', borderRadius: '4px', borderTop: `2px solid ${dataHealth >= 70 && !paperPortfolio?.killSwitchActive ? '#10b981' : '#ef4444'}` }}>
+                      <div style={{ color: 'var(--text-muted)' }}>3. EXECUTION</div>
+                      <strong style={{ color: dataHealth >= 70 && !paperPortfolio?.killSwitchActive ? '#34d399' : '#f87171' }}>
+                        {paperPortfolio?.killSwitchActive ? 'KILL_LOCK' : (dataHealth >= 70 && plan ? 'PERMITTED' : 'GATED')}
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
                 {sig?.risks?.length > 0 && (
                   <div style={{ padding: '7px 9px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fca5a5', marginBottom: '8px' }}>
                     <strong>Risks / Vetoes:</strong>
@@ -450,9 +513,59 @@ export function App() {
                         {smc?.killzone?.name || 'OFF SESSION'}
                       </strong>
                     </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>SUPERTREND</span>
+                      <strong style={{ fontSize: '10px', color: ind.supertrendDir === 'bull' ? '#10b981' : ind.supertrendDir === 'bear' ? '#ef4444' : 'var(--text-muted)' }}>
+                        {ind.supertrendDir ? `${ind.supertrendDir.toUpperCase()} (${ind.supertrendLevel ?? '--'})` : '--'}
+                      </strong>
+                    </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>MFI / CCI</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{ind.mfi14 ?? '--'} / {ind.cci20 ?? '--'}</strong>
+                    </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>PDH / PDL</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                        {analysis?.structure?.sessionLevels?.pdh?.toFixed(prec) ?? '--'} / {analysis?.structure?.sessionLevels?.pdl?.toFixed(prec) ?? '--'}
+                      </strong>
+                    </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>HMA(16) / CMF</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{ind.hma16 ?? '--'} / {ind.cmf20 ?? '--'}</strong>
+                    </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>SAR / PIVOT PP</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                        {ind.parabolicSarDir?.toUpperCase() || '--'} / {analysis?.structure?.pivots?.pp ?? '--'}
+                      </strong>
+                    </div>
+                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
+                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>NDOG CE</span>
+                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                        {smc?.openingGaps?.ndog?.ce ? Number(smc.openingGaps.ndog.ce).toFixed(prec) : '--'}
+                      </strong>
+                    </div>
                   </div>
                 )}
               </div>
+
+              {microstructure?.available && (
+                <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                    <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+                      Live L2 OrderBook &amp; Funding ({microstructure.symbol})
+                    </span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: microstructure.imbalancePct >= 0 ? '#10b981' : '#ef4444' }}>
+                      Imbal: {microstructure.imbalancePct > 0 ? `+${microstructure.imbalancePct}%` : `${microstructure.imbalancePct}%`}
+                    </span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
+                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
+                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>FUNDING</span>{microstructure.fundingRatePct != null ? `${microstructure.fundingRatePct}%` : '--'}</div>
+                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OPEN INT</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : '--'}</div>
+                  </div>
+                </div>
+              )}
 
               {plan && (
                 <div className="card">
@@ -571,9 +684,59 @@ export function App() {
         {activeTab === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
 
         {activeTab === 'AI_OFFICER' && (
-          <AiView selectedSymbol={selectedSymbol} analysis={analysis} />
+          <AiView
+            selectedSymbol={selectedSymbol}
+            analysis={analysis}
+            chatMessages={chatMessages}
+            setChatMessages={setChatMessages}
+          />
         )}
       </div>
+
+      {/* Global Ctrl+K Symbol Search Modal */}
+      {searchOpen && (
+        <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Global Instrument Search &amp; Subscribe</h3>
+              <button onClick={() => setSearchOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
+            </div>
+            <input
+              autoFocus
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value.toUpperCase())}
+              onKeyDown={async (e) => {
+                if (e.key === 'Enter' && searchQuery.trim()) {
+                  const target = searchQuery.trim();
+                  if (!watchlist.some(w => w.symbol === target)) await addSymbol(target);
+                  setSelectedSymbol(target);
+                  setSearchQuery('');
+                  setSearchOpen(false);
+                }
+              }}
+              placeholder="Type symbol (e.g. BTCUSDT, DOGEUSDT, RELIANCE.NS, XAUUSD) + Enter"
+              style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', marginBottom: '10px', fontSize: '12px' }}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '240px', overflowY: 'auto' }}>
+              {watchlist.filter(w => !searchQuery || w.symbol.includes(searchQuery) || (w.name || '').toUpperCase().includes(searchQuery)).map(w => (
+                <button
+                  key={w.symbol}
+                  onClick={() => {
+                    setSelectedSymbol(w.symbol);
+                    setActiveTab('TERMINAL');
+                    setSearchQuery('');
+                    setSearchOpen(false);
+                  }}
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', fontSize: '12px' }}
+                >
+                  <span><strong>{w.symbol}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>({w.assetClass})</span></span>
+                  <span style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Toast Notification Stack */}
       {toasts.length > 0 && (

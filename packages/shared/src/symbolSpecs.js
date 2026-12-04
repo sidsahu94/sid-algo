@@ -359,35 +359,204 @@ export const SYMBOL_SPECS = {
     volumeType: 'REAL',
     dailyCloseHourUTC: 21,
     weekendGaps: true
+  },
+  'XAGUSD': {
+    symbol: 'XAGUSD',
+    name: 'Spot Silver / US Dollar',
+    assetClass: 'COMMODITY_METALS',
+    quoteCurrency: 'USD',
+    baseCurrency: 'XAG',
+    contractSize: 5000,
+    tickSize: 0.001,
+    tickValuePerLot: 5.0,
+    pipSize: 0.01,
+    pipValuePerLot: 50.0,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 50.0,
+    pricePrecision: 3,
+    defaultLeverage: 20,
+    marginRate: 0.05,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'USOIL': {
+    symbol: 'USOIL',
+    name: 'WTI Crude Oil',
+    assetClass: 'COMMODITY_ENERGY',
+    quoteCurrency: 'USD',
+    baseCurrency: 'WTI',
+    contractSize: 100,
+    tickSize: 0.01,
+    tickValuePerLot: 1.0,
+    pipSize: 0.01,
+    pipValuePerLot: 1.0,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 100.0,
+    pricePrecision: 2,
+    defaultLeverage: 20,
+    marginRate: 0.05,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'NIFTY50': {
+    symbol: 'NIFTY50',
+    name: 'NSE Nifty 50 Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'INR',
+    baseCurrency: 'NIFTY',
+    contractSize: 1,
+    tickSize: 0.05,
+    tickValuePerLot: 0.05,
+    pipSize: 1.0,
+    pipValuePerLot: 1.0,
+    minLot: 1,
+    lotStep: 1,
+    maxLot: 1800,
+    pricePrecision: 2,
+    defaultLeverage: 5,
+    marginRate: 0.2,
+    volumeType: 'REAL',
+    dailyCloseHourUTC: 10,
+    weekendGaps: true
+  },
+  'BANKNIFTY': {
+    symbol: 'BANKNIFTY',
+    name: 'NSE Bank Nifty Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'INR',
+    baseCurrency: 'BANKNIFTY',
+    contractSize: 1,
+    tickSize: 0.05,
+    tickValuePerLot: 0.05,
+    pipSize: 1.0,
+    pipValuePerLot: 1.0,
+    minLot: 1,
+    lotStep: 1,
+    maxLot: 900,
+    pricePrecision: 2,
+    defaultLeverage: 5,
+    marginRate: 0.2,
+    volumeType: 'REAL',
+    dailyCloseHourUTC: 10,
+    weekendGaps: true
   }
 };
 
 /**
- * Retrieves specification for a canonical symbol.
+ * Retrieves specification for a canonical symbol (auto-classifying unknown Crypto, FX, and NSE/BSE instruments).
  * @param {string} symbol
  * @returns {object}
  */
 export function getSymbolSpec(symbol) {
   const canonical = symbol ? symbol.toUpperCase().replace(/[/_-]/g, '') : '';
-  const spec = SYMBOL_SPECS[canonical] || SYMBOL_SPECS[symbol];
+  const spec = SYMBOL_SPECS[canonical] || SYMBOL_SPECS[symbol?.toUpperCase?.()];
   if (!spec) {
-    // Return standard generic fallback
+    // Auto-classify Crypto spot/perp (*USDT / *USDC / *USD on known coins)
+    if (/^[A-Z0-9]{2,10}(USDT|USDC)$/.test(canonical)) {
+      const base = canonical.replace(/(USDT|USDC)$/, '');
+      const isSubDollar = ['DOGE', 'SHIB', 'PEPE', 'ADA', 'XLM', 'TRX', 'HBAR'].includes(base);
+      const precision = isSubDollar ? 5 : 2;
+      const tickSize = isSubDollar ? 0.00001 : 0.01;
+      return {
+        symbol: canonical,
+        name: `${base} / Tether USD`,
+        assetClass: 'CRYPTO',
+        quoteCurrency: canonical.endsWith('USDC') ? 'USDC' : 'USDT',
+        baseCurrency: base,
+        contractSize: 1.0,
+        tickSize,
+        tickValuePerLot: tickSize,
+        pipSize: tickSize * 10,
+        pipValuePerLot: tickSize * 10,
+        minLot: isSubDollar ? 1 : 0.01,
+        lotStep: isSubDollar ? 1 : 0.01,
+        maxLot: 100000,
+        pricePrecision: precision,
+        defaultLeverage: 5,
+        marginRate: 0.2,
+        volumeType: 'REAL',
+        dailyCloseHourUTC: 0,
+        weekendGaps: false
+      };
+    }
+
+    // Auto-classify Indian NSE / BSE equities
+    const upperRaw = String(symbol || '').toUpperCase();
+    if (upperRaw.endsWith('.NS') || upperRaw.endsWith('.BO')) {
+      return {
+        symbol: upperRaw,
+        name: upperRaw,
+        assetClass: 'INDIAN_EQUITY',
+        quoteCurrency: 'INR',
+        baseCurrency: upperRaw.replace(/\.(NS|BO)$/, ''),
+        contractSize: 1,
+        tickSize: 0.05,
+        tickValuePerLot: 0.05,
+        pipSize: 0.05,
+        pipValuePerLot: 0.05,
+        minLot: 1,
+        lotStep: 1,
+        maxLot: 10000,
+        pricePrecision: 2,
+        defaultLeverage: 1,
+        marginRate: 1.0,
+        volumeType: 'REAL',
+        dailyCloseHourUTC: 10,
+        weekendGaps: true
+      };
+    }
+
+    // Auto-classify 6-character G10 Forex pairs
+    if (/^(EUR|GBP|AUD|NZD|USD|CAD|CHF|JPY){2}$/.test(canonical)) {
+      const baseCurrency = canonical.slice(0, 3);
+      const quoteCurrency = canonical.slice(3, 6);
+      const isJpy = quoteCurrency === 'JPY';
+      return {
+        symbol: canonical,
+        name: `${baseCurrency} / ${quoteCurrency}`,
+        assetClass: 'FOREX',
+        quoteCurrency,
+        baseCurrency,
+        contractSize: 100000,
+        tickSize: isJpy ? 0.001 : 0.00001,
+        tickValuePerLot: isJpy ? 0.67 : 1.0,
+        pipSize: isJpy ? 0.01 : 0.0001,
+        pipValuePerLot: isJpy ? 6.7 : 10.0,
+        minLot: 0.01,
+        lotStep: 0.01,
+        maxLot: 100.0,
+        pricePrecision: isJpy ? 3 : 5,
+        defaultLeverage: 30,
+        marginRate: 0.0333,
+        volumeType: 'TICK',
+        dailyCloseHourUTC: 21,
+        weekendGaps: true
+      };
+    }
+
+    // Return clean US Equity / Generic fallback
     return {
-      symbol,
+      symbol: canonical || symbol,
       name: symbol,
-      assetClass: 'GENERIC',
+      assetClass: 'EQUITY',
+      quoteCurrency: 'USD',
+      baseCurrency: canonical || symbol,
       contractSize: 1,
       tickSize: 0.01,
       tickValuePerLot: 0.01,
-      minLot: 0.01,
-      lotStep: 0.01,
-      maxLot: 100,
+      minLot: 1,
+      lotStep: 1,
+      maxLot: 10000,
       pricePrecision: 2,
-      defaultLeverage: 10,
-      marginRate: 0.1,
-      volumeType: 'TICK',
-      dailyCloseHourUTC: 0,
-      weekendGaps: false
+      defaultLeverage: 1,
+      marginRate: 1.0,
+      volumeType: 'REAL',
+      dailyCloseHourUTC: 21,
+      weekendGaps: true
     };
   }
   return spec;

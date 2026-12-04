@@ -109,8 +109,32 @@ export class NewsIntelService {
       }
     }));
 
-    items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
-    return items.slice(0, limit);
+    const dedupMap = new Map();
+    for (const item of items) {
+      const key = (item.link || item.title || '').trim().toLowerCase();
+      if (!key) continue;
+      if (!dedupMap.has(key)) {
+        dedupMap.set(key, {
+          ...item,
+          tickers: item.ticker ? [item.ticker] : []
+        });
+      } else {
+        const existing = dedupMap.get(key);
+        if (item.ticker && !existing.tickers.includes(item.ticker)) {
+          existing.tickers.push(item.ticker);
+          existing.ticker = existing.tickers.join(', ');
+        }
+        if (Array.isArray(item.tags)) {
+          for (const t of item.tags) {
+            if (!existing.tags.includes(t)) existing.tags.push(t);
+          }
+        }
+      }
+    }
+
+    const deduped = Array.from(dedupMap.values());
+    deduped.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    return deduped.slice(0, limit);
   }
 
   parseRssXml(xmlText, ticker) {
@@ -164,7 +188,7 @@ export class NewsIntelService {
     }
 
     // SEC EDGAR accepts an identifiable User-Agent header
-    const ua = process.env.SEC_USER_AGENT || 'ApexAlgoTerminal research@apex-terminal.local';
+    const ua = process.env.SEC_USER_AGENT || 'SidAlgoTerminal research@sid-algo.local';
 
     try {
       if (!this.tickersCache || Date.now() - this.tickersFetchedAt > 24 * 3600000) {

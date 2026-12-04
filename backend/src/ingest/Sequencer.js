@@ -46,10 +46,10 @@ export class Sequencer {
 
     const streamKey = `${candle.feed || 'default'}:${candle.symbol}:${candle.timeframe}`;
     const prevTs = this.latestCandleTsPerStream.get(streamKey) || null;
-    if (candle.timestamp > (prevTs || 0)) {
+    if (candle.state === 'CLOSED' && candle.timestamp > (prevTs || 0)) {
       this.latestCandleTsPerStream.set(streamKey, candle.timestamp);
     }
-    return { accepted: true, prevTimestamp: prevTs };
+    return { accepted: true, prevTimestamp: candle.state === 'CLOSED' ? prevTs : null };
   }
 
   _trackKey(key) {

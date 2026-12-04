@@ -1,6 +1,6 @@
 {
-  "name": "Apex Algo Terminal",
-  "short_name": "ApexAlgo",
+  "name": "Sid Algo Terminal",
+  "short_name": "SidAlgo",
   "description": "Multi-asset live market research, SMC & ORB algo signals, 10,000-run Time Machine, and Paper Broker.",
   "start_url": "/",
   "display": "standalone",

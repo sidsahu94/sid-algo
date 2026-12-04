@@ -22,6 +22,7 @@ import {
   liveAnalyst,
   paperBroker,
   autoTrader,
+  alertService,
   macroService,
   calendarService,
   setBroadcastHandler
@@ -32,12 +33,26 @@ const __dirname = path.dirname(__filename);
 const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
 const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', '..', 'database', 'runtime-snapshot.json');
 
-// Enable durable disk state restoration & autosave
+// Enable durable disk state restoration & autosave + optional PostgreSQL pool
 db.enablePersistence(snapshotPath);
+alertService.restoreFromDb();
+autoTrader.restoreFromDb();
+db.initPostgres().catch(() => {});
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
+
+// HTTP Security Headers
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 
 const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
@@ -45,6 +60,27 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
 
 app.use(cors(allowedOrigins ? { origin: allowedOrigins, credentials: true } : {}));
 app.use(express.json({ limit: '128kb' }));
+
+// Lightweight Sliding-Window Rate Limiter on expensive/mutating routes
+const rateBuckets = new Map();
+app.use('/api', (req, res, next) => {
+  const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/');
+  if (!expensive) return next();
+  const key = `${req.ip || 'local'}:${req.path.split('/').slice(0, 3).join('/')}`;
+  const now = Date.now();
+  const winMs = 60000;
+  let bucket = rateBuckets.get(key);
+  if (!bucket || now - bucket.start > winMs) {
+    bucket = { start: now, count: 0 };
+    rateBuckets.set(key, bucket);
+    if (rateBuckets.size > 1000) rateBuckets.clear();
+  }
+  bucket.count += 1;
+  if (bucket.count > 120) {
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Rate limit exceeded; retry shortly.' } });
+  }
+  next();
+});
 
 // Attach API Routes
 app.use('/api', apiRouter);
@@ -56,7 +92,7 @@ if (fs.existsSync(frontendDistDir)) {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
     const accept = req.headers.accept || '';
     if (!accept.includes('text/html') && accept.includes('application/json') && req.path === '/') {
-      return res.json({ name: 'Apex Algo Terminal & Gateway', version: '2.1.0', status: runtimeState.isReady ? 'online' : 'warming', timestamp: Date.now() });
+      return res.json({ name: 'Sid Algo Terminal & Gateway', version: '2.2.0', status: runtimeState.isReady ? 'online' : 'warming', timestamp: Date.now() });
     }
     res.sendFile(path.join(frontendDistDir, 'index.html'));
   });
@@ -127,7 +163,15 @@ if (yahoo && yahooSymbols.length > 0) {
 }
 
 async function prefillInitialData() {
-  console.log(`[Ingestion] Parallel pre-fill & initial multi-TF scan across ${watchlist.length} symbols...`);
+  console.log(`[Ingestion] Parallel pre-fill, live macro/calendar sync & multi-TF scan across ${watchlist.length} symbols...`);
+
+  // Sync calendar & macro first so initial closed-bar analysis incorporates active blackout & regime checks
+  const [macroRes, calRes] = await Promise.all([
+    macroService.refreshLiveData(providerRegistry.yahoo),
+    calendarService.refreshLiveEvents()
+  ]);
+  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh;
+  runtimeState.lastCalendarSyncAt = Date.now();
 
   await Promise.all(watchlist.map(async (sym) => {
     try {
@@ -156,14 +200,6 @@ async function prefillInitialData() {
   }));
 
   runtimeState.lastPrefillAt = Date.now();
-
-  // Sync live Macro (FRED CSV + CFTC COT + Gold/Silver) and Live Economic Calendar
-  const [macroRes, calRes] = await Promise.all([
-    macroService.refreshLiveData(providerRegistry.yahoo),
-    calendarService.refreshLiveEvents()
-  ]);
-  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh;
-  runtimeState.lastCalendarSyncAt = Date.now();
   runtimeState.isReady = true;
 
   console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources.DFII10}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
@@ -193,7 +229,7 @@ function getLanAddresses() {
 server.listen(PORT, HOST, async () => {
   const lanIps = getLanAddresses();
   console.log(`====================================================`);
-  console.log(`🚀 Apex Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
+  console.log(`🚀 Sid Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
   console.log(`🏠 Local URL:   http://localhost:${PORT}`);
   for (const ip of lanIps) {
     console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);

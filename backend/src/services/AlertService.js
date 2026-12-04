@@ -9,17 +9,71 @@ import { getSymbolSpec } from '@trading-platform/shared';
 
 const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
 
+function isSafeWebhookUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return false;
+  if (process.env.ALLOW_LOCAL_WEBHOOKS === 'true') return true;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '::1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('169.254.') ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal')
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export class AlertService {
-  constructor(calendarService = null) {
+  constructor(calendarService = null, db = null) {
     this.calendarService = calendarService;
+    this.db = db;
     this.rules = new Map();
     this.notifications = [];
     this.deliveryLogs = [];
     this.cooldowns = new Map();
+    this.restoreFromDb();
+  }
+
+  restoreFromDb() {
+    if (!this.db) return;
+    if (Array.isArray(this.db.alertRules)) {
+      for (const r of this.db.alertRules) {
+        if (r?.id) this.rules.set(r.id, r);
+      }
+    }
+    if (Array.isArray(this.db.alertNotifications) && this.notifications.length === 0) {
+      this.notifications = [...this.db.alertNotifications];
+    }
+  }
+
+  _syncToDb() {
+    if (!this.db) return;
+    this.db.alertRules = Array.from(this.rules.values());
+    this.db.alertNotifications = this.notifications.slice(0, 200);
+    this.db._scheduleSnapshotSave?.();
   }
 
   createRule(rule = {}) {
     const id = rule.id || `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
+    let safeHook = null;
+    if (rule.webhookUrl) {
+      if (!isSafeWebhookUrl(rule.webhookUrl)) {
+        throw new Error('Blocked unsafe/private webhook URL (public HTTP/HTTPS endpoint required).');
+      }
+      safeHook = rule.webhookUrl;
+    }
     const newRule = {
       id,
       name: rule.name || 'Unnamed Alert',
@@ -27,7 +81,7 @@ export class AlertService {
       symbol: (rule.symbol || 'ANY').toUpperCase(),
       timeframe: rule.timeframe || null,
       channels: Array.isArray(rule.channels) ? rule.channels : ['IN_APP'],
-      webhookUrl: typeof rule.webhookUrl === 'string' && /^https?:\/\//i.test(rule.webhookUrl) ? rule.webhookUrl : null,
+      webhookUrl: safeHook,
       urgency: rule.urgency || 'MEDIUM',
       soundFile: rule.soundFile || 'chime.mp3',
       muteDuringBlackout: rule.muteDuringBlackout !== false,
@@ -39,6 +93,7 @@ export class AlertService {
       createdAt: Date.now()
     };
     this.rules.set(id, newRule);
+    this._syncToDb();
     return newRule;
   }
 
@@ -51,7 +106,9 @@ export class AlertService {
   }
 
   deleteRule(id) {
-    return this.rules.delete(id);
+    const ok = this.rules.delete(id);
+    if (ok) this._syncToDb();
+    return ok;
   }
 
   _getCurrenciesForSymbol(symbol) {

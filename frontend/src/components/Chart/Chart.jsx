@@ -8,6 +8,9 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
   const [hoverState, setHoverState] = useState({ idx: null, pos: null });
   const [sizeRev, setSizeRev] = useState(0);
+  const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | LINE
+  const [drawMode, setDrawMode] = useState(false);
+  const [drawnLines, setDrawnLines] = useState({}); // { [symbol]: [price, ...] }
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
@@ -50,10 +53,24 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const maxOffset = Math.max(0, totalLen - visibleCount);
   const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
   const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
-  const visibleCandles = useMemo(
-    () => candles.slice(startIndex, startIndex + visibleCount),
-    [candles, startIndex, visibleCount]
-  );
+  const visibleCandles = useMemo(() => {
+    const raw = candles.slice(startIndex, startIndex + visibleCount);
+    if (chartType !== 'HEIKIN_ASHI' || raw.length === 0) return raw;
+    const ha = [];
+    for (let i = 0; i < raw.length; i++) {
+      const c = raw[i];
+      const haClose = (c.open + c.high + c.low + c.close) / 4;
+      const haOpen = i === 0 ? (c.open + c.close) / 2 : (ha[i - 1].open + ha[i - 1].close) / 2;
+      ha.push({
+        ...c,
+        open: haOpen,
+        close: haClose,
+        high: Math.max(c.high, haOpen, haClose),
+        low: Math.min(c.low, haOpen, haClose)
+      });
+    }
+    return ha;
+  }, [candles, startIndex, visibleCount, chartType]);
 
   // BUG-15 fix: Memoize expensive indicators separately from crosshair movement
   const showRsi = Boolean(overlays.rsi);
@@ -148,9 +165,40 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.stroke();
 
       const priceVal = paddedMax - (paddedRange / 5) * i;
+      const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
       ctx.fillStyle = '#64748b';
       ctx.font = '11px JetBrains Mono, monospace';
-      ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, y + 4);
+      ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
+    }
+
+    // Track left-aligned label Y positions so S/R & OB tags never overlap
+    const usedLeftLabelY = [];
+    const reserveLeftY = (desiredY) => {
+      let cy = Math.max(12, Math.min(chartHeight - 6, desiredY));
+      while (usedLeftLabelY.some(prev => Math.abs(prev - cy) < 13)) {
+        cy = cy + 13 <= chartHeight - 6 ? cy + 13 : cy - 13;
+      }
+      usedLeftLabelY.push(cy);
+      return cy;
+    };
+
+    // Custom User Drawn Horizontal Levels
+    const symLines = drawnLines[symbol] || [];
+    for (const lvl of symLines) {
+      const y = priceToY(lvl);
+      if (y < 0 || y > chartHeight) continue;
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(chartWidth, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ly = reserveLeftY(y - 3);
+      ctx.fillStyle = '#38bdf8';
+      ctx.font = 'bold 9px JetBrains Mono, monospace';
+      ctx.fillText(`USER ${lvl.toFixed(precision)}`, 6, ly);
     }
 
     // Support & Resistance Lines
@@ -166,7 +214,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
         ctx.fillStyle = sr.type === 'RESISTANCE' ? '#f87171' : '#34d399';
         ctx.font = '9px JetBrains Mono, monospace';
-        ctx.fillText(`${sr.type === 'RESISTANCE' ? 'R' : 'S'} ${sr.level.toFixed(precision)}`, 6, y - 3);
+        const ly = reserveLeftY(y - 3);
+        ctx.fillText(`${sr.type === 'RESISTANCE' ? 'R' : 'S'} ${sr.level.toFixed(precision)}`, 6, ly);
       }
       ctx.setLineDash([]);
     }
@@ -186,7 +235,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.strokeRect(0, yTop, chartWidth, Math.max(3, yBot - yTop));
         ctx.fillStyle = isBull ? '#34d399' : '#f87171';
         ctx.font = '9px Inter, sans-serif';
-        ctx.fillText(`${isBull ? 'Bull OB' : 'Bear OB'} [${ob.state}]`, 8, yTop + 11);
+        const ly = reserveLeftY(yTop + 11);
+        ctx.fillText(`${isBull ? 'Bull OB' : 'Bear OB'} [${ob.state}]`, 8, ly);
       }
 
       for (const fvg of scopedAnalysis.smc.fvgs || []) {
@@ -285,25 +335,38 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
     }
 
-    // Candlesticks
-    visibleCandles.forEach((c, i) => {
-      const x = i * stepX + stepX / 2;
-      const isUp = c.close >= c.open;
-      const color = isUp ? '#10b981' : '#ef4444';
-
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.3;
+    // Candlesticks or Continuous Line Mode
+    if (chartType === 'LINE') {
+      ctx.strokeStyle = '#06b6d4';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(x, priceToY(c.high));
-      ctx.lineTo(x, priceToY(c.low));
+      visibleCandles.forEach((c, i) => {
+        const x = i * stepX + stepX / 2;
+        const y = priceToY(c.close);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
       ctx.stroke();
+    } else {
+      visibleCandles.forEach((c, i) => {
+        const x = i * stepX + stepX / 2;
+        const isUp = c.close >= c.open;
+        const color = isUp ? '#10b981' : '#ef4444';
 
-      const yOpen = priceToY(c.open);
-      const yClose = priceToY(c.close);
-      const top = Math.min(yOpen, yClose);
-      ctx.fillStyle = color;
-      ctx.fillRect(x - candleWidth / 2, top, candleWidth, Math.max(1.5, Math.abs(yClose - yOpen)));
-    });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        ctx.moveTo(x, priceToY(c.high));
+        ctx.lineTo(x, priceToY(c.low));
+        ctx.stroke();
+
+        const yOpen = priceToY(c.open);
+        const yClose = priceToY(c.close);
+        const top = Math.min(yOpen, yClose);
+        ctx.fillStyle = color;
+        ctx.fillRect(x - candleWidth / 2, top, candleWidth, Math.max(1.5, Math.abs(yClose - yOpen)));
+      });
+    }
 
     // EMA & Bollinger Overlays
     if (overlays.ema) {
@@ -390,7 +453,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText('30', chartWidth + 6, rsiToY(30) + 3);
     }
 
-    // Time Axis Labels
+    // Time Axis Labels (clamped strictly inside chartWidth bounds)
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono, monospace';
     const timeStep = Math.max(1, Math.floor(visibleCandles.length / 6));
@@ -402,9 +465,10 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const label = timeframe === '1D' || timeframe === '1W'
         ? d.toISOString().slice(5, 10)
         : d.toTimeString().slice(0, 5);
-      ctx.fillText(label, x - 14, height - 6);
+      const clampedX = Math.max(4, Math.min(chartWidth - 36, x - 14));
+      ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol]);
 
   // 2. Fast Overlay Crosshair Canvas (runs cleanly inside requestAnimationFrame without re-drawing candles)
   useEffect(() => {
@@ -561,7 +625,34 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <select
+            aria-label="Chart mode"
+            value={chartType}
+            onChange={(e) => setChartType(e.target.value)}
+            style={{ padding: '2px 6px', fontSize: '10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          >
+            <option value="CANDLES">Candles</option>
+            <option value="HEIKIN_ASHI">Heikin Ashi</option>
+            <option value="LINE">Line</option>
+          </select>
+          <button
+            className="btn"
+            style={{ padding: '2px 7px', fontSize: '10px', borderColor: drawMode ? 'var(--accent-cyan)' : undefined, color: drawMode ? 'var(--accent-cyan)' : undefined }}
+            onClick={() => setDrawMode(!drawMode)}
+            title="Click on chart to place horizontal level"
+          >
+            {drawMode ? '✓ Drawing H-Line' : '+ H-Line'}
+          </button>
+          {(drawnLines[symbol]?.length || 0) > 0 && (
+            <button
+              className="btn"
+              style={{ padding: '2px 6px', fontSize: '10px', color: '#f87171' }}
+              onClick={() => setDrawnLines(prev => ({ ...prev, [symbol]: [] }))}
+            >
+              Clear Lines
+            </button>
+          )}
           {safeOffset > 0 && (
             <button
               className="btn"
@@ -593,6 +684,18 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         <canvas
           ref={overlayCanvasRef}
           onMouseDown={(e) => {
+            if (drawMode && geometry && overlayCanvasRef.current) {
+              const rect = overlayCanvasRef.current.getBoundingClientRect();
+              const y = e.clientY - rect.top;
+              const rsiH = showRsi ? Math.min(110, Math.floor(rect.height * 0.22)) : 0;
+              const chartH = Math.max(120, rect.height - 26 - rsiH - (showRsi ? 12 : 0));
+              if (y >= 0 && y <= chartH) {
+                const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
+                setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), priceAtClick] }));
+                setDrawMode(false);
+                return;
+              }
+            }
             dragRef.current = { ...dragRef.current, dragging: true, startX: e.clientX, startOffset: safeOffset };
           }}
           onMouseUp={() => { dragRef.current.dragging = false; }}

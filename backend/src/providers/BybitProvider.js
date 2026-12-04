@@ -346,4 +346,50 @@ export class BybitProvider extends MarketDataProvider {
       }
     }
   }
+
+  /**
+   * Fetches real live L2 Order Book (top bids/asks), Perpetual Funding Rate, and Open Interest from Bybit v5 public REST.
+   */
+  async getDerivativesTelemetry(symbol = 'BTCUSDT') {
+    const clean = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    if (!clean.endsWith('USDT') && !clean.endsWith('USDC')) {
+      return { available: false, symbol: clean, reason: 'Perpetual derivatives telemetry available for crypto pairs' };
+    }
+    try {
+      const [obRes, tkRes] = await Promise.all([
+        fetch(`https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${clean}&limit=10`, { signal: AbortSignal.timeout(4000) }),
+        fetch(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${clean}`, { signal: AbortSignal.timeout(4000) })
+      ]);
+      const obJson = obRes.ok ? await obRes.json() : null;
+      const tkJson = tkRes.ok ? await tkRes.json() : null;
+      const ob = obJson?.result;
+      const tk = tkJson?.result?.list?.[0];
+
+      const bids = (ob?.b || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) }));
+      const asks = (ob?.a || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) }));
+      const bidVol = bids.reduce((s, x) => s + x.size, 0);
+      const askVol = asks.reduce((s, x) => s + x.size, 0);
+      const totalDepth = bidVol + askVol;
+      const imbalancePct = totalDepth > 0 ? Number((((bidVol - askVol) / totalDepth) * 100).toFixed(1)) : 0;
+
+      return {
+        available: true,
+        symbol: clean,
+        source: 'BYBIT_V5_LIVE',
+        timestamp: Number(ob?.ts) || Date.now(),
+        bestBid: bids[0]?.price || null,
+        bestAsk: asks[0]?.price || null,
+        spread: bids[0] && asks[0] ? Number((asks[0].price - bids[0].price).toFixed(6)) : null,
+        imbalancePct,
+        bids,
+        asks,
+        fundingRatePct: tk?.fundingRate != null ? Number((Number(tk.fundingRate) * 100).toFixed(4)) : null,
+        nextFundingTime: Number(tk?.nextFundingTime) || null,
+        openInterest: tk?.openInterest != null ? Number(tk.openInterest) : null,
+        openInterestValue: tk?.openInterestValue != null ? Number(tk.openInterestValue) : null
+      };
+    } catch (err) {
+      return { available: false, symbol: clean, reason: err.message };
+    }
+  }
 }

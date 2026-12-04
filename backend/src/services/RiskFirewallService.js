@@ -23,6 +23,7 @@ const ALLOWED_CONFIG_SCHEMA = {
   allow_short: { type: 'boolean' },
   enforce_equity_window: { type: 'boolean' },
   pdt_guard: { type: 'boolean' },
+  kill_switch_active: { type: 'boolean' },
   no_entries_before: { type: 'time' },
   no_entries_after: { type: 'time' },
   flat_by: { type: 'time' },
@@ -220,6 +221,11 @@ export class RiskFirewallService {
     const stopLoss = order.stopLoss != null && order.stopLoss !== '' ? Number(order.stopLoss) : null;
     const takeProfit = order.takeProfit != null && order.takeProfit !== '' ? Number(order.takeProfit) : null;
 
+    // Gate 0: Global Emergency Kill Switch
+    if (cfg.kill_switch_active) {
+      reasons.push('kill_switch: Emergency Global Kill Switch is ACTIVE — all new orders blocked.');
+    }
+
     // Gate 1: Strict Finite Format
     if (!sym || !['BUY', 'SELL'].includes(side) || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(entry) || entry <= 0) {
       reasons.push('format: Missing valid symbol, side (BUY/SELL), finite positive qty, or entryPrice.');
@@ -276,14 +282,22 @@ export class RiskFirewallService {
       reasons.push(`trades: Reached max_trades_per_day (${cfg.max_trades_per_day}).`);
     }
 
-    // Gate 9: Stop Loss Presence & Side Validity
-    if (cfg.require_stop) {
-      if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
-        reasons.push('stop: Mandatory stopLoss missing.');
-      } else if (side === 'BUY' && stopLoss >= entry) {
+    // Gate 9: Stop Loss Presence & Directional Side Validity (enforced even when require_stop=false if levels supplied)
+    if (cfg.require_stop && (!Number.isFinite(stopLoss) || stopLoss <= 0)) {
+      reasons.push('stop: Mandatory stopLoss missing.');
+    }
+    if (Number.isFinite(stopLoss) && stopLoss > 0 && Number.isFinite(entry) && entry > 0) {
+      if (side === 'BUY' && stopLoss >= entry) {
         reasons.push(`stop: BUY stop (${stopLoss}) must be strictly below entry (${entry}).`);
       } else if (side === 'SELL' && stopLoss <= entry) {
         reasons.push(`stop: SELL stop (${stopLoss}) must be strictly above entry (${entry}).`);
+      }
+    }
+    if (Number.isFinite(takeProfit) && takeProfit > 0 && Number.isFinite(entry) && entry > 0) {
+      if (side === 'BUY' && takeProfit <= entry) {
+        reasons.push(`target: BUY target (${takeProfit}) must be strictly above entry (${entry}).`);
+      } else if (side === 'SELL' && takeProfit >= entry) {
+        reasons.push(`target: SELL target (${takeProfit}) must be strictly below entry (${entry}).`);
       }
     }
 

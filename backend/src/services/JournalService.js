@@ -4,6 +4,8 @@
  * formula-safe CSV export, and bulk broker statement CSV import.
  */
 
+import { calculateMetrics } from '@trading-platform/engine';
+
 export const MISTAKES_TAXONOMY = [
   'ENTERED_TOO_EARLY',
   'ENTERED_TOO_LATE',
@@ -210,6 +212,7 @@ export class JournalService {
     const winRate = ordered.length > 0 ? Number(((wins / ordered.length) * 100).toFixed(1)) : 0;
     const expectancyR = rCount > 0 ? Number((totalR / rCount).toFixed(2)) : 0;
     const profitFactor = grossLoss > 0 ? Number((grossProfit / grossLoss).toFixed(2)) : (grossProfit > 0 ? 99.9 : 0);
+    const quantMetrics = calculateMetrics(ordered, this.db?.paperAccount?.startingBalance || 25000);
 
     return {
       totalTrades: ordered.length,
@@ -219,6 +222,11 @@ export class JournalService {
       winRate,
       expectancyR,
       profitFactor,
+      sharpeRatio: quantMetrics.sharpeRatio || 0,
+      sortinoRatio: quantMetrics.sortinoRatio || 0,
+      calmarRatio: quantMetrics.calmarRatio || 0,
+      sqn: quantMetrics.sqn || 0,
+      var95Pct: quantMetrics.var95Pct || 0,
       maxConsecutiveLosses,
       quadrants,
       topMistakes,

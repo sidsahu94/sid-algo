@@ -4,7 +4,7 @@
  * accurate ConceptEdgeLab event formatting, real veto verification, and numeric grounding.
  */
 
-import { assertNoBannedWording } from '@trading-platform/shared';
+import { assertNoBannedWording, getSymbolSpec, SYMBOL_SPECS } from '@trading-platform/shared';
 import { ConceptEdgeLab } from '@trading-platform/engine';
 
 export class AiService {
@@ -115,13 +115,41 @@ export class AiService {
 
   challengeSetup({ symbol, side, entryPrice, stopLoss, takeProfit, confluenceScore = 70 }) {
     const objections = [];
+    const normSide = String(side || 'BUY').toUpperCase();
+    const entry = Number(entryPrice);
+    const stop = Number(stopLoss);
+    const target = Number(takeProfit);
     const macro = this.getMacroDashboard(symbol);
 
-    const risk = Math.abs(entryPrice - stopLoss);
-    const reward = Math.abs(takeProfit - entryPrice);
-    const rrr = risk > 0 ? Number((reward / risk).toFixed(2)) : 0;
+    const stopInverted = !Number.isFinite(entry) || !Number.isFinite(stop) || entry <= 0 || stop <= 0 ||
+      (normSide === 'BUY' && stop >= entry) ||
+      (normSide === 'SELL' && stop <= entry);
 
-    if (rrr < 1.5) {
+    const targetInverted = !Number.isFinite(target) || target <= 0 ||
+      (normSide === 'BUY' && target <= entry) ||
+      (normSide === 'SELL' && target >= entry);
+
+    if (stopInverted) {
+      objections.push({
+        severity: 'CRITICAL',
+        category: 'INVALID_STOP_LOSS',
+        message: `${normSide} stop loss (${stop}) must be strictly ${normSide === 'BUY' ? 'below' : 'above'} entry (${entry}).`
+      });
+    }
+
+    if (targetInverted) {
+      objections.push({
+        severity: 'CRITICAL',
+        category: 'INVALID_TARGET',
+        message: `${normSide} take profit (${target}) must be strictly ${normSide === 'BUY' ? 'above' : 'below'} entry (${entry}).`
+      });
+    }
+
+    const risk = !stopInverted ? Math.abs(entry - stop) : 0;
+    const reward = !targetInverted ? Math.abs(target - entry) : 0;
+    const rrr = risk > 0 && reward > 0 ? Number((reward / risk).toFixed(2)) : 0;
+
+    if (!stopInverted && !targetInverted && rrr < 1.5) {
       objections.push({
         severity: 'HIGH',
         category: 'POOR_RRR',
@@ -130,13 +158,13 @@ export class AiService {
     }
 
     if (symbol === 'XAUUSD' && macro.macroRegime) {
-      if (side === 'BUY' && macro.macroRegime.bias === 'BEARISH') {
+      if (normSide === 'BUY' && macro.macroRegime.bias === 'BEARISH') {
         objections.push({
           severity: 'CRITICAL',
           category: 'MACRO_HEADWIND',
           message: `Long position opposes macro regime: ${macro.macroRegime.description}`
         });
-      } else if (side === 'SELL' && macro.macroRegime.bias === 'BULLISH') {
+      } else if (normSide === 'SELL' && macro.macroRegime.bias === 'BULLISH') {
         objections.push({
           severity: 'CRITICAL',
           category: 'MACRO_HEADWIND',
@@ -163,14 +191,14 @@ export class AiService {
 
     const responseText = objections.length === 0
       ? `Setup verified with sound risk-to-reward (RRR ${rrr}) and no imminent macro or news vetoes.`
-      : `Setup challenged with ${objections.length} substantive risk objections. Review RRR (${rrr}) and macro alignment.`;
+      : `Setup challenged with ${objections.length} substantive risk objections. Review RRR (${rrr}) and directional risk alignment.`;
 
     assertNoBannedWording(responseText);
 
     return {
       symbol,
-      side,
-      entryPrice,
+      side: normSide,
+      entryPrice: entry,
       rrr,
       objectionsCount: objections.length,
       objections,
@@ -245,18 +273,49 @@ export class AiService {
     return analysis;
   }
 
+  _resolveSymbolFromMessage(message = '', fallbackSymbol = 'BTCUSDT') {
+    const known = new Set([
+      ...Object.keys(SYMBOL_SPECS),
+      ...(this.db?.getWatchlist?.() || [])
+    ]);
+    const upper = String(message || '').toUpperCase();
+    const tokens = upper.match(/\b[A-Z0-9.]{2,14}\b/g) || [];
+    for (const tok of tokens) {
+      if (known.has(tok)) return tok;
+    }
+    const aliasMap = {
+      BTC: 'BTCUSDT', BITCOIN: 'BTCUSDT',
+      ETH: 'ETHUSDT', ETHEREUM: 'ETHUSDT',
+      SOL: 'SOLUSDT', SOLANA: 'SOLUSDT',
+      BNB: 'BNBUSDT', XRP: 'XRPUSDT', DOGE: 'DOGEUSDT',
+      GOLD: 'XAUUSD', XAU: 'XAUUSD', SILVER: 'XAGUSD', OIL: 'USOIL',
+      EUR: 'EURUSD', GBP: 'GBPUSD', JPY: 'USDJPY', AUD: 'AUDUSD',
+      APPLE: 'AAPL', TESLA: 'TSLA', NVIDIA: 'NVDA', MICROSOFT: 'MSFT',
+      NIFTY: 'NIFTY50', BANKNIFTY: 'BANKNIFTY'
+    };
+    for (const tok of tokens) {
+      if (aliasMap[tok]) return aliasMap[tok];
+    }
+    return fallbackSymbol;
+  }
+
   /**
    * Intent-aware Conversational Assistant invoking grounded live tools & numeric verification.
    */
   chat({ message = '', symbol = 'BTCUSDT' }) {
     assertNoBannedWording(message);
+    const targetSymbol = this._resolveSymbolFromMessage(message, symbol);
+    const spec = getSymbolSpec(targetSymbol);
+    const prec = spec.pricePrecision ?? 2;
+    const fmt = (n) => (Number.isFinite(Number(n)) ? Number(Number(n).toFixed(prec)) : null);
     const q = String(message).toLowerCase();
 
-    const state = this.getMarketState(symbol, '5m');
-    const liveAnalysis = this.db?.getAnalysis(symbol, '5m') || this.db?.getAnalysis(symbol, '1m') || null;
+    const state = this.getMarketState(targetSymbol, '5m');
+    const liveAnalysis = this.db?.getAnalysis(targetSymbol, '5m') || this.db?.getAnalysis(targetSymbol, '1m') || null;
     const journal = this.getTradeJournal(null);
+    const fmtPrice = fmt(state.price);
     const groundTruth = [
-      state.price,
+      fmtPrice,
       journal.totalTrades,
       journal.winRate,
       journal.totalPnl
@@ -268,43 +327,43 @@ export class AiService {
       parts.push(`Journal overview: ${journal.totalTrades} closed trades, win rate ${journal.winRate}%, net PnL $${journal.totalPnl}.`);
     }
 
-    if (q.includes('macro') || q.includes('yield') || q.includes('dxy') || q.includes('gold') || symbol === 'XAUUSD') {
-      const macro = this.getMacroDashboard(symbol);
+    if (q.includes('macro') || q.includes('yield') || q.includes('dxy') || q.includes('gold') || targetSymbol === 'XAUUSD') {
+      const macro = this.getMacroDashboard(targetSymbol);
       if (macro?.macroRegime) {
         groundTruth.push(macro.keyDrivers?.realYield10Y?.current, macro.keyDrivers?.dollarIndexDxy?.current, macro.keyDrivers?.goldSilverRatio?.ratio);
-        parts.push(`Macro regime for ${symbol}: ${macro.macroRegime.regime} (${macro.macroRegime.bias}). 10Y Real Yield: ${macro.keyDrivers?.realYield10Y?.current ?? 'N/A'}%, DXY: ${macro.keyDrivers?.dollarIndexDxy?.current ?? 'N/A'}, Gold/Silver Ratio: ${macro.keyDrivers?.goldSilverRatio?.ratio ?? 'N/A'}.`);
+        parts.push(`Macro regime for ${targetSymbol}: ${macro.macroRegime.regime} (${macro.macroRegime.bias}). 10Y Real Yield: ${macro.keyDrivers?.realYield10Y?.current ?? 'N/A'}%, DXY: ${macro.keyDrivers?.dollarIndexDxy?.current ?? 'N/A'}, Gold/Silver Ratio: ${macro.keyDrivers?.goldSilverRatio?.ratio ?? 'N/A'}.`);
       }
     }
 
     if (q.includes('edge') || q.includes('backtest') || q.includes('concept') || q.includes('study')) {
-      const study = this.runConceptStudy('BREAKOUT', symbol, '5m');
+      const study = this.runConceptStudy('BREAKOUT', targetSymbol, '5m');
       if (study && study.n > 0) {
         groundTruth.push(study.n, study.successRateOneR, study.meanForward5BarATR, study.pValue);
-        parts.push(`Concept Edge (${symbol} 5m, n=${study.n}): +1R Rate ${study.successRateOneR}%, Fwd 5-bar Mean ${study.meanForward5BarATR} ATR (p=${study.pValue}). ${study.conclusion}`);
+        parts.push(`Concept Edge (${targetSymbol} 5m, n=${study.n}): +1R Rate ${study.successRateOneR}%, Fwd 5-bar Mean ${study.meanForward5BarATR} ATR (p=${study.pValue}). ${study.conclusion}`);
       } else {
-        parts.push(`Concept Edge (${symbol}): ${study?.conclusion || 'waiting for 40+ closed bars before running statistical event study.'}`);
+        parts.push(`Concept Edge (${targetSymbol}): ${study?.conclusion || 'waiting for 40+ closed bars before running statistical event study.'}`);
       }
     }
 
-    if (parts.length === 0 || q.includes('setup') || q.includes('signal') || q.includes('trend') || q.includes('support') || q.includes('resistance') || q.includes('price')) {
+    if (parts.length === 0 || q.includes('analy') || q.includes('setup') || q.includes('signal') || q.includes('trend') || q.includes('support') || q.includes('resistance') || q.includes('price')) {
       const score = liveAnalysis?.signal?.score ?? 0;
       const rsi = liveAnalysis?.indicators?.rsi14 ?? 50;
-      const atr = liveAnalysis?.indicators?.atr14 ?? 0;
+      const atr = liveAnalysis?.indicators?.atr14 ? Number(liveAnalysis.indicators.atr14.toFixed(prec)) : 0;
       const trend = liveAnalysis?.structure?.trend || 'RANGE';
       const sigState = liveAnalysis?.signal?.state || 'NO_TRADE';
-      const sup = liveAnalysis?.structure?.nearestSupport?.level ?? null;
-      const res = liveAnalysis?.structure?.nearestResistance?.level ?? null;
+      const sup = fmt(liveAnalysis?.structure?.nearestSupport?.level);
+      const res = fmt(liveAnalysis?.structure?.nearestResistance?.level);
       const plan = liveAnalysis?.signal?.tradePlan;
 
       groundTruth.push(score, rsi, atr, sup, res);
-      if (plan) groundTruth.push(plan.entry, plan.stopLoss, plan.takeProfit, plan.targetR);
+      if (plan) groundTruth.push(fmt(plan.entry), fmt(plan.stopLoss), fmt(plan.takeProfit), plan.targetR);
 
-      const srText = (sup || res) ? ` Support: ${sup ?? 'N/A'}, Resistance: ${res ?? 'N/A'}.` : '';
+      const srText = (sup !== null || res !== null) ? ` Support: ${sup ?? 'N/A'}, Resistance: ${res ?? 'N/A'}.` : '';
       const planText = plan
-        ? ` Actionable Plan (${plan.side}): Entry ${plan.entry}, SL ${plan.stopLoss}, TP ${plan.takeProfit} (${plan.targetR}R).`
+        ? ` Actionable Plan (${plan.side}): Entry ${fmt(plan.entry)}, SL ${fmt(plan.stopLoss)}, TP ${fmt(plan.takeProfit)} (${plan.targetR}R).`
         : ' No active setup plan while signal remains non-actionable.';
 
-      parts.unshift(`${symbol} (${liveAnalysis?.dataMode || 'OFFLINE'}): Price ${state.price ?? 'N/A'}, Trend ${trend}, RSI ${rsi}, ATR ${atr}, Signal ${sigState} (confluence score ${score}).${srText}${planText}`);
+      parts.unshift(`${targetSymbol} (${liveAnalysis?.dataMode || 'OFFLINE'}): Price ${fmtPrice ?? 'N/A'}, Trend ${trend}, RSI ${rsi}, ATR ${atr}, Signal ${sigState} (confluence score ${score}).${srText}${planText}`);
     }
 
     const reply = parts.join(' ');
@@ -312,6 +371,7 @@ export class AiService {
     const verification = this.verifyNumericGrounding(reply, groundTruth);
 
     return {
+      symbol: targetSymbol,
       response: reply,
       verified: verification.passed,
       groundedNumbersCount: verification.verifiedCount,

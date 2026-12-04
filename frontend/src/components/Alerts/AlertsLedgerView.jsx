@@ -8,6 +8,8 @@ export function AlertsLedgerView({ onNotice }) {
   const [ledgerEvents, setLedgerEvents] = useState([]);
   const [verifyResult, setVerifyResult] = useState(null);
   const [providers, setProviders] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [checklist, setChecklist] = useState(null);
   const [explained, setExplained] = useState(null);
 
   const [newRule, setNewRule] = useState({
@@ -21,25 +23,33 @@ export function AlertsLedgerView({ onNotice }) {
 
   const loadAll = async () => {
     try {
-      const [rRes, nRes, dRes, sRes, pRes] = await Promise.all([
+      const [rRes, nRes, dRes, sRes] = await Promise.all([
         fetch('/api/alerts/rules'),
         fetch('/api/alerts/notifications?limit=30'),
         fetch('/api/alerts/delivery-logs?limit=30'),
-        fetch('/api/signals'),
-        fetch('/api/status/providers')
+        fetch('/api/signals')
       ]);
-      const [rJson, nJson, dJson, sJson, pJson] = await Promise.all([
-        rRes.json(), nRes.json(), dRes.json(), sRes.json(), pRes.json()
+      const [rJson, nJson, dJson, sJson] = await Promise.all([
+        rRes.json(), nRes.json(), dRes.json(), sRes.json()
       ]);
       if (rJson.data) setRules(rJson.data);
       if (nJson.data) setNotifications(nJson.data);
       if (dJson.data) setDeliveryLogs(dJson.data);
       if (sJson.data) setSignals(sJson.data);
       if (sJson.ledgerEvents) setLedgerEvents(sJson.ledgerEvents);
-      if (pJson.data) setProviders(pJson.data);
     } catch (err) {
       onNotice?.(`Failed loading Alerts & Ledger: ${err.message}`, 'error');
     }
+    // Load provider diagnostics, audit logs & 51-point readiness checklist cleanly
+    Promise.all([
+      fetch('/api/status/providers').then(r => r.json()).catch(() => null),
+      fetch('/api/audit-logs?limit=30').then(r => r.json()).catch(() => null),
+      fetch('/api/system/checklist').then(r => r.json()).catch(() => null)
+    ]).then(([pJson, aJson, cJson]) => {
+      if (pJson?.data) setProviders(pJson.data);
+      if (aJson?.data) setAuditLogs(aJson.data);
+      if (cJson?.data) setChecklist(cJson.data);
+    });
   };
 
   useEffect(() => {
@@ -270,6 +280,45 @@ export function AlertsLedgerView({ onNotice }) {
               </div>
               <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
                 {p.health?.error || `Stream: ${p.capabilities?.streaming} • Real Volume: ${p.capabilities?.volumeType}`}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 5: Audit Logs & 51-Point Blueprint Readiness Checklist */}
+      <div className="responsive-2col">
+        <div className="card" style={{ maxHeight: '260px', overflowY: 'auto' }}>
+          <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: 'var(--accent-cyan)' }}>
+            Immutable Operator &amp; System Audit Trail ({auditLogs.length})
+          </h4>
+          {auditLogs.map((log, i) => (
+            <div key={log.id || i} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', marginBottom: '4px', fontSize: '11px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+              <span><strong>{log.action}</strong> ({log.actor})</span>
+              <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{new Date(log.timestamp).toLocaleTimeString()}</span>
+            </div>
+          ))}
+          {auditLogs.length === 0 && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No operator or risk mutations recorded yet in this session.</div>}
+        </div>
+
+        <div className="card" style={{ maxHeight: '260px', overflowY: 'auto' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: '#10b981' }}>
+              51-Point Institutional Readiness Checklist
+            </h4>
+            {checklist && (
+              <span className="badge badge-live">{checklist.completed}/{checklist.total} ({checklist.readinessPct}%)</span>
+            )}
+          </div>
+          {checklist?.categories?.map((cat, idx) => (
+            <div key={idx} style={{ marginBottom: '8px', padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px' }}>
+              <div style={{ fontWeight: 700, marginBottom: '4px' }}>{cat.name}</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                {cat.items.map((it, j) => (
+                  <span key={j} style={{ fontSize: '10px', padding: '2px 5px', borderRadius: '3px', background: it.ready ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)', color: it.ready ? '#34d399' : '#fbbf24' }}>
+                    {it.ready ? '✓' : '⏳'} {it.label}
+                  </span>
+                ))}
               </div>
             </div>
           ))}

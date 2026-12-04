@@ -196,6 +196,26 @@ export function MacroView({ onNotice }) {
           </div>
         </div>
       )}
+
+      {dashboard.fearAndGreed && (
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <span style={{ fontSize: '10px', color: 'var(--accent-cyan)', fontWeight: 700, display: 'block' }}>
+              MARKET SENTIMENT • {dashboard.fearAndGreed.source}
+            </span>
+            <strong style={{ fontSize: '15px' }}>
+              Crypto Fear &amp; Greed Index: {dashboard.fearAndGreed.value}/100 ({dashboard.fearAndGreed.classification})
+            </strong>
+          </div>
+          <div style={{ display: 'flex', gap: '6px' }}>
+            {(dashboard.fearAndGreed.history || []).slice(0, 5).map((h, i) => (
+              <span key={i} className="badge" style={{ background: h.value >= 60 ? 'rgba(16,185,129,0.14)' : h.value <= 30 ? 'rgba(239,68,68,0.14)' : 'rgba(245,158,11,0.14)' }}>
+                D-{i}: {h.value}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -59,15 +59,21 @@ export class BinanceProvider extends MarketDataProvider {
   }
 
   async healthCheck() {
+    if (this._healthCache && Date.now() - this._healthCache.checkedAt < 30000) {
+      return this._healthCache.result;
+    }
     const start = Date.now();
     try {
-      const res = await fetch('https://api.binance.com/api/v3/ping', { signal: AbortSignal.timeout(3000) });
-      if (res.ok) {
-        return { healthy: true, latencyMs: Date.now() - start };
-      }
-      return { healthy: false, latencyMs: Date.now() - start, error: `HTTP ${res.status}` };
+      const res = await fetch('https://api.binance.com/api/v3/ping', { signal: AbortSignal.timeout(1500) });
+      const result = res.ok
+        ? { healthy: true, latencyMs: Date.now() - start }
+        : { healthy: false, latencyMs: Date.now() - start, error: `HTTP ${res.status}` };
+      this._healthCache = { checkedAt: Date.now(), result };
+      return result;
     } catch (err) {
-      return { healthy: false, latencyMs: Date.now() - start, error: err.message };
+      const result = { healthy: false, latencyMs: Date.now() - start, error: err.message };
+      this._healthCache = { checkedAt: Date.now(), result };
+      return result;
     }
   }
 

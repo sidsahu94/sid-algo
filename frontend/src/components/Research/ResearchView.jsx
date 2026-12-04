@@ -1,13 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ConceptEdgeLab, MonteCarloSimulator } from '@trading-platform/engine';
+import { getSymbolSpec } from '@trading-platform/shared';
 
 export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null, prefillPlan = null, onNotice }) {
   const plan = prefillPlan || analysis?.signal?.tradePlan;
+  const specPrec = getSymbolSpec(symbol)?.pricePrecision ?? 2;
+  const baseEntry = plan?.entry || analysis?.currentPrice || 100;
+  const baseAtr = analysis?.indicators?.atr14 || baseEntry * 0.015;
   const [tmSymbol, setTmSymbol] = useState(symbol);
   const [tmSide, setTmSide] = useState(plan?.side || 'BUY');
-  const [tmEntry, setTmEntry] = useState(plan?.entry || analysis?.currentPrice || 100);
-  const [tmStop, setTmStop] = useState(plan?.stopLoss || 98);
-  const [tmTarget, setTmTarget] = useState(plan?.takeProfit || 104);
+  const [tmEntry, setTmEntry] = useState(baseEntry);
+  const [tmStop, setTmStop] = useState(plan?.stopLoss || Number((baseEntry - baseAtr).toFixed(specPrec)));
+  const [tmTarget, setTmTarget] = useState(plan?.takeProfit || Number((baseEntry + baseAtr * 2).toFixed(specPrec)));
   const [tmReplays, setTmReplays] = useState(10000);
   const [tmResult, setTmResult] = useState(null);
   const [tmLoading, setTmLoading] = useState(false);
@@ -15,6 +19,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
 
   const [driftData, setDriftData] = useState(null);
   const [btResult, setBtResult] = useState(null);
+  const [wfResult, setWfResult] = useState(null);
   const [btLoading, setBtLoading] = useState(false);
 
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
@@ -28,15 +33,20 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
 
   useEffect(() => {
     setTmSymbol(symbol);
+    const prec = getSymbolSpec(symbol)?.pricePrecision ?? 2;
     if (plan) {
       setTmSide(plan.side || 'BUY');
       setTmEntry(plan.entry);
       setTmStop(plan.stopLoss);
       setTmTarget(plan.takeProfit);
-    } else if (analysis?.currentPrice) {
-      setTmEntry(analysis.currentPrice);
+    } else if (analysis?.symbol === symbol && analysis?.currentPrice) {
+      const px = Number(analysis.currentPrice);
+      const atr = Number(analysis.indicators?.atr14) || px * 0.015;
+      setTmEntry(Number(px.toFixed(prec)));
+      setTmStop(Number((px - atr).toFixed(prec)));
+      setTmTarget(Number((px + atr * 2).toFixed(prec)));
     }
-  }, [symbol, plan, analysis?.currentPrice]);
+  }, [symbol, plan, analysis?.symbol, analysis?.currentPrice]);
 
   // BUG-16 fix: ResizeObserver for Time Machine fan chart
   useEffect(() => {
@@ -169,6 +179,25 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     }
   };
 
+  const handleRunWalkForward = async () => {
+    setBtLoading(true);
+    try {
+      const res = await fetch('/api/research/walk-forward', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Walk-Forward check failed');
+      setWfResult(json.data);
+      onNotice?.(`Walk-Forward OOS checked (${json.data.robustnessPct}% OOS/IS parity)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
   const handleRunConceptStudy = () => {
     const events = [];
     const closed = candles.filter(b => b.state !== 'FORMING');
@@ -218,9 +247,14 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             Bootstrapped intraday reality checks + Real Event-Driven BacktestEngine + Forward CUSUM Alpha Drift Detector
           </span>
         </div>
-        <button onClick={handleRunBacktest} disabled={btLoading} className="btn btn-primary">
-          {btLoading ? 'Running Backtest...' : `▶ Run Real EMA Backtest (${symbol})`}
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          <button onClick={handleRunBacktest} disabled={btLoading} className="btn btn-primary">
+            {btLoading ? 'Running Backtest...' : `▶ Run Real EMA Backtest (${symbol})`}
+          </button>
+          <button onClick={handleRunWalkForward} disabled={btLoading} className="btn">
+            🔀 Walk-Forward 70/30 OOS ({symbol})
+          </button>
+        </div>
       </div>
 
       {/* HERO SECTION: INTRADAY TIME MACHINE */}
@@ -334,6 +368,14 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             </div>
           ) : (
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Click "Run Real EMA Backtest" above to evaluate real historical bars with spread, slippage &amp; commission.</div>
+          )}
+          {wfResult && (
+            <div style={{ marginTop: '8px', padding: '10px', background: 'rgba(0,0,0,0.32)', borderRadius: '6px', fontSize: '11px', borderLeft: `3px solid ${wfResult.overfitWarning ? '#ef4444' : '#10b981'}` }}>
+              <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                Walk-Forward OOS Split ({wfResult.inSampleBars} IS / {wfResult.outSampleBars} OOS bars) • Parity: {wfResult.robustnessPct}%
+              </div>
+              <div>IS Win: {wfResult.inSample?.winRate}% (PF {wfResult.inSample?.profitFactor}) → OOS Win: {wfResult.outOfSample?.winRate}% (PF {wfResult.outOfSample?.profitFactor})</div>
+            </div>
           )}
         </div>
       </div>

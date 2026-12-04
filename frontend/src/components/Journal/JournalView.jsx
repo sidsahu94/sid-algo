@@ -247,6 +247,31 @@ export function JournalView({ onNotice }) {
         ))}
       </div>
 
+      {/* Long vs Short & Risk Consistency Performance Breakdown */}
+      {trades.length > 0 && (
+        <div className="card responsive-5col" style={{ fontSize: '12px' }}>
+          {(() => {
+            const longs = trades.filter(t => t.side === 'BUY');
+            const shorts = trades.filter(t => t.side === 'SELL');
+            const lWin = longs.length ? Math.round((longs.filter(t => (t.pnl || 0) > 0).length / longs.length) * 100) : 0;
+            const sWin = shorts.length ? Math.round((shorts.filter(t => (t.pnl || 0) > 0).length / shorts.length) * 100) : 0;
+            const avgR = trades.filter(t => t.rMultiple != null).length
+              ? (trades.filter(t => t.rMultiple != null).reduce((s, t) => s + Number(t.rMultiple), 0) / trades.filter(t => t.rMultiple != null).length).toFixed(2)
+              : '0.00';
+            const disc = Math.round((trades.filter(t => t.planFollowed !== false).length / trades.length) * 100);
+            return (
+              <>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>LONG WIN RATE</span><strong>{lWin}% ({longs.length})</strong></div>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SHORT WIN RATE</span><strong>{sWin}% ({shorts.length})</strong></div>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVERAGE R</span><strong>{avgR}R</strong></div>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>DISCIPLINE SCORE</span><strong style={{ color: disc >= 75 ? '#10b981' : '#f59e0b' }}>{disc}%</strong></div>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SHARPE / SORTINO</span><strong>{analytics?.sharpeRatio ?? '--'} / {analytics?.sortinoRatio ?? '--'}</strong></div>
+              </>
+            );
+          })()}
+        </div>
+      )}
+
       {/* Top Mistake Cost Breakdown */}
       {(analytics?.topMistakes?.length || 0) > 0 && (
         <div className="card">
