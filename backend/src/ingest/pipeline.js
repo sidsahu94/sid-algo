@@ -1,11 +1,12 @@
 /**
  * Ingestion Pipeline Orchestrator
- * Connects Providers -> Normalizer -> Validator -> Sequencer -> CandleBuilder -> Store -> Analyst/Broker -> Gateway
+ * Connects Providers -> Safe Normalizer -> Validator -> Sequencer -> GapDetector -> Multi-TF CandleBuilder -> Store -> Analyst/Broker -> Gateway
  */
 
 import { normalizeTick, normalizeCandle } from './Normalizer.js';
 import { ingestionValidator } from './Validator.js';
 import { sequencer } from './Sequencer.js';
+import { gapDetector } from './GapDetector.js';
 import { CandleBuilder } from './CandleBuilder.js';
 import { dataHealthTracker } from './DataHealthTracker.js';
 import { db } from '../database/db.js';
@@ -15,14 +16,23 @@ export class IngestionPipeline {
     this.publish = publishCallback || (() => {});
     this.onTickHook = listeners.onTick || null;
     this.onCandleHook = listeners.onCandle || null;
+    this.lastFormingBroadcast = new Map();
 
     this.candleBuilder = new CandleBuilder(
       (closedCandle) => this.handleCandleClosed(closedCandle),
-      (formingCandle) => this.handleCandleForming(formingCandle)
+      (formingCandle) => this.handleCandleForming(formingCandle),
+      (revisedCandle) => this.handleCandleRevised(revisedCandle)
     );
+
+    // Periodic wall-clock flush every 15s for illiquid sessions
+    this.flushTimer = setInterval(() => {
+      this.candleBuilder.flushExpired(Date.now());
+    }, 15000);
+    this.flushTimer.unref?.();
   }
 
   processRawEvent(rawEvent, feedId) {
+    if (!rawEvent || typeof rawEvent !== 'object') return;
     if (rawEvent.type === 'tick') {
       this.processRawTick(rawEvent, feedId);
     } else if (rawEvent.type === 'candle') {
@@ -32,19 +42,38 @@ export class IngestionPipeline {
 
   processRawTick(rawTick, feedId) {
     const tick = normalizeTick(rawTick, feedId);
+    if (!tick) {
+      ingestionValidator.validateTick(rawTick);
+      return;
+    }
+
     const valResult = ingestionValidator.validateTick(tick);
     if (!valResult.valid) return;
+    if (valResult.suspect) {
+      dataHealthTracker.recordOutlier(tick.symbol);
+      tick.suspect = true;
+    }
 
     const seqResult = sequencer.processTick(tick);
     if (!seqResult.accepted) return;
 
-    dataHealthTracker.recordTick(tick.symbol, tick.timestamp);
+    dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
+      isSynthetic: tick.isSynthetic,
+      dataMode: tick.dataMode
+    });
+
+    if (seqResult.isLate) {
+      // Late ticks do NOT overwrite live mark price or mutate newer forming bars
+      this.candleBuilder.processTick(tick, { skip1mFromTicks: tick.feed === 'bybit-spot' });
+      return;
+    }
+
     db.saveTick(tick);
 
-    // Publish tick to WebSocket clients
     this.publish({
       type: 'tick',
       channel: 'ticks',
+      symbol: tick.symbol,
       data: tick
     });
 
@@ -52,48 +81,110 @@ export class IngestionPipeline {
       this.onTickHook(tick);
     }
 
-    // Advance CandleBuilder
-    this.candleBuilder.processTick(tick);
+    // Bybit sends authoritative kline.1 exchange volume via processRawCandle,
+    // so only roll ticks into forming HTF / or 1m if not exchange kline feed.
+    if (!tick.suspect) {
+      this.candleBuilder.processTick(tick, { skip1mFromTicks: tick.feed === 'bybit-spot' });
+    }
   }
 
   processRawCandle(rawCandle, feedId) {
     const candle = normalizeCandle(rawCandle, feedId);
+    if (!candle) {
+      ingestionValidator.validateCandle(rawCandle);
+      return;
+    }
+
     const valResult = ingestionValidator.validateCandle(candle);
     if (!valResult.valid) return;
 
     if (valResult.suspect) {
       dataHealthTracker.recordOutlier(candle.symbol);
+      candle.suspect = true;
+    }
+
+    const seqResult = sequencer.processCandle(candle);
+    if (!seqResult.accepted) return;
+
+    if (seqResult.prevTimestamp && candle.state === 'CLOSED') {
+      const gap = gapDetector.evaluateGap(candle.symbol, candle.timeframe, seqResult.prevTimestamp, candle.timestamp);
+      if (gap.isGap && !gap.isMarketHolidayOrWeekend) {
+        dataHealthTracker.recordGap(candle.symbol, gap.missingBars);
+      }
     }
 
     if (candle.state === 'CLOSED') {
       this.handleCandleClosed(candle);
+      if (candle.timeframe === '1m') {
+        this.candleBuilder.rollupFrom1mCandle(candle);
+      }
+    } else if (candle.state === 'REVISED') {
+      this.handleCandleRevised(candle);
     } else {
       this.handleCandleForming(candle);
+      if (candle.timeframe === '1m') {
+        this.candleBuilder.rollupFrom1mCandle(candle);
+      }
     }
   }
 
   handleCandleForming(formingCandle) {
-    // Also persist forming bar so on-demand analysis sees the current candle state
-    db.saveCandle(formingCandle);
+    const clean = { ...formingCandle };
+    delete clean._1mContrib;
+    db.saveCandle(clean);
+
+    // Conflate high-frequency forming WS broadcasts to <= 5 Hz per symbol:tf
+    const key = `${clean.symbol}:${clean.timeframe}`;
+    const now = Date.now();
+    const last = this.lastFormingBroadcast.get(key) || 0;
+    if (now - last < 200) return;
+    this.lastFormingBroadcast.set(key, now);
 
     this.publish({
       type: 'candle.forming',
       channel: 'candle.forming',
-      data: formingCandle
+      symbol: clean.symbol,
+      timeframe: clean.timeframe,
+      data: clean
     });
   }
 
   handleCandleClosed(closedCandle) {
-    db.saveCandle(closedCandle);
+    const clean = { ...closedCandle };
+    delete clean._1mContrib;
+    db.saveCandle(clean);
 
     this.publish({
       type: 'candle.closed',
       channel: 'candle.closed',
-      data: closedCandle
+      symbol: clean.symbol,
+      timeframe: clean.timeframe,
+      data: clean
     });
 
     if (this.onCandleHook) {
-      this.onCandleHook(closedCandle);
+      this.onCandleHook(clean);
+    }
+  }
+
+  handleCandleRevised(revisedCandle) {
+    const clean = { ...revisedCandle };
+    delete clean._1mContrib;
+    db.saveCandle(clean);
+
+    this.publish({
+      type: 'candle.revised',
+      channel: 'candle.closed',
+      symbol: clean.symbol,
+      timeframe: clean.timeframe,
+      data: clean
+    });
+  }
+
+  close() {
+    if (this.flushTimer) {
+      clearInterval(this.flushTimer);
+      this.flushTimer = null;
     }
   }
 }

@@ -1,8 +1,7 @@
 /**
  * Unified Pure Algorithmic Market Analyzer (Live / Replay / Backtest Parity)
- * Combines all technical indicators, Smart Money Concepts, Liquidity Pools,
- * Opening Range Breakouts, Multi-Group Confluence, Cryptographic Signal Ledger,
- * and Risk Sizing into one deterministic PIT snapshot.
+ * Strict PIT analysis over closed bars, multi-timeframe HTF alignment (weight-12 group),
+ * Support & Resistance, Trend, Liquidity/SMC/ORB/Chart Patterns, and Abstention-Compliant Trade Planning.
  */
 
 import { PITView } from '../pit/PITView.js';
@@ -26,11 +25,44 @@ import { detectFVG } from '../smc/FVG.js';
 import { calculateDealingRange, classifyPriceZone } from '../smc/PremiumDiscount.js';
 import { getActiveKillzone } from '../smc/Killzones.js';
 import { detectCandlestickPatterns } from '../candles/CandlestickPatterns.js';
+import { detectChartPatterns } from '../classical/ChartPatterns.js';
 import { analyzeVolume } from '../volume/Volume.js';
 import { ORBScanner } from '../classical/ORBScanner.js';
 import { SignalEngine } from './SignalEngine.js';
 import { riskEngine } from '../risk/RiskEngine.js';
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, VETO_REASONS, TIMEFRAME_MS } from '@trading-platform/shared';
+
+function deriveHTFBias(htfBars, asOf) {
+  if (!Array.isArray(htfBars) || htfBars.length < 10) return null;
+  const pitHtf = new PITView(htfBars.filter(b => b.state !== 'FORMING'), asOf);
+  const closed = pitHtf.getBars();
+  if (closed.length < 10) return null;
+
+  const closes = closed.map(b => b.close);
+  const ema20 = calculateEMA(closes, Math.min(20, closes.length));
+  const ema50 = calculateEMA(closes, Math.min(50, closes.length));
+  const lastIdx = closed.length - 1;
+  const lastClose = closes[lastIdx];
+  const structure = analyzeStructure(closed, 2, 2);
+
+  let bias = 'neutral';
+  if (structure.trend === 'UPTREND' && ema20[lastIdx] && lastClose >= ema20[lastIdx]) {
+    bias = 'bull';
+  } else if (structure.trend === 'DOWNTREND' && ema20[lastIdx] && lastClose <= ema20[lastIdx]) {
+    bias = 'bear';
+  } else if (ema20[lastIdx] && ema50[lastIdx]) {
+    if (lastClose > ema20[lastIdx] && ema20[lastIdx] > ema50[lastIdx]) bias = 'bull';
+    else if (lastClose < ema20[lastIdx] && ema20[lastIdx] < ema50[lastIdx]) bias = 'bear';
+  }
+
+  return {
+    bias,
+    trend: structure.trend,
+    ema20: ema20[lastIdx] ? Number(ema20[lastIdx].toFixed(6)) : null,
+    ema50: ema50[lastIdx] ? Number(ema50[lastIdx].toFixed(6)) : null,
+    lastCloseTime: closed[lastIdx].closeTime || closed[lastIdx].timestamp
+  };
+}
 
 export class AlgoAnalyzer {
   /**
@@ -40,12 +72,16 @@ export class AlgoAnalyzer {
     symbol,
     timeframe = '1m',
     bars = [],
+    htfBars = [],
+    htfTimeframe = null,
     asOf = null,
     accountBalance = 25000,
     riskPct = 1.0,
     dataHealth = 100,
     dataMode = 'LIVE',
     vetoes = [],
+    spreadPct = null,
+    vetoOnHtfConflict = false,
     signalEngine = null
   }) {
     const spec = getSymbolSpec(symbol);
@@ -54,34 +90,39 @@ export class AlgoAnalyzer {
     const formingBar = bars.length > 0 && bars[bars.length - 1].state === 'FORMING' ? bars[bars.length - 1] : null;
     const latestClosedTs = rawClosed.length > 0
       ? (rawClosed[rawClosed.length - 1].closeTime || rawClosed[rawClosed.length - 1].timestamp)
-      : Date.now();
+      : 0;
     const effectiveAsOf = asOf || latestClosedTs;
 
-    // Strict Point-in-Time isolation over closed bars
-    const pit = new PITView(rawClosed.length >= 25 ? rawClosed : bars, effectiveAsOf);
+    // Strict Point-in-Time isolation over CLOSED bars only (never mix FORMING bars into historical structure)
+    const pit = effectiveAsOf > 0 ? new PITView(rawClosed, effectiveAsOf) : new PITView([], 0);
     const closedBars = pit.getBars();
-    const currentPrice = formingBar
+    const displayPrice = formingBar
       ? formingBar.close
       : (closedBars.length > 0 ? closedBars[closedBars.length - 1].close : null);
 
-    if (closedBars.length < 25 || !currentPrice) {
+    if (closedBars.length < 25 || !displayPrice) {
       return {
         symbol,
         timeframe,
         asOf: effectiveAsOf,
-        currentPrice,
+        currentPrice: displayPrice,
         precision,
+        dataHealth,
+        dataMode,
         status: 'INSUFFICIENT_HISTORY',
         signal: {
           symbol,
           timeframe,
+          barCloseTime: effectiveAsOf,
           state: 'NO_TRADE',
           direction: 'neutral',
           score: 0,
           confidence: 0,
           reasons: [],
           contradictions: [],
-          risks: ['Minimum 25 closed bars required for reliable analysis']
+          risks: ['Minimum 25 closed bars required for reliable analysis'],
+          invalidation: 'Waiting for sufficient closed history',
+          tradePlan: null
         }
       };
     }
@@ -89,6 +130,8 @@ export class AlgoAnalyzer {
     const closes = closedBars.map(b => b.close);
     const lastIdx = closedBars.length - 1;
     const latestTs = closedBars[lastIdx].timestamp;
+    const analysisPrice = closedBars[lastIdx].close;
+    const barStepMs = TIMEFRAME_MS[timeframe] || (closedBars[1]?.timestamp - closedBars[0]?.timestamp) || 60000;
 
     // 1. Core Indicators
     const ema20Arr = calculateEMA(closes, 20);
@@ -105,13 +148,13 @@ export class AlgoAnalyzer {
     const ema50 = ema50Arr[lastIdx];
     const sma20 = sma20Arr[lastIdx];
     const rsi = rsiArr[lastIdx];
-    const atr = atrArr[lastIdx] || (currentPrice * 0.005);
+    const atr = atrArr[lastIdx] || (analysisPrice * 0.005);
     const macd = macdArr[lastIdx];
     const adx = adxArr[lastIdx];
     const bb = bbArr[lastIdx];
     const vwap = vwapArr[lastIdx]?.vwap ?? null;
 
-    // 2. Market Structure & Swings (Exact module signatures)
+    // 2. Market Structure, Swings & Support/Resistance
     const swings = detectFractalSwings(closedBars, 2, 2);
     const structure = analyzeStructure(closedBars, 2, 2);
     const bosEvents = detectBOS(closedBars, swings, structure.trend, 14);
@@ -129,18 +172,22 @@ export class AlgoAnalyzer {
     const latestHigh = swingHighs[swingHighs.length - 1] || null;
     const latestLow = swingLows[swingLows.length - 1] || null;
     const dealingRange = calculateDealingRange(latestLow, latestHigh);
-    const priceZone = dealingRange ? classifyPriceZone(currentPrice, dealingRange) : 'EQUILIBRIUM';
-    const inOTE = Boolean(dealingRange && currentPrice >= dealingRange.oteZone.min && currentPrice <= dealingRange.oteZone.max);
+    const priceZone = dealingRange ? classifyPriceZone(analysisPrice, dealingRange) : 'EQUILIBRIUM';
+    const inOTE = Boolean(dealingRange && analysisPrice >= dealingRange.oteZone.min && analysisPrice <= dealingRange.oteZone.max);
     const killzone = getActiveKillzone(effectiveAsOf);
 
-    // 4. Classical, Candlestick, Volume & ORB Setups
+    // 4. Classical, Candlestick, Chart Patterns, Volume & ORB Setups
     const candlePatterns = detectCandlestickPatterns(closedBars.slice(-10));
+    const chartPatterns = detectChartPatterns(closedBars.slice(-60), swings);
     const volumeSeries = analyzeVolume(closedBars, 20, spec.volumeType);
     const latestVol = volumeSeries[volumeSeries.length - 1] || { rvol: 1.0, vsaSignal: null };
-    const orb = ORBScanner.analyzeORB(closedBars);
-    const classicalSetups = ORBScanner.scanSetups(closedBars);
+    const orb = ORBScanner.analyzeORB(closedBars, { symbol });
+    const classicalSetups = ORBScanner.scanSetups(closedBars, { precision });
 
-    // 5. Gather Independent Evidence across all 9 Evidence Groups
+    // 5. Higher-Timeframe (MTF Weight-12 Group)
+    const htfInfo = deriveHTFBias(htfBars, effectiveAsOf);
+
+    // 6. Gather Independent Evidence across ALL 9 Evidence Groups
     const evidence = [];
 
     // Group: STRUCTURE
@@ -151,7 +198,7 @@ export class AlgoAnalyzer {
     }
 
     const latestBos = bosEvents[bosEvents.length - 1];
-    if (latestBos && (latestTs - latestBos.eventTime) <= (10 * (closedBars[1]?.timestamp - closedBars[0]?.timestamp || 60000))) {
+    if (latestBos && (latestTs - latestBos.eventTime) <= (10 * barStepMs)) {
       evidence.push({
         group: 'STRUCTURE',
         direction: latestBos.direction === 'bull' ? 'bull' : 'bear',
@@ -161,7 +208,7 @@ export class AlgoAnalyzer {
     }
 
     const latestChoch = chochEvents[chochEvents.length - 1];
-    if (latestChoch && (latestTs - latestChoch.eventTime) <= (8 * (closedBars[1]?.timestamp - closedBars[0]?.timestamp || 60000))) {
+    if (latestChoch && (latestTs - latestChoch.eventTime) <= (8 * barStepMs)) {
       evidence.push({
         group: 'STRUCTURE',
         direction: latestChoch.direction === 'bull' ? 'bull' : 'bear',
@@ -170,7 +217,37 @@ export class AlgoAnalyzer {
       });
     }
 
-    // Group: ZONES (Active Order Blocks, FVGs, Dealing Range OTE) - deduplicate by zone price key
+    // Nearby Support / Resistance confluence
+    const nearestSupport = srLevels.filter(s => s.level <= analysisPrice).sort((a, b) => b.level - a.level)[0] || null;
+    const nearestResistance = srLevels.filter(s => s.level >= analysisPrice).sort((a, b) => a.level - b.level)[0] || null;
+    if (nearestSupport && Math.abs(analysisPrice - nearestSupport.level) <= atr * 1.2) {
+      evidence.push({
+        group: 'STRUCTURE',
+        direction: 'bull',
+        strength: nearestSupport.touches >= 3 ? 0.72 : 0.55,
+        text: `Price testing ${nearestSupport.strength} support at ${nearestSupport.level.toFixed(precision)}`
+      });
+    }
+    if (nearestResistance && Math.abs(nearestResistance.level - analysisPrice) <= atr * 1.2) {
+      evidence.push({
+        group: 'STRUCTURE',
+        direction: 'bear',
+        strength: nearestResistance.touches >= 3 ? 0.72 : 0.55,
+        text: `Price testing ${nearestResistance.strength} resistance at ${nearestResistance.level.toFixed(precision)}`
+      });
+    }
+
+    // Group: MTF
+    if (htfInfo && htfInfo.bias !== 'neutral') {
+      evidence.push({
+        group: 'MTF',
+        direction: htfInfo.bias,
+        strength: 0.85,
+        text: `HTF (${htfTimeframe || 'HTF'}) ${htfInfo.bias === 'bull' ? 'bullish' : 'bearish'} trend alignment (${htfInfo.trend})`
+      });
+    }
+
+    // Group: ZONES
     const uniqueOBMap = new Map();
     for (const ob of orderBlocks) {
       if (ob.state === 'FRESH' || ob.state === 'TESTED') {
@@ -180,7 +257,7 @@ export class AlgoAnalyzer {
     }
     const freshOBs = Array.from(uniqueOBMap.values());
     for (const ob of freshOBs.slice(-3)) {
-      const dist = Math.abs(currentPrice - ob.meanThreshold);
+      const dist = Math.abs(analysisPrice - ob.meanThreshold);
       if (dist <= atr * 2.5) {
         evidence.push({
           group: 'ZONES',
@@ -193,7 +270,7 @@ export class AlgoAnalyzer {
 
     const openFvgs = fvgs.filter(f => f.state !== 'FILLED' && f.state !== 'INVALIDATED');
     for (const fvg of openFvgs.slice(-3)) {
-      const dist = Math.abs(currentPrice - fvg.consequentEncroachment);
+      const dist = Math.abs(analysisPrice - fvg.consequentEncroachment);
       if (dist <= atr * 2.5) {
         evidence.push({
           group: 'ZONES',
@@ -210,21 +287,21 @@ export class AlgoAnalyzer {
           group: 'ZONES',
           direction: 'bull',
           strength: inOTE ? 0.80 : 0.55,
-          text: `Price trading in ${inOTE ? 'Discount OTE (0.62–0.79)' : 'Discount'} below eq. ${dealingRange.equilibrium.toFixed(precision)}`
+          text: `Price in ${inOTE ? 'Discount OTE (0.62–0.79)' : 'Discount'} below eq. ${dealingRange.equilibrium.toFixed(precision)}`
         });
       } else if (priceZone === 'PREMIUM') {
         evidence.push({
           group: 'ZONES',
           direction: 'bear',
           strength: 0.55,
-          text: `Price trading in Premium zone above eq. ${dealingRange.equilibrium.toFixed(precision)}`
+          text: `Price in Premium zone above eq. ${dealingRange.equilibrium.toFixed(precision)}`
         });
       }
     }
 
     // Group: LIQUIDITY
     const recentSweep = sweeps[sweeps.length - 1];
-    if (recentSweep && (latestTs - recentSweep.eventTime) <= (8 * (closedBars[1]?.timestamp - closedBars[0]?.timestamp || 60000))) {
+    if (recentSweep && (latestTs - recentSweep.eventTime) <= (8 * barStepMs)) {
       evidence.push({
         group: 'LIQUIDITY',
         direction: recentSweep.direction === 'bull' ? 'bull' : 'bear',
@@ -233,42 +310,61 @@ export class AlgoAnalyzer {
       });
     }
 
-    // Group: TREND_FILTER
+    // Group: TREND_FILTER (with ADX trend-strength weighting)
+    const adxVal = adx?.adx ?? null;
+    const isTrendingRegime = adxVal === null || adxVal >= 20;
     if (ema20 !== null && ema50 !== null) {
-      if (currentPrice > ema20 && ema20 > ema50) {
-        evidence.push({ group: 'TREND_FILTER', direction: 'bull', strength: 0.72, text: 'Bullish Trend Alignment: Price > EMA(20) > EMA(50)' });
-      } else if (currentPrice < ema20 && ema20 < ema50) {
-        evidence.push({ group: 'TREND_FILTER', direction: 'bear', strength: 0.72, text: 'Bearish Trend Alignment: Price < EMA(20) < EMA(50)' });
+      if (analysisPrice > ema20 && ema20 > ema50) {
+        evidence.push({
+          group: 'TREND_FILTER',
+          direction: 'bull',
+          strength: isTrendingRegime ? 0.78 : 0.45,
+          text: `Bullish EMA(20) > EMA(50)${adxVal ? ` (ADX ${adxVal.toFixed(1)})` : ''}`
+        });
+      } else if (analysisPrice < ema20 && ema20 < ema50) {
+        evidence.push({
+          group: 'TREND_FILTER',
+          direction: 'bear',
+          strength: isTrendingRegime ? 0.78 : 0.45,
+          text: `Bearish EMA(20) < EMA(50)${adxVal ? ` (ADX ${adxVal.toFixed(1)})` : ''}`
+        });
       }
     }
     if (vwap !== null) {
       evidence.push({
         group: 'TREND_FILTER',
-        direction: currentPrice >= vwap ? 'bull' : 'bear',
-        strength: 0.45,
-        text: `Price ${currentPrice >= vwap ? 'above' : 'below'} session VWAP (${vwap.toFixed(precision)})`
+        direction: analysisPrice >= vwap ? 'bull' : 'bear',
+        strength: 0.48,
+        text: `Price ${analysisPrice >= vwap ? 'above' : 'below'} session VWAP (${vwap.toFixed(precision)})`
       });
     }
 
-    // Group: MOMENTUM
+    // Group: MOMENTUM (regime-aware RSI + MACD + Bollinger extremes)
     if (rsi !== null) {
-      if (rsi < 32) {
-        evidence.push({ group: 'MOMENTUM', direction: 'bull', strength: 0.78, text: `RSI(14) oversold at ${rsi.toFixed(1)}` });
-      } else if (rsi > 68) {
-        evidence.push({ group: 'MOMENTUM', direction: 'bear', strength: 0.78, text: `RSI(14) overbought at ${rsi.toFixed(1)}` });
-      } else if (rsi >= 53) {
-        evidence.push({ group: 'MOMENTUM', direction: 'bull', strength: 0.45, text: `RSI(14) bullish momentum regime (${rsi.toFixed(1)})` });
-      } else if (rsi <= 47) {
-        evidence.push({ group: 'MOMENTUM', direction: 'bear', strength: 0.45, text: `RSI(14) bearish momentum regime (${rsi.toFixed(1)})` });
+      if (!isTrendingRegime && rsi < 32) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bull', strength: 0.78, text: `Mean-reversion RSI(14) oversold (${rsi.toFixed(1)})` });
+      } else if (!isTrendingRegime && rsi > 68) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bear', strength: 0.78, text: `Mean-reversion RSI(14) overbought (${rsi.toFixed(1)})` });
+      } else if (rsi >= 55 && rsi <= 72) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bull', strength: 0.60, text: `RSI(14) bullish momentum regime (${rsi.toFixed(1)})` });
+      } else if (rsi <= 45 && rsi >= 28) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bear', strength: 0.60, text: `RSI(14) bearish momentum regime (${rsi.toFixed(1)})` });
       }
     }
     if (macd && macd.histogram !== null) {
       evidence.push({
         group: 'MOMENTUM',
         direction: macd.histogram >= 0 ? 'bull' : 'bear',
-        strength: 0.50,
+        strength: 0.52,
         text: `MACD histogram ${macd.histogram >= 0 ? 'positive' : 'negative'} (${macd.histogram.toFixed(precision)})`
       });
+    }
+    if (bb && bb.lower !== null && bb.upper !== null) {
+      if (analysisPrice <= bb.lower && !isTrendingRegime) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bull', strength: 0.62, text: `Price touching lower Bollinger Band (${bb.lower.toFixed(precision)})` });
+      } else if (analysisPrice >= bb.upper && !isTrendingRegime) {
+        evidence.push({ group: 'MOMENTUM', direction: 'bear', strength: 0.62, text: `Price touching upper Bollinger Band (${bb.upper.toFixed(precision)})` });
+      }
     }
 
     // Group: VOLUME
@@ -282,7 +378,7 @@ export class AlgoAnalyzer {
       });
     }
 
-    // Group: PATTERN & ORB
+    // Group: PATTERN & ORB & Classical Chart Patterns
     if (orb.triggered && orb.direction !== 'neutral') {
       evidence.push({
         group: 'PATTERN',
@@ -308,9 +404,18 @@ export class AlgoAnalyzer {
         text: `Candlestick pattern: ${latestCandlePattern.pattern}`
       });
     }
+    const latestChartPattern = chartPatterns[chartPatterns.length - 1];
+    if (latestChartPattern && (latestTs - latestChartPattern.eventTime) <= (12 * barStepMs)) {
+      evidence.push({
+        group: 'PATTERN',
+        direction: latestChartPattern.direction === 'bull' ? 'bull' : 'bear',
+        strength: 0.74,
+        text: `Classical pattern: ${latestChartPattern.kind.replace(/_/g, ' ')}`
+      });
+    }
 
-    // Group: CONTEXT
-    if (killzone) {
+    // Group: CONTEXT (only align vote when structure has clear bias — neutral never votes bull)
+    if (killzone && structure.trend !== 'RANGE') {
       evidence.push({
         group: 'CONTEXT',
         direction: structure.trend === 'DOWNTREND' ? 'bear' : 'bull',
@@ -319,59 +424,101 @@ export class AlgoAnalyzer {
       });
     }
 
-    // 6. Run Pure SignalEngine
+    // Dynamic vetoes check
+    const combinedVetoes = [...vetoes];
+    if (spreadPct !== null && spreadPct > 0.35) {
+      combinedVetoes.push(`${VETO_REASONS.EXCESSIVE_SPREAD}: Spread ${spreadPct.toFixed(2)}% exceeds 0.35%`);
+    }
+
+    // 7. Run Pure SignalEngine
     const engine = signalEngine || new SignalEngine();
-    const signal = engine.evaluate({
+    let signal = engine.evaluate({
       symbol,
       timeframe,
       barCloseTime: effectiveAsOf,
       evidenceList: evidence,
-      vetoes,
+      vetoes: combinedVetoes,
       dataHealth,
       dataMode
     });
 
-    // 7. Build Exit Plan & Risk Sizing
-    const plannedDirection = signal.direction !== 'neutral'
-      ? signal.direction
-      : (structure.trend === 'DOWNTREND' ? 'bear' : 'bull');
+    if (
+      vetoOnHtfConflict &&
+      htfInfo &&
+      htfInfo.bias !== 'neutral' &&
+      signal.direction !== 'neutral' &&
+      signal.direction !== htfInfo.bias
+    ) {
+      signal = engine.evaluate({
+        symbol,
+        timeframe,
+        barCloseTime: effectiveAsOf,
+        evidenceList: evidence,
+        vetoes: [...combinedVetoes, `${VETO_REASONS.HTF_CONFLICT}: HTF trend is ${htfInfo.bias.toUpperCase()}`],
+        dataHealth,
+        dataMode
+      });
+    }
 
-    const stopRule = orb.triggered ? 'or_mid' : 'atr:1.5';
-    const exitPlan = ORBScanner.buildExitPlan({
-      entry: currentPrice,
-      direction: plannedDirection,
-      stopRule,
-      targetR: 2.0,
-      atr,
-      orHigh: orb.orHigh,
-      orLow: orb.orLow,
-      precision
-    });
+    // 8. Build Exit Plan & Sizing ONLY for actionable setups (strict Principle P5 Abstention on NO_TRADE / INVALIDATED / WATCH)
+    const isActionable = (signal.state === 'POTENTIAL' || signal.state === 'CONFIRMED') &&
+      signal.direction !== 'neutral' &&
+      combinedVetoes.length === 0;
 
-    let sizing = null;
-    if (exitPlan.valid) {
-      try {
-        sizing = riskEngine.calculatePositionSize({
-          balance: accountBalance,
-          riskPct,
-          entry: exitPlan.entry,
-          stopLoss: exitPlan.stopLoss,
-          takeProfit: exitPlan.takeProfit,
-          symbol
-        });
-      } catch {
-        sizing = null;
+    let tradePlan = null;
+    if (isActionable) {
+      const stopRule = orb.triggered && orb.direction === signal.direction ? 'or_mid' : 'atr:1.5';
+      const structuralStop = signal.direction === 'bull' ? nearestSupport?.level : nearestResistance?.level;
+      const exitPlan = ORBScanner.buildExitPlan({
+        entry: analysisPrice,
+        direction: signal.direction,
+        stopRule,
+        targetR: 2.0,
+        atr,
+        orHigh: orb.orHigh,
+        orLow: orb.orLow,
+        structuralStop,
+        precision
+      });
+
+      if (exitPlan.valid) {
+        let sizing = null;
+        try {
+          sizing = riskEngine.calculatePositionSize({
+            balance: accountBalance,
+            riskPct,
+            entry: exitPlan.entry,
+            stopLoss: exitPlan.stopLoss,
+            takeProfit: exitPlan.takeProfit,
+            symbol
+          });
+        } catch {
+          sizing = null;
+        }
+        tradePlan = {
+          ...exitPlan,
+          sizing
+        };
       }
+    }
+
+    // Point-in-time structural invalidation price level
+    let invalidationText = signal.invalidation;
+    if (signal.direction === 'bull' && latestLow) {
+      invalidationText = `Close below key structural low ${latestLow.price.toFixed(precision)}`;
+    } else if (signal.direction === 'bear' && latestHigh) {
+      invalidationText = `Close above key structural high ${latestHigh.price.toFixed(precision)}`;
     }
 
     return {
       symbol,
       timeframe,
       asOf: effectiveAsOf,
-      currentPrice: Number(currentPrice.toFixed(precision)),
+      currentPrice: Number(displayPrice.toFixed(precision)),
       precision,
       dataHealth,
       dataMode,
+      htfBias: htfInfo,
       indicators: {
         ema20: ema20 ? Number(ema20.toFixed(precision)) : null,
         ema50: ema50 ? Number(ema50.toFixed(precision)) : null,
@@ -392,7 +539,9 @@ export class AlgoAnalyzer {
         latestSwings: swings.slice(-6),
         bosEvents: bosEvents.slice(-5),
         chochEvents: chochEvents.slice(-5),
-        srLevels: srLevels.slice(-5)
+        srLevels: srLevels.slice(-6),
+        nearestSupport,
+        nearestResistance
       },
       smc: {
         orderBlocks: freshOBs.slice(-6),
@@ -404,14 +553,13 @@ export class AlgoAnalyzer {
       },
       dayTrader: {
         orb,
-        setups: classicalSetups
+        setups: classicalSetups,
+        chartPatterns: chartPatterns.slice(-4)
       },
       signal: {
         ...signal,
-        tradePlan: exitPlan.valid ? {
-          ...exitPlan,
-          sizing
-        } : null
+        invalidation: invalidationText,
+        tradePlan
       }
     };
   }

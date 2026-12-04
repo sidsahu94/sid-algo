@@ -36,7 +36,7 @@ export class BinanceProvider extends MarketDataProvider {
       realtime: true,
       delayMinutes: 0,
       volumeType: 'real',
-      hasBidAsk: true,
+      hasBidAsk: false,
       hasTrades: true,
       streaming: 'ws',
       maxHistoryBars: 1000,
@@ -82,10 +82,10 @@ export class BinanceProvider extends MarketDataProvider {
         throw new Error(`Binance REST klines returned status ${res.status}`);
       }
       const raw = await res.json();
-      const spec = getSymbolSpec(symbol);
+      const now = Date.now();
 
       return raw.map(bar => ({
-        symbol,
+        symbol: sym,
         timeframe,
         timestamp: Number(bar[0]),
         closeTime: Number(bar[6]),
@@ -96,9 +96,10 @@ export class BinanceProvider extends MarketDataProvider {
         volume: Number(bar[5]),
         tickCount: Number(bar[8]),
         feed: this.id,
-        priceSide: 'mid',
+        priceSide: 'last',
         volumeType: 'REAL',
-        state: 'CLOSED'
+        state: Number(bar[6]) > now ? 'FORMING' : 'CLOSED',
+        isSynthetic: false
       }));
     } catch (err) {
       console.warn(`[BinanceProvider] REST fetch error for ${symbol}:`, err.message);
@@ -107,6 +108,7 @@ export class BinanceProvider extends MarketDataProvider {
   }
 
   subscribe({ symbols = ['BTCUSDT'], onData, onError }) {
+    this.isClosing = false;
     this.subscribers.add(onData);
 
     const streams = [];
@@ -128,7 +130,8 @@ export class BinanceProvider extends MarketDataProvider {
   }
 
   _connectWs(streams, onError) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
+    if (this.isClosing) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
 
     const streamParam = streams.join('/');
     const url = `wss://stream.binance.com:9443/stream?streams=${streamParam}`;

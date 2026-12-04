@@ -1,7 +1,8 @@
 /**
  * Live Algorithmic Analyst Service
- * Executes pure @trading-platform/engine AlgoAnalyzer & TimeMachine on live and historical data,
- * maintains hash-chained SignalEngine state per symbol, and broadcasts real-time signals.
+ * Executes pure @trading-platform/engine AlgoAnalyzer & TimeMachine with MTF context,
+ * keeps GET endpoints cleanly read-only (C2 fix), commits ledger transitions strictly on closed bars,
+ * feeds AlertService / WebSocket / AutoTraderService, and enforces real symbol currency blackouts.
  */
 
 import { AlgoAnalyzer, SignalEngine, TimeMachine } from '@trading-platform/engine';
@@ -9,14 +10,30 @@ import { getSymbolSpec } from '@trading-platform/shared';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 
+const HTF_MAP = {
+  '1m': '15m',
+  '5m': '1H',
+  '15m': '4H',
+  '30m': '4H',
+  '1H': '1D',
+  '4H': '1W',
+  '1D': '1W',
+  '1W': '1W'
+};
+
 export class LiveAnalystService {
   constructor({ db, calendarService, alertService, broadcast }) {
     this.db = db;
     this.calendarService = calendarService;
     this.alertService = alertService;
     this.broadcast = broadcast || (() => {});
-    this.engines = new Map(); // key: `${symbol}:${timeframe}` -> SignalEngine
+    this.onClosedAnalysisHook = null;
+    this.engines = new Map();
     this.lastRunAt = new Map();
+  }
+
+  setClosedAnalysisHook(fn) {
+    this.onClosedAnalysisHook = fn;
   }
 
   _getSignalEngine(symbol, timeframe) {
@@ -27,35 +44,62 @@ export class LiveAnalystService {
     return this.engines.get(key);
   }
 
-  /**
-   * Computes hard vetoes from Economic Calendar & Spread/Health rules.
-   */
-  _collectVetoes(symbol, healthScore) {
+  _getCurrenciesForSymbol(symbol) {
+    const spec = getSymbolSpec(symbol);
+    if (spec.assetClass === 'FOREX' || spec.assetClass === 'COMMODITY_METALS') {
+      return [spec.baseCurrency || 'USD', spec.quoteCurrency || 'USD'];
+    }
+    return ['USD'];
+  }
+
+  _collectVetoes(symbol, healthScore, dataMode, latestTick, hasClosedBars) {
     const vetoes = [];
-    if (healthScore < 60) {
+    // Only fail data quality veto when neither live health nor valid cached bars are acceptable for live trading
+    if (dataMode !== 'SYNTHETIC' && !hasClosedBars) {
+      vetoes.push(`DATA_QUALITY: Waiting for 25 closed bars`);
+    } else if (dataMode === 'LIVE' && dataHealthTracker.getSymbolDiagnostics(symbol).known && healthScore < 60) {
       vetoes.push(`DATA_QUALITY: Health score ${healthScore}/100 below threshold 60`);
     }
+
+    if (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0 && latestTick.ask >= latestTick.bid) {
+      const spreadPct = ((latestTick.ask - latestTick.bid) / latestTick.bid) * 100;
+      if (spreadPct > 0.35) {
+        vetoes.push(`EXCESSIVE_SPREAD: Live spread ${spreadPct.toFixed(2)}% > 0.35%`);
+      }
+    }
+
     if (this.calendarService) {
-      const clean = symbol.toUpperCase().replace(/[^A-Z]/g, '');
-      const cur1 = clean.length >= 6 ? clean.slice(0, 3) : 'USD';
-      const cur2 = clean.length >= 6 ? clean.slice(3, 6) : 'USD';
-      const embargo = this.calendarService.checkEmbargo(Date.now(), cur1);
-      const embargo2 = embargo.active ? embargo : this.calendarService.checkEmbargo(Date.now(), cur2);
-      if (embargo2.active) {
-        vetoes.push(`NEWS_WINDOW: ${embargo2.banner}`);
+      const currencies = this._getCurrenciesForSymbol(symbol);
+      const now = Date.now();
+      for (const cur of currencies) {
+        const embargo = this.calendarService.checkEmbargo(now, cur);
+        if (embargo.active) {
+          vetoes.push(`NEWS_WINDOW: ${embargo.banner}`);
+          break;
+        }
       }
     }
     return vetoes;
   }
 
   /**
-   * Analyzes a symbol on a given timeframe using stored + fetched live bars.
+   * Analyzes a symbol.
+   * When opts.readOnly === true (GET routes / scanner), computes/reads without mutating the committed signal ledger.
+   * When opts.commit === true (closed candle event), advances persistent SignalEngine, appends hash chain,
+   * evaluates AlertRules, broadcasts signal/alert frames, and invokes AutoTraderService.
    */
   async analyzeSymbol(symbol, timeframe = '1m', opts = {}) {
-    const sym = symbol.toUpperCase();
-    let bars = this.db.getCandles(sym, timeframe, 250);
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const readOnly = Boolean(opts.readOnly);
 
-    if (bars.length < 60 || opts.refresh) {
+    // Fast path: return cached analysis on pure GETs unless refresh/commit requested
+    const existing = this.db.getAnalysis(sym, timeframe);
+    if (readOnly && !opts.refresh && existing && existing.asOf) {
+      return existing;
+    }
+
+    let bars = this.db.getCandles(sym, timeframe, 250);
+    if ((bars.length < 60 || opts.refresh) && !opts.skipFetch) {
       const fetched = await providerRegistry.fetchHistoricalWithFailover({
         symbol: sym,
         timeframe,
@@ -67,28 +111,65 @@ export class LiveAnalystService {
       bars = this.db.getCandles(sym, timeframe, 250);
     }
 
+    const hasSyntheticBars = bars.some(b => b.isSynthetic);
+    const htfTf = HTF_MAP[timeframe] || '1H';
+    let htfBars = htfTf !== timeframe ? this.db.getCandles(sym, htfTf, 100) : [];
+    if (htfTf !== timeframe && htfBars.length < 25 && !opts.skipFetch && !opts.skipHtfFetch && !hasSyntheticBars) {
+      const fetchedHtf = await providerRegistry.fetchHistoricalWithFailover({
+        symbol: sym,
+        timeframe: htfTf,
+        limit: 80
+      });
+      for (const hb of fetchedHtf) {
+        this.db.saveCandle(hb);
+      }
+      htfBars = this.db.getCandles(sym, htfTf, 100);
+    }
+
     const latestTick = this.db.getLatestTick(sym);
     const lastBar = bars[bars.length - 1];
-    const healthScore = dataHealthTracker.getHealthScore(sym);
+    const diag = dataHealthTracker.getSymbolDiagnostics(sym);
+    const closedCount = bars.filter(b => b.state !== 'FORMING').length;
+    const healthScore = diag.known ? diag.score : (closedCount >= 25 && !lastBar?.isSynthetic ? 85 : 0);
+
     const isSynthetic = Boolean(latestTick?.isSynthetic ?? lastBar?.isSynthetic ?? false);
     const dataMode = isSynthetic
       ? 'SYNTHETIC'
-      : (lastBar?.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE');
+      : (!diag.known && bars.length === 0 ? 'OFFLINE' : (lastBar?.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE'));
 
-    const vetoes = this._collectVetoes(sym, healthScore);
-    const signalEngine = this._getSignalEngine(sym, timeframe);
+    const spreadPct = (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0)
+      ? ((latestTick.ask - latestTick.bid) / latestTick.bid) * 100
+      : null;
+
+    const vetoes = this._collectVetoes(sym, healthScore, dataMode, latestTick, closedCount >= 25);
+
+    // Clone engine state when performing read-only / intra-bar preview so GET calls stay idempotent
+    const persistentEngine = this._getSignalEngine(sym, timeframe);
+    let signalEngineToUse = persistentEngine;
+    if (!opts.commit) {
+      const preview = new SignalEngine();
+      preview.currentState = persistentEngine.currentState;
+      preview.currentDirection = persistentEngine.currentDirection;
+      preview.previousLedgerHash = persistentEngine.previousLedgerHash;
+      preview.seq = persistentEngine.seq;
+      signalEngineToUse = preview;
+    }
+
     const paperCash = this.db.paperAccount?.cash || 25000;
-
     const analysis = AlgoAnalyzer.analyze({
       symbol: sym,
       timeframe,
       bars,
+      htfBars,
+      htfTimeframe: htfTf,
       accountBalance: paperCash,
       riskPct: 1.0,
       dataHealth: healthScore,
       dataMode,
       vetoes,
-      signalEngine
+      spreadPct,
+      vetoOnHtfConflict: false,
+      signalEngine: signalEngineToUse
     });
 
     analysis.feed = latestTick?.feed || lastBar?.feed || 'unknown';
@@ -96,41 +177,60 @@ export class LiveAnalystService {
 
     this.db.saveAnalysis(sym, timeframe, analysis);
 
-    // Record hash-chained transition event into append-only ledger if actionable state changed
-    const sig = analysis.signal;
-    if (sig && sig.eventHash && (sig.state !== sig.fromState || opts.recordAll)) {
-      this.db.appendSignalEvent(sig);
-      this.broadcast({
-        type: 'signal.event',
-        channel: 'signals',
-        data: sig
-      });
+    if (opts.commit) {
+      const sig = analysis.signal;
+      if (sig && sig.eventHash && (sig.state !== sig.fromState || opts.recordAll)) {
+        this.db.appendSignalEvent(sig);
+        this.broadcast({
+          type: 'signal.event',
+          channel: 'signals',
+          symbol: sym,
+          timeframe,
+          data: sig
+        });
+      }
+
+      if (this.alertService && sig) {
+        const fired = this.alertService.evaluate({
+          symbol: sym,
+          timeframe,
+          price: analysis.currentPrice,
+          confluenceScore: sig.score,
+          rsi: analysis.indicators?.rsi14,
+          timestamp: Date.now()
+        });
+        for (const notif of fired) {
+          this.broadcast({
+            type: 'alert.fired',
+            channel: 'alerts',
+            symbol: sym,
+            data: notif
+          });
+        }
+      }
+
+      if (this.onClosedAnalysisHook) {
+        try {
+          this.onClosedAnalysisHook(analysis);
+        } catch (err) {
+          console.warn(`[LiveAnalyst] AutoTrader hook notice for ${sym}:`, err.message);
+        }
+      }
     }
 
-    // Evaluate Alert Rules DSL against live features
-    if (this.alertService && sig) {
-      this.alertService.evaluate({
+    if (opts.commit || opts.broadcastUpdate) {
+      this.broadcast({
+        type: 'analysis.update',
+        channel: 'signals',
         symbol: sym,
         timeframe,
-        price: analysis.currentPrice,
-        confluenceScore: sig.score,
-        rsi: analysis.indicators?.rsi14,
-        timestamp: Date.now()
+        data: analysis
       });
     }
-
-    this.broadcast({
-      type: 'analysis.update',
-      channel: 'signals',
-      data: analysis
-    });
 
     return analysis;
   }
 
-  /**
-   * Throttled handler invoked by IngestionPipeline on tick / candle events.
-   */
   async onMarketEvent(event) {
     const sym = event?.symbol;
     if (!sym) return;
@@ -141,27 +241,27 @@ export class LiveAnalystService {
     const isClosedCandle = event.type === 'candle' && event.state === 'CLOSED';
     const lastRun = this.lastRunAt.get(key) || 0;
 
-    // Run immediately on closed candle or at most once every 6 seconds per symbol on live ticks
     if (!isClosedCandle && (now - lastRun) < 6000) {
       return;
     }
 
     this.lastRunAt.set(key, now);
     try {
-      await this.analyzeSymbol(sym, tf);
+      await this.analyzeSymbol(sym, tf, {
+        commit: isClosedCandle,
+        broadcastUpdate: true,
+        skipFetch: true,
+        skipHtfFetch: true
+      });
     } catch (err) {
-      console.warn(`[LiveAnalyst] Analysis failed for ${key}:`, err.message);
+      console.warn(`[LiveAnalyst] Analysis notice for ${key}:`, err.message);
     }
   }
 
-  /**
-   * Executes TimeMachine 10,000-path intraday bootstrap simulation on real historical 5m bars.
-   */
   async runTimeMachine({ symbol, entry, stop, target, side = 'buy', replays = 10000, seed = 19, barsRemaining = 36 }) {
-    const sym = symbol.toUpperCase();
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
     const spec = getSymbolSpec(sym);
 
-    // Try 60d of 5m bars (up to 1000+ bars) for realistic intraday pool
     let bars5m = await providerRegistry.fetchHistoricalWithFailover({
       symbol: sym,
       timeframe: '5m',

@@ -1,9 +1,10 @@
 /**
  * Bybit V5 Public Spot Market Data Provider (Crypto Spot Live)
- * Provides sub-second WebSocket ticks & klines + historical OHLCV backfill across timeframes.
+ * Provides dynamic sub-second WebSocket ticks & 1m/5m klines + historical OHLCV backfill across timeframes.
  */
 
 import WebSocket from 'ws';
+import { TIMEFRAME_MS } from '@trading-platform/shared';
 import { MarketDataProvider } from './MarketDataProvider.js';
 
 const TIMEFRAME_MAP = {
@@ -17,15 +18,24 @@ const TIMEFRAME_MAP = {
   '1W': 'W'
 };
 
+const WS_INTERVAL_TO_TF = {
+  '1': '1m',
+  '5': '5m'
+};
+
 export class BybitProvider extends MarketDataProvider {
   constructor() {
     super('bybit-spot', 'Bybit Spot Live');
     this.ws = null;
     this.pingTimer = null;
+    this.reconnectTimer = null;
     this.reconnectAttempts = 0;
     this.isClosing = false;
     this.subscribers = new Set();
-    this.lastSymbols = [];
+    this.errorSubscribers = new Set();
+    this.desiredSymbols = new Set();
+    this.activeTopics = new Set();
+    this.serverTimeOffsetMs = 0;
   }
 
   capabilities() {
@@ -36,19 +46,16 @@ export class BybitProvider extends MarketDataProvider {
       realtime: true,
       delayMinutes: 0,
       volumeType: 'real',
-      hasBidAsk: true,
+      hasBidAsk: false,
       hasTrades: true,
       streaming: 'ws',
       maxHistoryBars: 1000,
-      rateLimit: { requests: 600, perMs: 5000 },
-      symbolMap: {
-        BTCUSDT: 'BTCUSDT',
-        ETHUSDT: 'ETHUSDT',
-        SOLUSDT: 'SOLUSDT',
-        BNBUSDT: 'BNBUSDT',
-        XRPUSDT: 'XRPUSDT'
-      }
+      rateLimit: { requests: 600, perMs: 5000 }
     };
+  }
+
+  getServerTime() {
+    return Date.now() + this.serverTimeOffsetMs;
   }
 
   async healthCheck() {
@@ -58,7 +65,12 @@ export class BybitProvider extends MarketDataProvider {
         signal: AbortSignal.timeout(4000)
       });
       if (res.ok) {
-        return { healthy: true, latencyMs: Date.now() - start };
+        const json = await res.json();
+        const serverMs = Number(json?.time || (Number(json?.result?.timeSecond) * 1000));
+        if (Number.isFinite(serverMs) && serverMs > 0) {
+          this.serverTimeOffsetMs = serverMs - Date.now();
+        }
+        return { healthy: json?.retCode === 0, latencyMs: Date.now() - start };
       }
       return { healthy: false, latencyMs: Date.now() - start, error: `HTTP ${res.status}` };
     } catch (err) {
@@ -66,48 +78,59 @@ export class BybitProvider extends MarketDataProvider {
     }
   }
 
+  async _fetchWithBackoff(url, retries = 2) {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (res.status === 429 || res.status >= 500) {
+        if (attempt < retries) {
+          const waitMs = 400 * Math.pow(2, attempt);
+          await new Promise(r => setTimeout(r, waitMs));
+          continue;
+        }
+      }
+      if (!res.ok) throw new Error(`Bybit HTTP ${res.status}`);
+      const json = await res.json();
+      if (json?.retCode !== undefined && json.retCode !== 0) {
+        throw new Error(`Bybit retCode ${json.retCode}: ${json.retMsg || 'error'}`);
+      }
+      return json;
+    }
+  }
+
   async getHistoricalCandles({ symbol, timeframe = '1m', limit = 200 }) {
     const interval = TIMEFRAME_MAP[timeframe] || '1';
-    const sym = symbol.toUpperCase().replace(/[/_-]/g, '');
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
     const count = Math.min(1000, Math.max(10, limit));
     const url = `https://api.bybit.com/v5/market/kline?category=spot&symbol=${sym}&interval=${interval}&limit=${count}`;
 
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(6000) });
-      if (!res.ok) {
-        throw new Error(`Bybit klines HTTP ${res.status}`);
-      }
-      const json = await res.json();
+      const json = await this._fetchWithBackoff(url);
       const rows = json?.result?.list;
       if (!Array.isArray(rows) || rows.length === 0) return [];
 
-      // Bybit returns newest first -> reverse to oldest first
-      const tfMsMap = {
-        '1m': 60000, '5m': 300000, '15m': 900000, '30m': 1800000,
-        '1H': 3600000, '4H': 14400000, '1D': 86400000, '1W': 604800000
-      };
-      const stepMs = tfMsMap[timeframe] || 60000;
-
+      const stepMs = TIMEFRAME_MS[timeframe] || 60000;
+      const now = this.getServerTime();
       const sorted = [...rows].reverse();
-      return sorted.map((bar, idx) => {
+
+      return sorted.map((bar) => {
         const ts = Number(bar[0]);
-        const isLast = idx === sorted.length - 1;
+        const closeTime = ts + stepMs;
         return {
           symbol: sym,
           timeframe,
           timestamp: ts,
-          closeTime: ts + stepMs,
+          closeTime,
           open: Number(bar[1]),
           high: Number(bar[2]),
           low: Number(bar[3]),
           close: Number(bar[4]),
           volume: Number(bar[5]),
           turnover: Number(bar[6] || 0),
-          tickCount: 100,
           feed: this.id,
           priceSide: 'last',
           volumeType: 'REAL',
-          state: isLast ? 'FORMING' : 'CLOSED',
+          state: closeTime > now ? 'FORMING' : 'CLOSED',
+          dataMode: 'LIVE',
           isSynthetic: false
         };
       });
@@ -117,72 +140,141 @@ export class BybitProvider extends MarketDataProvider {
     }
   }
 
+  _topicsForSymbol(symbol) {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    return [`tickers.${sym}`, `kline.1.${sym}`, `kline.5.${sym}`];
+  }
+
   subscribe({ symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], onData, onError }) {
+    this.isClosing = false;
     this.subscribers.add(onData);
-    this.lastSymbols = symbols;
+    if (onError) this.errorSubscribers.add(onError);
 
-    const topics = [];
-    for (const s of symbols) {
-      const sym = s.toUpperCase().replace(/[/_-]/g, '');
-      topics.push(`tickers.${sym}`);
-      topics.push(`kline.1.${sym}`);
-    }
-
-    this._connectWs(topics, onError);
+    this.subscribeSymbols(symbols);
+    this._connectWs();
 
     return () => {
       this.subscribers.delete(onData);
-      if (this.subscribers.size === 0 && this.ws) {
+      if (onError) this.errorSubscribers.delete(onError);
+      if (this.subscribers.size === 0) {
         this.isClosing = true;
         if (this.pingTimer) clearInterval(this.pingTimer);
-        this.ws.close();
+        if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+        this.pingTimer = null;
+        this.reconnectTimer = null;
+        if (this.ws) {
+          this.ws.close();
+          this.ws = null;
+        }
+        this.activeTopics.clear();
       }
     };
   }
 
-  _connectWs(topics, onError) {
+  subscribeSymbols(symbols = []) {
+    const newlyAddedTopics = [];
+    for (const s of symbols) {
+      const sym = String(s || '').toUpperCase().replace(/[/_-]/g, '');
+      if (!sym) continue;
+      if (!this.desiredSymbols.has(sym)) {
+        this.desiredSymbols.add(sym);
+        for (const t of this._topicsForSymbol(sym)) {
+          if (!this.activeTopics.has(t)) {
+            newlyAddedTopics.push(t);
+          }
+        }
+      }
+    }
+
+    if (newlyAddedTopics.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      for (let i = 0; i < newlyAddedTopics.length; i += 10) {
+        const chunk = newlyAddedTopics.slice(i, i + 10);
+        this.ws.send(JSON.stringify({ op: 'subscribe', args: chunk }));
+        chunk.forEach(t => this.activeTopics.add(t));
+      }
+    }
+  }
+
+  unsubscribeSymbols(symbols = []) {
+    const topicsToDrop = [];
+    for (const s of symbols) {
+      const sym = String(s || '').toUpperCase().replace(/[/_-]/g, '');
+      if (!sym) continue;
+      this.desiredSymbols.delete(sym);
+      for (const t of this._topicsForSymbol(sym)) {
+        if (this.activeTopics.has(t)) {
+          topicsToDrop.push(t);
+          this.activeTopics.delete(t);
+        }
+      }
+    }
+    if (topicsToDrop.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      for (let i = 0; i < topicsToDrop.length; i += 10) {
+        this.ws.send(JSON.stringify({ op: 'unsubscribe', args: topicsToDrop.slice(i, i + 10) }));
+      }
+    }
+  }
+
+  _connectWs() {
+    if (this.isClosing) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
       return;
     }
 
     const url = 'wss://stream.bybit.com/v5/public/spot';
     try {
-      this.ws = new WebSocket(url);
+      const ws = new WebSocket(url);
+      this.ws = ws;
 
-      this.ws.on('open', () => {
-        this.reconnectAttempts = 0;
-        for (let i = 0; i < topics.length; i += 10) {
-          this.ws.send(JSON.stringify({ op: 'subscribe', args: topics.slice(i, i + 10) }));
+      ws.on('open', () => {
+        if (this.isClosing) {
+          ws.close();
+          return;
         }
+        this.reconnectAttempts = 0;
+        this.activeTopics.clear();
+        const allTopics = Array.from(this.desiredSymbols).flatMap(s => this._topicsForSymbol(s));
+        for (let i = 0; i < allTopics.length; i += 10) {
+          const chunk = allTopics.slice(i, i + 10);
+          ws.send(JSON.stringify({ op: 'subscribe', args: chunk }));
+          chunk.forEach(t => this.activeTopics.add(t));
+        }
+
         if (this.pingTimer) clearInterval(this.pingTimer);
         this.pingTimer = setInterval(() => {
           if (this.ws && this.ws.readyState === WebSocket.OPEN) {
             this.ws.send(JSON.stringify({ op: 'ping' }));
           }
         }, 20000);
-        console.log(`[BybitProvider] Live WebSocket connected (${topics.length} streams)`);
+        this.pingTimer.unref?.();
+        console.log(`[BybitProvider] Live WebSocket connected (${allTopics.length} streams)`);
       });
 
-      this.ws.on('message', (raw) => {
+      ws.on('message', (raw) => {
         try {
           const msg = JSON.parse(raw.toString());
           if (!msg.topic || !msg.data) return;
           this._handleMessage(msg.topic, msg.data, msg.ts);
         } catch (err) {
-          if (onError) onError(err);
+          for (const onErr of this.errorSubscribers) onErr(err);
         }
       });
 
-      this.ws.on('error', (err) => {
+      ws.on('error', (err) => {
         console.warn('[BybitProvider] WS error:', err.message);
-        if (onError) onError(err);
+        for (const onErr of this.errorSubscribers) onErr(err);
       });
 
-      this.ws.on('close', () => {
+      ws.on('close', () => {
         if (this.pingTimer) clearInterval(this.pingTimer);
-        if (!this.isClosing) {
+        this.pingTimer = null;
+        this.ws = null;
+        this.activeTopics.clear();
+
+        if (!this.isClosing && this.subscribers.size > 0) {
           const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts++), 30000);
-          setTimeout(() => this._connectWs(topics, onError), delay);
+          this.reconnectTimer = setTimeout(() => this._connectWs(), delay);
+          this.reconnectTimer.unref?.();
         }
       });
     } catch (err) {
@@ -197,32 +289,42 @@ export class BybitProvider extends MarketDataProvider {
       if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
 
       const prev24h = Number(data.prevPrice24h);
-      const changePct = prev24h > 0 ? Number((((lastPrice - prev24h) / prev24h) * 100).toFixed(2)) : 0;
+      const changePct = prev24h > 0 ? Number((((lastPrice - prev24h) / prev24h) * 100).toFixed(2)) : undefined;
+
+      const bid = Number(data.bid1Price);
+      const ask = Number(data.ask1Price);
+      const hasValidQuote = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask > 0 && ask >= bid;
 
       const event = {
         type: 'tick',
         symbol,
         price: lastPrice,
-        bid: Number(data.bid1Price) || lastPrice,
-        ask: Number(data.ask1Price) || lastPrice,
-        prevClose: prev24h || null,
+        bid: hasValidQuote ? bid : undefined,
+        ask: hasValidQuote ? ask : undefined,
+        prevClose: Number.isFinite(prev24h) && prev24h > 0 ? prev24h : undefined,
         changePct,
-        volume24h: Number(data.volume24h) || 0,
+        volume24h: Number.isFinite(Number(data.volume24h)) ? Number(data.volume24h) : undefined,
         timestamp: Number(serverTs) || Date.now(),
         feed: this.id,
+        priceSide: hasValidQuote ? 'bid_ask' : 'last',
+        dataMode: 'LIVE',
         isSynthetic: false
       };
 
-      for (const sub of this.subscribers) sub(event);
+      for (const sub of this.subscribers) {
+        try { sub(event); } catch (e) { console.warn('[BybitProvider] subscriber error:', e.message); }
+      }
     } else if (topic.startsWith('kline.')) {
       const parts = topic.split('.');
+      const interval = parts[1];
       const symbol = parts[2];
+      const timeframe = WS_INTERVAL_TO_TF[interval] || '1m';
       const rows = Array.isArray(data) ? data : [data];
       for (const k of rows) {
         const event = {
           type: 'candle',
           symbol,
-          timeframe: '1m',
+          timeframe,
           timestamp: Number(k.start),
           closeTime: Number(k.end) + 1,
           open: Number(k.open),
@@ -230,14 +332,17 @@ export class BybitProvider extends MarketDataProvider {
           low: Number(k.low),
           close: Number(k.close),
           volume: Number(k.volume),
-          tickCount: 50,
+          tickCount: Number(k.turnover || 0) > 0 ? 1 : 0,
           state: k.confirm ? 'CLOSED' : 'FORMING',
           feed: this.id,
           priceSide: 'last',
           volumeType: 'REAL',
+          dataMode: 'LIVE',
           isSynthetic: false
         };
-        for (const sub of this.subscribers) sub(event);
+        for (const sub of this.subscribers) {
+          try { sub(event); } catch (e) { console.warn('[BybitProvider] subscriber error:', e.message); }
+        }
       }
     }
   }

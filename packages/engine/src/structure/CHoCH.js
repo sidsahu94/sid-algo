@@ -1,10 +1,6 @@
 /**
  * Change of Character (CHoCH) Engine
- * Section 6.2 Specification
- * Rules:
- * First close through the protected swing against the trend.
- * - Uptrend: Close below last confirmed HL -> Bearish CHoCH.
- * - Downtrend: Close above last confirmed LH -> Bullish CHoCH.
+ * First close through each protected swing against the trend (deduplicated per broken swing).
  */
 
 export function detectCHoCH(candles, swings, trend = 'UPTREND') {
@@ -13,16 +9,17 @@ export function detectCHoCH(candles, swings, trend = 'UPTREND') {
   const chochEvents = [];
   const swingHighs = swings.filter(s => s.kind === 'SWING_HIGH').sort((a, b) => a.eventTime - b.eventTime);
   const swingLows = swings.filter(s => s.kind === 'SWING_LOW').sort((a, b) => a.eventTime - b.eventTime);
+  const brokenSwingIds = new Set();
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
 
-    // Bearish CHoCH: In Uptrend, close breaks below last known protected swing low
     if (trend === 'UPTREND') {
       const validLows = swingLows.filter(s => s.knownAt <= candle.timestamp);
       if (validLows.length > 0) {
         const protectedLow = validLows[validLows.length - 1];
-        if (candle.close < protectedLow.price) {
+        if (!brokenSwingIds.has(protectedLow.id) && candle.close < protectedLow.price) {
+          brokenSwingIds.add(protectedLow.id);
           chochEvents.push({
             id: `choch_bear_${candle.timestamp}_${protectedLow.id}`,
             kind: 'CHOCH',
@@ -40,12 +37,12 @@ export function detectCHoCH(candles, swings, trend = 'UPTREND') {
       }
     }
 
-    // Bullish CHoCH: In Downtrend, close breaks above last known protected swing high
     if (trend === 'DOWNTREND') {
       const validHighs = swingHighs.filter(s => s.knownAt <= candle.timestamp);
       if (validHighs.length > 0) {
         const protectedHigh = validHighs[validHighs.length - 1];
-        if (candle.close > protectedHigh.price) {
+        if (!brokenSwingIds.has(protectedHigh.id) && candle.close > protectedHigh.price) {
+          brokenSwingIds.add(protectedHigh.id);
           chochEvents.push({
             id: `choch_bull_${candle.timestamp}_${protectedHigh.id}`,
             kind: 'CHOCH',

@@ -1,13 +1,14 @@
 /**
- * Confluence & Evidence Scoring Engine
- * Section 7.1 Specification
- * Prevents double-counting using diminishing marginal returns within correlated evidence groups.
+ * Confluence & Directional Evidence Scoring Engine
+ * Evaluates bull and bear evidence separately with diminishing marginal returns per group,
+ * preventing conflicting signals from inflating total scores and ensuring bear setups
+ * label bearish evidence as Reasons (and bullish as Contradictions).
  */
 
 import { EVIDENCE_GROUPS } from '@trading-platform/shared';
 
-export function evaluateConfluence(evidenceList = []) {
-  const groupScores = {
+function emptyGroups() {
+  return {
     STRUCTURE: 0,
     LIQUIDITY: 0,
     ZONES: 0,
@@ -18,46 +19,65 @@ export function evaluateConfluence(evidenceList = []) {
     PATTERN: 0,
     CONTEXT: 0
   };
+}
 
-  const reasons = [];
-  const contradictions = [];
-
-  let bullAccum = 0;
-  let bearAccum = 0;
+export function evaluateConfluence(evidenceList = []) {
+  const bullGroups = emptyGroups();
+  const bearGroups = emptyGroups();
+  const bullItems = [];
+  const bearItems = [];
 
   for (const item of evidenceList) {
-    const group = item.group || 'CONTEXT';
+    const group = item.group && bullGroups[item.group] !== undefined ? item.group : 'CONTEXT';
     const maxWeight = EVIDENCE_GROUPS[group] ? EVIDENCE_GROUPS[group].defaultWeight : 10;
-    const strength = Math.min(1.0, Math.max(0.0, item.strength || 0.5));
-
-    // Combine members with diminishing returns: s = 1 - (1 - s_prev) * (1 - s_curr)
-    const currentShare = groupScores[group] / maxWeight;
-    const combinedShare = 1 - (1 - currentShare) * (1 - strength);
-    groupScores[group] = combinedShare * maxWeight;
+    const strength = Math.min(1.0, Math.max(0.0, Number(item.strength) || 0.5));
 
     if (item.direction === 'bull') {
-      reasons.push({ group, text: item.text, strength });
-      bullAccum += item.strength * maxWeight;
+      const share = bullGroups[group] / maxWeight;
+      bullGroups[group] = (1 - (1 - share) * (1 - strength)) * maxWeight;
+      bullItems.push({ group, text: item.text, strength });
     } else if (item.direction === 'bear') {
-      contradictions.push({ group, text: item.text, strength });
-      bearAccum += item.strength * maxWeight;
+      const share = bearGroups[group] / maxWeight;
+      bearGroups[group] = (1 - (1 - share) * (1 - strength)) * maxWeight;
+      bearItems.push({ group, text: item.text, strength });
     }
   }
 
-  // Total score across all groups
-  const totalScore = Object.values(groupScores).reduce((a, b) => a + b, 0);
-  const normalizedScore = Number(Math.min(100, Math.max(0, totalScore)).toFixed(1));
+  const bullScore = Object.values(bullGroups).reduce((a, b) => a + b, 0);
+  const bearScore = Object.values(bearGroups).reduce((a, b) => a + b, 0);
+  const netDiff = bullScore - bearScore;
+  const totalEvidence = bullScore + bearScore;
 
-  // Determine net edge and confidence
-  const netEdge = bullAccum - bearAccum;
-  const direction = netEdge > 15 ? 'bull' : netEdge < -15 ? 'bear' : 'neutral';
-  const confidence = Math.min(95, Math.round(normalizedScore * (Math.abs(netEdge) / (bullAccum + bearAccum || 1))));
+  // Directional thresholds (out of 100 max group weight)
+  const direction = netDiff >= 10 ? 'bull' : netDiff <= -10 ? 'bear' : 'neutral';
+
+  const dominantGroups = direction === 'bear' ? bearGroups : bullGroups;
+  const dominantScore = direction === 'bear' ? bearScore : bullScore;
+  const opposingScore = direction === 'bear' ? bullScore : bearScore;
+
+  // Penalize dominant score smoothly when counter-evidence is strong
+  const penalty = opposingScore * 0.45;
+  const effectiveScore = direction === 'neutral'
+    ? Math.max(0, Math.min(55, Math.max(bullScore, bearScore) - penalty))
+    : Math.max(0, Math.min(100, dominantScore - penalty));
+
+  const normalizedScore = Number(effectiveScore.toFixed(1));
+  const consensusRatio = totalEvidence > 0 ? Math.abs(netDiff) / totalEvidence : 0;
+  const confidence = direction === 'neutral'
+    ? Math.min(45, Math.round(normalizedScore * 0.5))
+    : Math.min(95, Math.round(normalizedScore * consensusRatio * 1.15));
+
+  // Align Reasons with dominant direction and Contradictions with opposing items
+  const reasons = direction === 'bear' ? bearItems : bullItems;
+  const contradictions = direction === 'bear' ? bullItems : bearItems;
 
   return {
     score: normalizedScore,
     confidence,
     direction,
-    groupBreakdown: groupScores,
+    bullScore: Number(bullScore.toFixed(1)),
+    bearScore: Number(bearScore.toFixed(1)),
+    groupBreakdown: dominantGroups,
     reasons,
     contradictions
   };

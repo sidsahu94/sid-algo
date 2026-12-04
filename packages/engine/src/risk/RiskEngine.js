@@ -1,28 +1,31 @@
 /**
  * Risk & Trade Planning Engine
- * Section 8 Specification
- * Implements exact position sizing, lot-step downward rounding, minimum-lot rejection,
- * and RRR evaluation.
+ * Implements exact position sizing with USD quote-currency normalization,
+ * IEEE-754 safe downward lot-step rounding, minimum-lot rejection, and RRR evaluation.
  */
 
 import { getSymbolSpec } from '@trading-platform/shared';
 
+function getQuoteToUsdRate(spec, price, overrideRate = null) {
+  if (Number.isFinite(overrideRate) && overrideRate > 0) return overrideRate;
+  if (!spec || !spec.quoteCurrency || ['USD', 'USDT', 'USDC'].includes(spec.quoteCurrency)) {
+    return 1.0;
+  }
+  if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
+    return 1 / price;
+  }
+  return 1.0;
+}
+
 export class RiskEngine {
-  /**
-   * Computes position sizing adhering to risk budget and contract specifications.
-   * @param {{
-   *   balance: number,
-   *   riskPct: number,
-   *   entry: number,
-   *   stopLoss: number,
-   *   takeProfit: number,
-   *   symbol: string
-   * }} params
-   * @returns {object} Position sizing details or rejection error
-   */
-  calculatePositionSize({ balance, riskPct, entry, stopLoss, takeProfit, symbol }) {
-    if (balance <= 0 || riskPct <= 0 || entry <= 0 || stopLoss <= 0) {
-      throw new Error('Invalid balance, risk percentage, or entry/stop prices');
+  calculatePositionSize({ balance, riskPct, entry, stopLoss, takeProfit, symbol, quoteToUsdRate = null }) {
+    if (
+      !Number.isFinite(balance) || balance <= 0 ||
+      !Number.isFinite(riskPct) || riskPct <= 0 ||
+      !Number.isFinite(entry) || entry <= 0 ||
+      !Number.isFinite(stopLoss) || stopLoss <= 0
+    ) {
+      throw new Error('Invalid finite balance, risk percentage, or entry/stop prices');
     }
 
     const spec = getSymbolSpec(symbol);
@@ -32,19 +35,13 @@ export class RiskEngine {
     }
 
     const riskBudget = balance * (riskPct / 100);
+    const usdPerQuote = getQuoteToUsdRate(spec, entry, quoteToUsdRate);
+    const valuePerPriceUnitPerLot = spec.contractSize * usdPerQuote;
 
-    // Value of a 1.0 price unit move per 1.0 standard lot
-    // e.g. for XAUUSD (100 oz contract), $1 move = $100 per lot
-    const valuePerPriceUnitPerLot = spec.contractSize;
-
-    // Raw lot calculation
     const rawLots = riskBudget / (stopDistance * valuePerPriceUnitPerLot);
+    const lots = Math.floor((rawLots / spec.lotStep) + 1e-9) * spec.lotStep;
+    const roundedLots = Number(lots.toFixed(6));
 
-    // Always round DOWN to nearest lotStep
-    const lots = Math.floor(rawLots / spec.lotStep) * spec.lotStep;
-    const roundedLots = Number(lots.toFixed(4));
-
-    // If minimum lot exceeds risk budget, REJECT trade rather than round up
     if (roundedLots < spec.minLot) {
       return {
         rejected: true,
@@ -56,8 +53,7 @@ export class RiskEngine {
 
     const actualRisk = Number((roundedLots * stopDistance * valuePerPriceUnitPerLot).toFixed(2));
 
-    // Reward and RRR
-    const rewardDistance = Math.abs(takeProfit - entry);
+    const rewardDistance = Number.isFinite(takeProfit) && takeProfit > 0 ? Math.abs(takeProfit - entry) : 0;
     const potentialReward = Number((roundedLots * rewardDistance * valuePerPriceUnitPerLot).toFixed(2));
     const rrr = Number((rewardDistance / stopDistance).toFixed(2));
 
@@ -66,6 +62,8 @@ export class RiskEngine {
     else if (rrr >= 2.0) rrrLabel = 'Good';
     else if (rrr >= 1.5) rrrLabel = 'Acceptable';
     else if (rrr >= 1.0) rrrLabel = 'Weak';
+
+    const marginRequired = Number(((roundedLots * spec.contractSize * entry * usdPerQuote) / spec.defaultLeverage).toFixed(2));
 
     return {
       rejected: false,
@@ -81,7 +79,7 @@ export class RiskEngine {
       potentialReward,
       rrr,
       rrrLabel,
-      marginRequired: Number(((roundedLots * spec.contractSize * entry) / spec.defaultLeverage).toFixed(2))
+      marginRequired
     };
   }
 }

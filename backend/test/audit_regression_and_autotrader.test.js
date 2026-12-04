@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import express from 'express';
+import WebSocket from 'ws';
+import { gapDetector } from '../src/ingest/GapDetector.js';
+import { AlertService } from '../src/services/AlertService.js';
+import { CalendarService } from '../src/services/CalendarService.js';
+import { IngestionValidator } from '../src/ingest/Validator.js';
+import { CandleBuilder } from '../src/ingest/CandleBuilder.js';
+import { DataHealthTracker } from '../src/ingest/DataHealthTracker.js';
+import { WebSocketGateway } from '../src/websocket/gateway.js';
+import { RiskFirewallService } from '../src/services/RiskFirewallService.js';
+import { PaperBrokerService } from '../src/services/PaperBrokerService.js';
+import { AutoTraderService } from '../src/services/AutoTraderService.js';
+import { JournalService } from '../src/services/JournalService.js';
+import { db } from '../src/database/db.js';
+import { apiRouter } from '../src/routes/api.js';
+
+test('BUG-06 & BUG-09 & DataHealth: GapDetector respects 5m/1H intervals, Validator rejects NaN/spikes without poisoning history', () => {
+  const g5m = gapDetector.evaluateGap('BTCUSDT', '5m', 0, 300000);
+  assert.equal(g5m.isGap, false);
+
+  const g1h = gapDetector.evaluateGap('BTCUSDT', '1H', 0, 7200000);
+  assert.equal(g1h.isGap, true);
+  assert.equal(g1h.missingBars, 1);
+
+  const validator = new IngestionValidator(60000);
+  const badTs = validator.validateTick({ symbol: 'BTCUSDT', price: 50000, timestamp: NaN });
+  assert.equal(badTs.valid, false);
+
+  // Unknown symbol health returns 0 instead of fake 100
+  const tracker = new DataHealthTracker();
+  assert.equal(tracker.getHealthScore('UNSEENSYMBOL'), 0);
+});
+
+test('CandleBuilder rolls 1m ticks into 5m bars and ignores late bar corruption', () => {
+  const closed5m = [];
+  const builder = new CandleBuilder((c) => {
+    if (c.timeframe === '5m') closed5m.push(c);
+  });
+
+  builder.processTick({ feed: 'test', symbol: 'ETHUSDT', price: 3000, timestamp: 0, size: 1 });
+  builder.processTick({ feed: 'test', symbol: 'ETHUSDT', price: 3020, timestamp: 60000, size: 1 });
+  builder.processTick({ feed: 'test', symbol: 'ETHUSDT', price: 3010, timestamp: 300000, size: 1 }); // Next 5m bucket
+  assert.equal(closed5m.length, 1);
+  assert.equal(closed5m[0].open, 3000);
+  assert.equal(closed5m[0].high, 3020);
+
+  // Late tick from previous 5m bucket must NOT overwrite 300000 bar's low/close
+  builder.processTick({ feed: 'test', symbol: 'ETHUSDT', price: 2500, timestamp: 120000, size: 1 });
+  const cur5m = builder.getFormingCandle('test', 'ETHUSDT', '5m');
+  assert.equal(cur5m.low, 3010);
+});
+
+test('BUG-07: AlertService extracts FX & US Equity currencies accurately and keeps blackout logs at front', () => {
+  const now = Date.now();
+  const cal = new CalendarService([
+    { id: 'c1', event: 'US CPI', currency: 'USD', impact: 'RED', scheduledTime: now + 5 * 60000 }
+  ]);
+  const alerts = new AlertService(cal);
+  alerts.createRule({
+    name: 'TSLA Alert',
+    symbol: 'TSLA',
+    timeframe: '5m',
+    conditions: [{ field: 'confluenceScore', operator: '>=', value: 70 }],
+    muteDuringBlackout: true
+  });
+
+  const fired = alerts.evaluate({ symbol: 'TSLA', timeframe: '5m', price: 250, confluenceScore: 80, timestamp: now });
+  assert.equal(fired.length, 0); // USD CPI mutes TSLA cleanly
+  const logs = alerts.getDeliveryLogs();
+  assert.equal(logs[0].status, 'MUTED_BLACKOUT');
+});
+
+test('RiskFirewall + PaperBroker + AutoTrader: validates USDJPY conversion, blackout veto, netting, rollover & auto-breakeven', () => {
+  const prevCfg = { ...db.riskConfig };
+  try {
+    const now = Date.now();
+    const cal = new CalendarService([]);
+    const rf = new RiskFirewallService({ db, calendarService: cal });
+    const js = new JournalService(db);
+    const pb = new PaperBrokerService({ db, riskFirewall: rf, journalService: js });
+    const at = new AutoTraderService({ db, riskFirewall: rf, paperBroker: pb });
+
+    // NaN sizeOrder check returns valid: false
+    const badSize = rf.sizeOrder({ symbol: 'BTCUSDT', side: 'BUY', entry: NaN, stopLoss: 50000 });
+    assert.equal(badSize.valid, false);
+
+    // USDJPY normalized USD sizing & risk
+    db.saveTick({ symbol: 'USDJPY', price: 150.0, timestamp: now, feed: 'yahoo-finance', isSynthetic: false });
+    const jpySize = rf.sizeOrder({ symbol: 'USDJPY', side: 'BUY', entry: 150.0, stopLoss: 149.0, takeProfit: 152.0 });
+    assert.equal(jpySize.valid, true);
+    assert.ok(jpySize.maxLossUsd <= db.riskConfig.max_loss_per_trade_usd);
+
+    // Daily rollover resets tradesToday
+    db.paperAccount.tradesToday = 6;
+    db.paperAccount.tradingDay = '2020-01-01';
+    db.rolloverPaperDayIfNeeded(now);
+    assert.equal(db.paperAccount.tradesToday, 0);
+
+    // AutoTrader executes closed CONFIRMED LIVE signal and moves SL to breakeven at +1R
+    at.updateConfig({ enabled: true, minScore: 68, requireLiveData: true, cooldownMinutes: 0, maxOpenBotPositions: 5 });
+    db.saveTick({ symbol: 'SOLUSDT', price: 150, timestamp: now, feed: 'bybit-spot', isSynthetic: false });
+    const dec = at.onClosedAnalysis({
+      symbol: 'SOLUSDT',
+      timeframe: '5m',
+      dataHealth: 100,
+      dataMode: 'LIVE',
+      structure: { trend: 'UPTREND', nearestSupport: { level: 146 }, nearestResistance: { level: 160 } },
+      dayTrader: { orb: { triggered: true, direction: 'bull' }, setups: [] },
+      signal: {
+        state: 'CONFIRMED',
+        direction: 'bull',
+        score: 82,
+        confidence: 78,
+        eventHash: 'testhash123',
+        tradePlan: {
+          valid: true,
+          side: 'BUY',
+          entry: 150,
+          stopLoss: 145,
+          takeProfit: 160,
+          targetR: 2,
+          sizing: { rejected: false, lots: 20 }
+        }
+      }
+    });
+    assert.ok(dec);
+    assert.equal(dec.action, 'EXECUTED');
+
+    // +1R reached (150 + 5 = 155) -> AutoTrader locks breakeven SL at 150
+    at.onTick({ symbol: 'SOLUSDT', price: 155.2, timestamp: Date.now(), isSynthetic: false });
+    const solPos = db.paperAccount.positions.find(p => p.symbol === 'SOLUSDT');
+    assert.equal(solPos.stopLoss, 150);
+    assert.equal(solPos.breakevenLocked, true);
+
+    // Cleanup opened test position
+    pb.closePosition(solPos.id, 155, 'TEST_CLEANUP', { internalTrigger: true });
+  } finally {
+    db.riskConfig = prevCfg;
+  }
+});
+
+test('WebSocketGateway supports symbol filter subscribe & sinceSeq replay', async () => {
+  const app = express();
+  app.use('/api', apiRouter);
+  const server = http.createServer(app);
+  const gw = new WebSocketGateway(server);
+
+  await new Promise(r => server.listen(0, r));
+  const port = server.address().port;
+
+  let wsClient = null;
+  try {
+    gw.broadcast({ type: 'tick', channel: 'ticks', symbol: 'ETHUSDT', data: { symbol: 'ETHUSDT', price: 3000 } });
+    const replaySeq = gw.seq;
+    gw.broadcast({ type: 'tick', channel: 'ticks', symbol: 'BTCUSDT', data: { symbol: 'BTCUSDT', price: 50000 } });
+
+    const frames = [];
+    await new Promise((resolve, reject) => {
+      wsClient = new WebSocket(`ws://localhost:${port}/ws?sinceSeq=${replaySeq}`);
+      const t = setTimeout(() => reject(new Error('WS timeout')), 3000);
+      wsClient.on('message', (raw) => {
+        frames.push(JSON.parse(raw.toString()));
+        if (frames.length >= 2) {
+          clearTimeout(t);
+          wsClient.close();
+          resolve();
+        }
+      });
+      wsClient.on('error', (err) => {
+        clearTimeout(t);
+        reject(err);
+      });
+    });
+
+    assert.equal(frames[0].type, 'connected');
+    assert.equal(frames[1].data.symbol, 'BTCUSDT');
+  } finally {
+    try { wsClient?.close(); } catch {}
+    gw.close();
+    server.closeAllConnections?.();
+    await new Promise(r => server.close(r));
+  }
+});

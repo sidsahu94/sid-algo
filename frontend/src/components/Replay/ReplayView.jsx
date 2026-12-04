@@ -1,140 +1,143 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { AlgoAnalyzer, ReplayEngine } from '@trading-platform/engine';
 import { Chart } from '../Chart/Chart.jsx';
 
-export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '1m' }) {
-  const [currentIdx, setCurrentIdx] = useState(30);
+export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m', onNotice }) {
+  const [replayVersion, setReplayVersion] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [position, setPosition] = useState(null);
-  const [mae, setMae] = useState(0);
-  const [mfe, setMfe] = useState(0);
-  const [closedTrades, setClosedTrades] = useState([]);
+  const [riskPct, setRiskPct] = useState(1.0);
+  const [customSlDistPct, setCustomSlDistPct] = useState(0.5);
+  const [customTpR, setCustomTpR] = useState(2.0);
+  const [savingId, setSavingId] = useState(null);
 
-  const totalBars = candles.length || 100;
-  const activeCandles = candles.slice(0, Math.min(totalBars, currentIdx + 1));
+  const engine = useMemo(() => {
+    const clean = candles.filter(b => b.state !== 'FORMING');
+    const re = new ReplayEngine(symbol, timeframe, clean, 10000);
+    if (clean.length > 35) re.reset(35);
+    return re;
+  }, [symbol, timeframe, candles.length > 0 ? candles[0]?.timestamp : 0]);
+
+  const activeCandles = useMemo(() => {
+    void replayVersion;
+    return engine.getCurrentView().getBars();
+  }, [engine, replayVersion]);
+
   const currentBar = activeCandles[activeCandles.length - 1];
 
-  // Auto-play timer
-  useEffect(() => {
-    let interval;
-    if (isPlaying && currentIdx < totalBars - 1) {
-      interval = setInterval(() => {
-        setCurrentIdx(prev => {
-          if (prev >= totalBars - 1) {
-            setIsPlaying(false);
-            return prev;
-          }
-          return prev + 1;
-        });
-      }, 1000 / speed);
-    }
-    return () => clearInterval(interval);
-  }, [isPlaying, currentIdx, totalBars, speed]);
+  // Live Point-in-Time AlgoAnalyzer at the active Replay timestamp
+  const pitAnalysis = useMemo(() => {
+    if (activeCandles.length < 25) return null;
+    return AlgoAnalyzer.analyze({
+      symbol,
+      timeframe,
+      bars: activeCandles,
+      accountBalance: engine.balance,
+      riskPct,
+      dataHealth: 100,
+      dataMode: 'REPLAY'
+    });
+  }, [activeCandles, symbol, timeframe, engine.balance, riskPct]);
 
-  // Update MAE / MFE for open position
   useEffect(() => {
-    if (!position || !currentBar) return;
-    const price = currentBar.close;
-    const isLong = position.side === 'BUY';
-    const diff = isLong ? price - position.entryPrice : position.entryPrice - price;
-    const rDiff = diff / Math.max(1e-4, position.risk);
-
-    setMae(prev => Math.min(prev, rDiff));
-    setMfe(prev => Math.max(prev, rDiff));
-  }, [currentIdx, position, currentBar]);
+    if (!isPlaying) return;
+    const timer = setInterval(() => {
+      const moved = engine.stepForward();
+      setReplayVersion(v => v + 1);
+      if (!moved) setIsPlaying(false);
+    }, 1000 / speed);
+    return () => clearInterval(timer);
+  }, [isPlaying, speed, engine]);
 
   const handleOpenTrade = (side) => {
     if (!currentBar) return;
-    const entryPrice = currentBar.close;
-    const slDistance = entryPrice * 0.005;
-    const stopLoss = side === 'BUY' ? entryPrice - slDistance : entryPrice + slDistance;
-    const takeProfit = side === 'BUY' ? entryPrice + (slDistance * 2) : entryPrice - (slDistance * 2);
-
-    setPosition({
-      id: Date.now(),
-      symbol,
-      side,
-      entryPrice,
-      stopLoss,
-      takeProfit,
-      risk: slDistance,
-      entryBar: currentIdx
+    const entry = currentBar.close;
+    const dist = entry * (Number(customSlDistPct) / 100);
+    const sl = side === 'BUY' ? entry - dist : entry + dist;
+    const tp = side === 'BUY' ? entry + dist * Number(customTpR) : entry - dist * Number(customTpR);
+    engine.placeOrder({
+      direction: side,
+      entry,
+      stopLoss: sl,
+      takeProfit: tp,
+      lots: 0.1,
+      decisionSnapshot: pitAnalysis?.signal || null
     });
-    setMae(0);
-    setMfe(0);
+    setReplayVersion(v => v + 1);
   };
 
-  const handleCloseTrade = () => {
-    if (!position || !currentBar) return;
-    const exitPrice = currentBar.close;
-    const isLong = position.side === 'BUY';
-    const diff = isLong ? exitPrice - position.entryPrice : position.entryPrice - exitPrice;
-    const rMultiple = Number((diff / Math.max(1e-4, position.risk)).toFixed(2));
-
-    setClosedTrades(prev => [
-      ...prev,
-      {
-        ...position,
-        exitPrice,
-        exitBar: currentIdx,
-        rMultiple,
-        mae: Number(mae.toFixed(2)),
-        mfe: Number(mfe.toFixed(2))
-      }
-    ]);
-    setPosition(null);
+  const handleCloseManual = (posId) => {
+    engine.closePosition(posId);
+    setReplayVersion(v => v + 1);
   };
+
+  const handleSaveToJournal = async (t) => {
+    setSavingId(t.id);
+    try {
+      const res = await fetch('/api/trades', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: t.symbol,
+          side: t.direction,
+          entryPrice: t.entryPrice,
+          exitPrice: t.exitPrice,
+          stopLoss: t.stopLoss,
+          takeProfit: t.takeProfit,
+          lots: t.lots,
+          pnl: t.pnl,
+          rMultiple: t.rMultiple,
+          source: 'REPLAY',
+          notes: `PIT Replay trade (${timeframe}) MAE=${t.mae?.toFixed(2)} MFE=${t.mfe?.toFixed(2)}`
+        })
+      });
+      if (!res.ok) throw new Error('Save failed');
+      onNotice?.(`Saved Replay trade on ${t.symbol} to Journal`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const openPos = engine.openPositions[0] || null;
+  const totalBars = engine.allCandles.length;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-primary)' }}>
-      {/* Replay Scrubber & Control Bar */}
-      <div style={{ padding: '10px 16px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}>
-        {/* Playback Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      {/* Replay Control Bar */}
+      <div style={{ padding: '10px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           <button
-            onClick={() => setCurrentIdx(Math.max(10, currentIdx - 1))}
-            className="replay-btn"
-            style={{ padding: '6px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: '#fff', borderRadius: '4px', cursor: 'pointer' }}
+            onClick={() => { engine.stepBackward(); setReplayVersion(v => v + 1); }}
+            className="btn"
           >
-            ◀ Step Back
+            ◀ Back
           </button>
           <button
             onClick={() => setIsPlaying(!isPlaying)}
-            style={{
-              padding: '6px 16px',
-              background: isPlaying ? 'var(--accent-amber)' : 'var(--accent-cyan)',
-              color: '#000',
-              border: 'none',
-              borderRadius: '4px',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
+            className="btn btn-primary"
           >
             {isPlaying ? '❚❚ Pause' : '▶ Play'}
           </button>
           <button
-            onClick={() => setCurrentIdx(Math.min(totalBars - 1, currentIdx + 1))}
-            style={{ padding: '6px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', color: '#fff', borderRadius: '4px', cursor: 'pointer' }}
+            onClick={() => { engine.stepForward(); setReplayVersion(v => v + 1); }}
+            className="btn"
           >
-            Step Forward ▶
+            Forward ▶
           </button>
         </div>
 
-        {/* Speed Selector */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px' }}>
-          <span style={{ color: 'var(--text-muted)' }}>Speed:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px' }}>
           {[0.5, 1, 2, 5].map(s => (
             <button
               key={s}
               onClick={() => setSpeed(s)}
+              className="btn"
               style={{
                 padding: '3px 8px',
-                borderRadius: '3px',
-                border: 'none',
-                background: speed === s ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                color: speed === s ? '#000' : 'var(--text-muted)',
-                fontWeight: 600,
-                cursor: 'pointer'
+                background: speed === s ? 'var(--accent-cyan)' : undefined,
+                color: speed === s ? '#000' : undefined
               }}
             >
               {s}x
@@ -142,108 +145,84 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '1m' 
           ))}
         </div>
 
-        {/* Bar Index Scrubber */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '200px' }}>
-          <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-            Bar {currentIdx + 1} / {totalBars}
-          </span>
-          <input
-            type="range"
-            min={10}
-            max={Math.max(10, totalBars - 1)}
-            value={currentIdx}
-            onChange={(e) => setCurrentIdx(Number(e.target.value))}
-            style={{ flex: 1, accentColor: 'var(--accent-cyan)' }}
-          />
+        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+          Bar {engine.visibleCandleCount} / {totalBars} • Balance: <strong style={{ color: '#10b981' }}>${engine.balance.toLocaleString()}</strong>
         </div>
 
-        <div className="badge badge-synthetic" style={{ fontSize: '11px' }}>
-          PIT FREEZE: NO LOOKAHEAD
-        </div>
+        <span className="badge badge-synthetic">PIT REPLAY ENGINE: NO LOOKAHEAD</span>
       </div>
 
-      {/* Main Content Area */}
-      <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {/* Left: Isolated Chart */}
-        <div style={{ flex: 1, position: 'relative' }}>
+      {/* Main Responsive Split Area */}
+      <div className="replay-layout">
+        <div style={{ minHeight: '260px', position: 'relative' }}>
           <Chart
             symbol={symbol}
             timeframe={timeframe}
             candles={activeCandles}
-            overlays={{ ema: true, bollinger: false }}
+            overlays={{ ema: true, smc: true, sr: true, plan: true, rsi: true }}
+            analysis={pitAnalysis}
             dataMode="REPLAY"
           />
         </div>
 
-        {/* Right: Manual Trade Execution & MAE/MFE Tracker */}
-        <div style={{ width: '320px', background: 'var(--bg-secondary)', borderLeft: '1px solid var(--border-color)', padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px', overflowY: 'auto' }}>
-          <div className="card">
-            <h3 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '10px' }}>
-              Manual Replay Execution
-            </h3>
+        <div style={{ background: 'var(--bg-secondary)', borderLeft: '1px solid var(--border-color)', padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+          {/* Point-in-Time Engine Signal Telemetry */}
+          {pitAnalysis && (
+            <div className="card" style={{ fontSize: '11px' }}>
+              <div style={{ color: 'var(--accent-cyan)', fontWeight: 700, marginBottom: '4px' }}>
+                REPLAY ALGO ENGINE • {pitAnalysis.signal.state} ({pitAnalysis.signal.score}/100)
+              </div>
+              <div>Trend: <strong>{pitAnalysis.structure.trend}</strong> | RSI: <strong>{pitAnalysis.indicators.rsi14}</strong></div>
+            </div>
+          )}
 
-            {!position ? (
+          {/* Execution Panel */}
+          <div className="card">
+            <h3 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
+              Bar-by-Bar Execution (High/Low SL/TP)
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '8px', fontSize: '11px' }}>
+              <label>SL % <input type="number" step="0.1" value={customSlDistPct} onChange={e => setCustomSlDistPct(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)' }} /></label>
+              <label>Target R <input type="number" step="0.5" value={customTpR} onChange={e => setCustomTpR(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)' }} /></label>
+            </div>
+
+            {!openPos ? (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <button
-                  onClick={() => handleOpenTrade('BUY')}
-                  style={{ padding: '10px', background: 'rgba(16, 185, 129, 0.2)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  BUY (LONG)
+                <button onClick={() => handleOpenTrade('BUY')} style={{ padding: '9px', background: 'rgba(16,185,129,0.2)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}>
+                  BUY
                 </button>
-                <button
-                  onClick={() => handleOpenTrade('SELL')}
-                  style={{ padding: '10px', background: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', color: '#ef4444', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  SELL (SHORT)
+                <button onClick={() => handleOpenTrade('SELL')} style={{ padding: '9px', background: 'rgba(239,68,68,0.2)', border: '1px solid #ef4444', color: '#ef4444', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}>
+                  SELL
                 </button>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ padding: '8px', background: 'rgba(0,0,0,0.3)', borderRadius: '4px', fontSize: '12px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>Position:</span>
-                    <strong style={{ color: position.side === 'BUY' ? '#10b981' : '#ef4444' }}>{position.side} @ {position.entryPrice.toFixed(2)}</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>MFE (Peak Run):</span>
-                    <strong style={{ color: '#10b981' }}>+{mfe.toFixed(2)} R</strong>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <span style={{ color: 'var(--text-muted)' }}>MAE (Max Drawdown):</span>
-                    <strong style={{ color: '#ef4444' }}>{mae.toFixed(2)} R</strong>
-                  </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                <div style={{ padding: '8px', background: 'rgba(0,0,0,0.3)', borderRadius: '4px' }}>
+                  <div><strong>{openPos.direction}</strong> @ {openPos.entryPrice}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SL: {openPos.stopLoss?.toFixed(2)} | TP: {openPos.takeProfit?.toFixed(2)}</div>
+                  <div style={{ fontSize: '11px' }}>MAE: {openPos.mae?.toFixed(2)} | MFE: {openPos.mfe?.toFixed(2)}</div>
                 </div>
-
-                <button
-                  onClick={handleCloseTrade}
-                  style={{ padding: '8px', background: 'var(--accent-amber)', color: '#000', border: 'none', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Close Position
+                <button onClick={() => handleCloseManual(openPos.id)} className="btn" style={{ background: 'var(--accent-amber)', color: '#000' }}>
+                  Close at Market
                 </button>
               </div>
             )}
           </div>
 
-          {/* Closed Replay Trades Log */}
-          <div className="card" style={{ flex: 1, minHeight: '150px' }}>
-            <h4 style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
-              Replay Trade History ({closedTrades.length})
+          <div className="card" style={{ flex: 1, overflowY: 'auto' }}>
+            <h4 style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
+              Closed Replay Trades ({engine.closedTrades.length})
             </h4>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {closedTrades.map((t, idx) => (
-                <div key={idx} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
-                  <span>{t.side}</span>
-                  <span style={{ color: t.rMultiple >= 0 ? '#10b981' : '#ef4444', fontWeight: 700 }}>
-                    {t.rMultiple >= 0 ? `+${t.rMultiple}` : t.rMultiple} R
-                  </span>
+            {engine.closedTrades.map(t => (
+              <div key={t.id} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.25)', borderRadius: '4px', marginBottom: '6px', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <strong>{t.direction}</strong> <span style={{ color: (t.pnl || 0) >= 0 ? '#10b981' : '#ef4444' }}>${t.pnl} ({t.rMultiple}R)</span>
                 </div>
-              ))}
-              {closedTrades.length === 0 && (
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                  No replay trades executed yet.
-                </div>
-              )}
-            </div>
+                <button onClick={() => handleSaveToJournal(t)} disabled={savingId === t.id} className="btn" style={{ padding: '2px 6px', fontSize: '10px' }}>
+                  {savingId === t.id ? 'Saving...' : 'Save Journal'}
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       </div>

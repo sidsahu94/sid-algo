@@ -1,40 +1,65 @@
 /**
  * Stage 4: Sequencer
- * Orders ticks, de-duplicates on (series, timestamp), and applies late-tick policy.
+ * Orders ticks & candles, de-duplicates properly, and flags late arrivals.
  */
 
 export class Sequencer {
-  constructor() {
+  constructor(lateThresholdMs = 5000) {
+    this.lateThresholdMs = lateThresholdMs;
     this.seenKeys = new Set();
     this.latestTimestampPerSymbol = new Map();
+    this.latestCandleTsPerStream = new Map();
   }
 
   processTick(tick) {
-    const dedupKey = `${tick.feed}:${tick.symbol}:${tick.timestamp}:${tick.price}`;
+    // Include size/side when explicit fill sizes are present so distinct same-ms fills aren't collapsed,
+    // while identical repeated quote frames collapse cleanly.
+    const fillSuffix = tick.size > 0 ? `:${tick.size}:${tick.side || ''}` : '';
+    const dedupKey = `T:${tick.feed}:${tick.symbol}:${tick.timestamp}:${tick.price}${fillSuffix}`;
     if (this.seenKeys.has(dedupKey)) {
       return { accepted: false, reason: 'DUPLICATE' };
     }
 
-    this.seenKeys.add(dedupKey);
-    // Keep deduplication set bounded
-    if (this.seenKeys.size > 20000) {
-      const iter = this.seenKeys.values();
-      for (let i = 0; i < 5000; i++) {
-        this.seenKeys.delete(iter.next().value);
-      }
-    }
+    this._trackKey(dedupKey);
 
-    const lastTs = this.latestTimestampPerSymbol.get(tick.symbol) || 0;
-    if (tick.timestamp < lastTs - 5000) {
-      // Late tick older than 5s
-      return { accepted: true, isLate: true };
+    const streamKey = `${tick.feed || 'default'}:${tick.symbol}`;
+    const lastTs = this.latestTimestampPerSymbol.get(streamKey) || 0;
+    if (tick.timestamp < lastTs - this.lateThresholdMs) {
+      return { accepted: true, isLate: true, reason: 'LATE_TICK' };
     }
 
     if (tick.timestamp > lastTs) {
-      this.latestTimestampPerSymbol.set(tick.symbol, tick.timestamp);
+      this.latestTimestampPerSymbol.set(streamKey, tick.timestamp);
     }
 
     return { accepted: true, isLate: false };
+  }
+
+  processCandle(candle) {
+    const key = `C:${candle.feed}:${candle.symbol}:${candle.timeframe}:${candle.timestamp}:${candle.state || 'CLOSED'}`;
+    if (candle.state === 'CLOSED' && this.seenKeys.has(key)) {
+      return { accepted: false, reason: 'DUPLICATE_CLOSED_CANDLE' };
+    }
+    if (candle.state === 'CLOSED') {
+      this._trackKey(key);
+    }
+
+    const streamKey = `${candle.feed || 'default'}:${candle.symbol}:${candle.timeframe}`;
+    const prevTs = this.latestCandleTsPerStream.get(streamKey) || null;
+    if (candle.timestamp > (prevTs || 0)) {
+      this.latestCandleTsPerStream.set(streamKey, candle.timestamp);
+    }
+    return { accepted: true, prevTimestamp: prevTs };
+  }
+
+  _trackKey(key) {
+    this.seenKeys.add(key);
+    if (this.seenKeys.size > 30000) {
+      const iter = this.seenKeys.values();
+      for (let i = 0; i < 6000; i++) {
+        this.seenKeys.delete(iter.next().value);
+      }
+    }
   }
 }
 

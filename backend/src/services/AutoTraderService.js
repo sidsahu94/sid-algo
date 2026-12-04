@@ -1,0 +1,338 @@
+/**
+ * Autonomous Algorithmic Auto-Trader Service
+ * Evaluates closed-bar multi-timeframe signals (Structure Trend, Support/Resistance, ORB, SMC, Setup Confluence),
+ * strictly verifies LIVE data health, economic blackouts, RRR, and Risk Firewall gates + fingerprint,
+ * automatically executes & sizes paper orders, manages +1R breakeven trailing, and logs all decisions.
+ */
+
+export class AutoTraderService {
+  constructor({ db, riskFirewall, paperBroker, broadcast }) {
+    this.db = db;
+    this.riskFirewall = riskFirewall;
+    this.paperBroker = paperBroker;
+    this.broadcast = broadcast || (() => {});
+
+    this.config = {
+      enabled: process.env.AUTOTRADER_ENABLED !== 'false',
+      minScore: 68,
+      minConfidence: 50,
+      minRRR: 1.5,
+      minHealthScore: 70,
+      requireConfirmedState: false, // Allows CONFIRMED (and strong POTENTIAL >= minScore) on closed bars
+      requireLiveData: true,
+      maxOpenBotPositions: 3,
+      cooldownMinutes: 15,
+      moveToBreakevenAtR: 1.0,
+      timeframes: ['5m', '15m']
+    };
+
+    this.decisions = [];
+    this.lastTradeBySymbol = new Map();
+    this.stats = {
+      evaluatedSignals: 0,
+      executedOrders: 0,
+      skippedSignals: 0,
+      breakevenMoves: 0,
+      lastEvaluationAt: null
+    };
+  }
+
+  getConfig() {
+    return { ...this.config };
+  }
+
+  updateConfig(updates = {}) {
+    const allowed = [
+      'enabled', 'minScore', 'minConfidence', 'minRRR', 'minHealthScore',
+      'requireConfirmedState', 'requireLiveData', 'maxOpenBotPositions',
+      'cooldownMinutes', 'moveToBreakevenAtR'
+    ];
+    for (const key of allowed) {
+      if (updates[key] !== undefined) {
+        if (typeof this.config[key] === 'boolean') {
+          this.config[key] = Boolean(updates[key]);
+        } else if (typeof this.config[key] === 'number' && Number.isFinite(Number(updates[key]))) {
+          this.config[key] = Number(updates[key]);
+        }
+      }
+    }
+    this._recordAudit('AUTOTRADER_CONFIG_UPDATED', this.config);
+    this.broadcast({
+      type: 'autotrader.status',
+      channel: 'autotrader',
+      data: this.getStatus()
+    });
+    return this.getConfig();
+  }
+
+  setEnabled(flag) {
+    return this.updateConfig({ enabled: Boolean(flag) });
+  }
+
+  getStatus() {
+    return {
+      config: { ...this.config },
+      stats: { ...this.stats },
+      recentDecisions: this.decisions.slice(0, 30)
+    };
+  }
+
+  _recordDecision(decision) {
+    const entry = {
+      id: `at_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      ...decision
+    };
+    this.decisions.unshift(entry);
+    if (this.decisions.length > 100) this.decisions.pop();
+    this.broadcast({
+      type: 'autotrader.decision',
+      channel: 'autotrader',
+      symbol: decision.symbol,
+      data: entry
+    });
+    return entry;
+  }
+
+  _recordAudit(action, payload) {
+    if (Array.isArray(this.db?.auditLog)) {
+      this.db.auditLog.unshift({
+        id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+        actor: 'AutoTraderService',
+        action,
+        payload
+      });
+      if (this.db.auditLog.length > 500) this.db.auditLog.pop();
+    }
+  }
+
+  /**
+   * Evaluates a newly closed-bar AlgoAnalyzer snapshot and auto-executes if every rule & risk gate clears.
+   */
+  onClosedAnalysis(analysis) {
+    if (!analysis || !analysis.signal) return null;
+    this.stats.evaluatedSignals += 1;
+    this.stats.lastEvaluationAt = Date.now();
+
+    const { symbol, timeframe, dataHealth, dataMode, structure, smc, dayTrader, signal } = analysis;
+    const plan = signal.tradePlan;
+
+    if (!this.config.enabled) {
+      return null;
+    }
+
+    if (!this.config.timeframes.includes(timeframe)) {
+      return null;
+    }
+
+    // 1. Strictly enforce live data only when requireLiveData is active
+    if (this.config.requireLiveData && dataMode !== 'LIVE') {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED',
+        reason: `Non-LIVE feed (${dataMode}) rejected for automatic execution`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    if ((dataHealth || 0) < this.config.minHealthScore) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED',
+        reason: `Data health ${dataHealth}/100 below min threshold ${this.config.minHealthScore}`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    // 2. State & Confluence Score Check
+    const allowedStates = this.config.requireConfirmedState ? ['CONFIRMED'] : ['CONFIRMED', 'POTENTIAL'];
+    if (!allowedStates.includes(signal.state) || signal.direction === 'neutral' || !plan || !plan.valid) {
+      return null; // Natural abstention without noise
+    }
+
+    if ((signal.score || 0) < this.config.minScore || (signal.confidence || 0) < this.config.minConfidence) {
+      return null;
+    }
+
+    if ((plan.sizing?.rrr || plan.targetR || 0) < this.config.minRRR) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED',
+        reason: `RRR ${plan.sizing?.rrr || plan.targetR} below min ${this.config.minRRR}`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    // 3. Portfolio Concurrency & Per-Symbol Cooldown Check
+    const portfolio = this.paperBroker.getPortfolio();
+    const openPositions = portfolio.positions || [];
+    if (openPositions.length >= this.config.maxOpenBotPositions) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED',
+        reason: `Max open positions (${this.config.maxOpenBotPositions}) reached`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    if (openPositions.some(p => p.symbol === symbol)) {
+      return null; // Already holding active position on symbol
+    }
+
+    const lastAt = this.lastTradeBySymbol.get(symbol) || 0;
+    if (Date.now() - lastAt < this.config.cooldownMinutes * 60000) {
+      return null;
+    }
+
+    // 4. Risk Firewall Validation & Fingerprint Generation
+    const qty = plan.sizing && !plan.sizing.rejected ? plan.sizing.lots : null;
+    if (!qty || qty <= 0) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED',
+        reason: plan.sizing?.details || 'Position sizer returned zero valid size',
+        score: signal.score, state: signal.state
+      });
+    }
+
+    const firewallCheck = this.riskFirewall.checkOrder({
+      symbol,
+      side: plan.side,
+      qty,
+      entryPrice: plan.entry,
+      stopLoss: plan.stopLoss,
+      takeProfit: plan.takeProfit,
+      confluenceScore: signal.score
+    });
+
+    if (!firewallCheck.passed) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'BLOCKED_BY_FIREWALL',
+        reason: firewallCheck.reasons.join('; '),
+        score: signal.score, state: signal.state
+      });
+    }
+
+    // 5. Execute Guarded Automatic Order
+    try {
+      const setupTags = [
+        ...(dayTrader?.setups || []).map(s => s.label),
+        dayTrader?.orb?.triggered ? `ORB ${dayTrader.orb.direction.toUpperCase()}` : null,
+        structure?.trend,
+        smc?.killzone?.name
+      ].filter(Boolean);
+
+      const submitted = this.paperBroker.submitOrder({
+        symbol,
+        side: plan.side,
+        qty,
+        entryPrice: plan.entry,
+        stopLoss: plan.stopLoss,
+        takeProfit: plan.takeProfit,
+        confluenceScore: signal.score,
+        signalHash: signal.eventHash,
+        setupContext: setupTags.join(' • '),
+        source: 'AUTO_ALGO',
+        fingerprint: firewallCheck.fingerprint,
+        confirmed: true
+      });
+
+      this.lastTradeBySymbol.set(symbol, Date.now());
+      this.stats.executedOrders += 1;
+      this._recordAudit('AUTO_ORDER_EXECUTED', {
+        orderId: submitted.order.id,
+        symbol,
+        side: plan.side,
+        qty,
+        fillPrice: submitted.position.entryPrice,
+        stopLoss: plan.stopLoss,
+        takeProfit: plan.takeProfit,
+        score: signal.score,
+        trend: structure?.trend,
+        srSupport: structure?.nearestSupport?.level ?? null,
+        srResistance: structure?.nearestResistance?.level ?? null,
+        signalHash: signal.eventHash
+      });
+
+      return this._recordDecision({
+        symbol,
+        timeframe,
+        action: 'EXECUTED',
+        side: plan.side,
+        qty,
+        entry: submitted.position.entryPrice,
+        stopLoss: plan.stopLoss,
+        takeProfit: plan.takeProfit,
+        trend: structure?.trend,
+        setup: setupTags[0] || 'Multi-Factor Confluence',
+        score: signal.score,
+        confidence: signal.confidence,
+        state: signal.state,
+        fingerprint: firewallCheck.fingerprint,
+        reason: `Auto-executed ${plan.side} ${qty} ${symbol} (${signal.state} ${signal.score}/100, RRR ${plan.targetR})`
+      });
+    } catch (err) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'ERROR',
+        reason: err.message,
+        score: signal.score, state: signal.state
+      });
+    }
+  }
+
+  /**
+   * Manages trailing breakeven protection on live ticks for auto-executed positions.
+   */
+  onTick(tick) {
+    if (!this.config.enabled || !tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
+    if (this.config.moveToBreakevenAtR <= 0) return;
+
+    const sym = tick.symbol;
+    const acct = this.db.paperAccount;
+    if (!acct || !Array.isArray(acct.positions)) return;
+
+    let moved = false;
+    for (const pos of acct.positions) {
+      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || pos.breakevenLocked || !pos.stopLoss) continue;
+      const initRisk = Math.abs(pos.entryPrice - pos.stopLoss);
+      if (initRisk <= 0) continue;
+
+      const isLong = pos.side === 'BUY';
+      const favorable = isLong ? (tick.price - pos.entryPrice) : (pos.entryPrice - tick.price);
+      if (favorable >= initRisk * this.config.moveToBreakevenAtR) {
+        // Lock stop loss at entry price (preserving initialRisk for accurate R-multiple calculation)
+        pos.initialRiskPerUnit = pos.initialRiskPerUnit || initRisk;
+        pos.stopLoss = pos.entryPrice;
+        pos.breakevenLocked = true;
+        this.stats.breakevenMoves += 1;
+        moved = true;
+
+        this._recordAudit('AUTO_BREAKEVEN_LOCKED', {
+          positionId: pos.id,
+          symbol: sym,
+          newStopLoss: pos.entryPrice
+        });
+        this._recordDecision({
+          symbol: sym,
+          timeframe: 'tick',
+          action: 'BREAKEVEN_LOCKED',
+          side: pos.side,
+          entry: pos.entryPrice,
+          stopLoss: pos.entryPrice,
+          reason: `Moved stop to entry (${pos.entryPrice}) after reaching +${this.config.moveToBreakevenAtR}R`
+        });
+      }
+    }
+
+    if (moved) {
+      this.broadcast({
+        type: 'paper.portfolio',
+        channel: 'status',
+        data: this.paperBroker.getPortfolio()
+      });
+    }
+  }
+}

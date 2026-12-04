@@ -1,74 +1,83 @@
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
+import { getSymbolSpec } from '@trading-platform/shared';
 
 export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE' }) {
-  const canvasRef = useRef(null);
+  const baseCanvasRef = useRef(null);
+  const overlayCanvasRef = useRef(null);
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
-  const [hoverIdx, setHoverIdx] = useState(null);
-  const [mousePos, setMousePos] = useState(null);
-  const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0 });
+  const [hoverState, setHoverState] = useState({ idx: null, pos: null });
+  const [sizeRev, setSizeRev] = useState(0);
 
-  // Reset pan when symbol changes
+  const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
+  const rafRef = useRef(null);
+
+  const specPrecision = getSymbolSpec(symbol || '')?.pricePrecision ?? 2;
+
+  // Reset pan when symbol/timeframe changes
   useEffect(() => {
     setViewState({ count: 90, offset: 0 });
-    setHoverIdx(null);
+    setHoverState({ idx: null, pos: null });
   }, [symbol, timeframe]);
+
+  // ResizeObserver for crisp High-DPI scaling across orientation & desktop resize
+  useEffect(() => {
+    const canvas = baseCanvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSizeRev((v) => v + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
+
+  // BUG-01 fix: Native non-passive wheel zoom listener
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    const onWheelNative = (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 10 : -10;
+      setViewState((prev) => ({
+        ...prev,
+        count: Math.min(200, Math.max(20, prev.count + delta))
+      }));
+    };
+    canvas.addEventListener('wheel', onWheelNative, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheelNative);
+  }, []);
 
   const totalLen = candles.length;
   const visibleCount = Math.min(totalLen, Math.max(20, viewState.count));
   const maxOffset = Math.max(0, totalLen - visibleCount);
   const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
   const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
-  const visibleCandles = candles.slice(startIndex, startIndex + visibleCount);
+  const visibleCandles = useMemo(
+    () => candles.slice(startIndex, startIndex + visibleCount),
+    [candles, startIndex, visibleCount]
+  );
 
-  // ResizeObserver so rotating mobile/tablet or resizing window crisp-redraws High-DPI canvas
-  const [sizeRev, setSizeRev] = useState(0);
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setSizeRev(v => v + 1));
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  }, []);
+  // BUG-15 fix: Memoize expensive indicators separately from crosshair movement
+  const showRsi = Boolean(overlays.rsi);
+  const indicatorsMemo = useMemo(() => {
+    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], rsi: [] };
+    const closes = candles.map((c) => c.close);
+    return {
+      ema20: overlays.ema ? calculateEMA(closes, 20) : [],
+      ema50: overlays.ema ? calculateEMA(closes, Math.min(50, closes.length)) : [],
+      bb: overlays.bollinger ? calculateBollingerBands(closes, 20, 2) : [],
+      rsi: showRsi ? calculateRSI(closes, 14) : []
+    };
+  }, [candles, overlays.ema, overlays.bollinger, showRsi]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || visibleCandles.length === 0) return;
+  // Guard stale analysis from another symbol/timeframe
+  const scopedAnalysis = (analysis && analysis.symbol === symbol && analysis.timeframe === timeframe) ? analysis : null;
+  const precision = scopedAnalysis?.precision ?? specPrecision;
 
-    const ctx = canvas.getContext('2d');
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
-    if (width <= 0 || height <= 0) return;
-
-    const dpr = window.devicePixelRatio || 1;
-    canvas.width = width * dpr;
-    canvas.height = height * dpr;
-    ctx.scale(dpr, dpr);
-
-    // Clear canvas
-    ctx.fillStyle = '#070a10';
-    ctx.fillRect(0, 0, width, height);
-
-    const showRsi = Boolean(overlays.rsi);
-    const paddingRight = 72;
-    const paddingBottom = 24;
-    const chartWidth = width - paddingRight;
-    const rsiHeight = showRsi ? Math.min(110, Math.floor(height * 0.22)) : 0;
-    const rsiGap = showRsi ? 12 : 0;
-    const chartHeight = Math.max(120, height - paddingBottom - rsiHeight - rsiGap);
-
-    // Precompute indicators across full candle series so EMA/BB/RSI have warm history
-    const fullCloses = candles.map(c => c.close);
-    const fullEma20 = overlays.ema ? calculateEMA(fullCloses, 20) : [];
-    const fullEma50 = overlays.ema ? calculateEMA(fullCloses, Math.min(50, fullCloses.length)) : [];
-    const fullBB = overlays.bollinger ? calculateBollingerBands(fullCloses, 20, 2) : [];
-    const fullRsi = showRsi ? calculateRSI(fullCloses, 14) : [];
-
-    // Price range over visible window (also include TP/SL if plan overlay active)
+  // Shared geometry calculation helper
+  const geometry = useMemo(() => {
+    if (visibleCandles.length === 0) return null;
     let minPrice = Infinity;
     let maxPrice = -Infinity;
     let maxVol = 0;
-
     for (let i = 0; i < visibleCandles.length; i++) {
       const c = visibleCandles[i];
       if (c.low < minPrice) minPrice = c.low;
@@ -76,9 +85,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       if ((c.volume || 0) > maxVol) maxVol = c.volume || 0;
     }
 
-    const plan = analysis?.signal?.tradePlan;
+    const plan = scopedAnalysis?.signal?.tradePlan;
     if (overlays.plan && plan && plan.valid && safeOffset === 0) {
-      // Gently include SL/TP if reasonably within 2x visible range
       const span = maxPrice - minPrice || 1;
       if (Math.abs(plan.stopLoss - minPrice) < span * 1.5) {
         minPrice = Math.min(minPrice, plan.stopLoss);
@@ -93,34 +101,79 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     const priceRange = maxPrice - minPrice || 1;
     const paddedMin = minPrice - priceRange * 0.08;
     const paddedMax = maxPrice + priceRange * 0.08;
-    const paddedRange = paddedMax - paddedMin;
-    const precision = analysis?.precision ?? (paddedMax > 500 ? 2 : paddedMax < 5 ? 4 : 2);
+    return { paddedMin, paddedMax, paddedRange: paddedMax - paddedMin, maxVol };
+  }, [visibleCandles, scopedAnalysis, overlays.plan, safeOffset]);
 
+  // 1. Base Canvas Draw (candles, zones, S/R, indicators) — NEVER runs on mousemove
+  useEffect(() => {
+    const canvas = baseCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, width, height);
+
+    if (!geometry || visibleCandles.length === 0) return;
+
+    const paddingRight = 76;
+    const paddingBottom = 26;
+    const chartWidth = width - paddingRight;
+    const rsiHeight = showRsi ? Math.min(110, Math.floor(height * 0.22)) : 0;
+    const rsiGap = showRsi ? 12 : 0;
+    const chartHeight = Math.max(120, height - paddingBottom - rsiHeight - rsiGap);
+
+    const { paddedMin, paddedMax, paddedRange, maxVol } = geometry;
     const priceToY = (p) => chartHeight - ((p - paddedMin) / paddedRange) * chartHeight;
     const stepX = chartWidth / visibleCandles.length;
     const candleWidth = Math.max(2, stepX * 0.7);
 
-    // 1. Horizontal Price Grid
+    // Price grid
     ctx.strokeStyle = '#131926';
     ctx.lineWidth = 1;
-    const gridSteps = 5;
-    for (let i = 0; i <= gridSteps; i++) {
-      const y = (chartHeight / gridSteps) * i;
+    for (let i = 0; i <= 5; i++) {
+      const y = (chartHeight / 5) * i;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(chartWidth, y);
       ctx.stroke();
 
-      const priceVal = paddedMax - (paddedRange / gridSteps) * i;
+      const priceVal = paddedMax - (paddedRange / 5) * i;
       ctx.fillStyle = '#64748b';
       ctx.font = '11px JetBrains Mono, monospace';
       ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, y + 4);
     }
 
-    // 2. SMC Zones (Order Blocks, FVGs, Liquidity EQH/EQL)
-    if (overlays.smc && analysis?.smc) {
-      // Order Blocks
-      for (const ob of analysis.smc.orderBlocks || []) {
+    // Support & Resistance Lines
+    if (overlays.sr !== false && scopedAnalysis?.structure?.srLevels) {
+      ctx.setLineDash([2, 4]);
+      for (const sr of scopedAnalysis.structure.srLevels) {
+        const y = priceToY(sr.level);
+        if (y < 0 || y > chartHeight) continue;
+        ctx.strokeStyle = sr.type === 'RESISTANCE' ? 'rgba(248, 113, 113, 0.35)' : 'rgba(52, 211, 153, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
+        ctx.fillStyle = sr.type === 'RESISTANCE' ? '#f87171' : '#34d399';
+        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.fillText(`${sr.type === 'RESISTANCE' ? 'R' : 'S'} ${sr.level.toFixed(precision)}`, 6, y - 3);
+      }
+      ctx.setLineDash([]);
+    }
+
+    // SMC Zones
+    if (overlays.smc && scopedAnalysis?.smc) {
+      for (const ob of scopedAnalysis.smc.orderBlocks || []) {
         const zHigh = ob.zone?.high ?? ob.high;
         const zLow = ob.zone?.low ?? ob.low;
         if (zHigh == null || zLow == null) continue;
@@ -130,29 +183,25 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.fillStyle = isBull ? 'rgba(16, 185, 129, 0.12)' : 'rgba(239, 68, 68, 0.12)';
         ctx.fillRect(0, yTop, chartWidth, Math.max(3, yBot - yTop));
         ctx.strokeStyle = isBull ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)';
-        ctx.lineWidth = 1;
         ctx.strokeRect(0, yTop, chartWidth, Math.max(3, yBot - yTop));
-
         ctx.fillStyle = isBull ? '#34d399' : '#f87171';
         ctx.font = '9px Inter, sans-serif';
         ctx.fillText(`${isBull ? 'Bull OB' : 'Bear OB'} [${ob.state}]`, 8, yTop + 11);
       }
 
-      // Fair Value Gaps (FVG)
-      for (const fvg of analysis.smc.fvgs || []) {
+      for (const fvg of scopedAnalysis.smc.fvgs || []) {
         const fTop = fvg.zone?.high ?? fvg.top;
         const fBot = fvg.zone?.low ?? fvg.bottom;
         if (fTop == null || fBot == null) continue;
         const yTop = Math.max(0, Math.min(chartHeight, priceToY(fTop)));
         const yBot = Math.max(0, Math.min(chartHeight, priceToY(fBot)));
-        const isBull = fvg.direction === 'bull' || fvg.type === 'BULLISH_FVG';
+        const isBull = fvg.direction === 'bull';
         ctx.fillStyle = isBull ? 'rgba(6, 182, 212, 0.10)' : 'rgba(139, 92, 246, 0.10)';
         ctx.fillRect(chartWidth * 0.35, yTop, chartWidth * 0.65, Math.max(2, yBot - yTop));
       }
 
-      // Liquidity Pools (EQH / EQL)
       ctx.setLineDash([3, 4]);
-      for (const pool of analysis.smc.liquidityPools || []) {
+      for (const pool of scopedAnalysis.smc.liquidityPools || []) {
         const y = priceToY(pool.price);
         if (y < 0 || y > chartHeight) continue;
         const isEqh = pool.type === 'EQUAL_HIGHS' || pool.type === 'EQH';
@@ -168,31 +217,28 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.setLineDash([]);
     }
 
-    // 3. Opening Range Breakout Levels (day-trader-skill ORB)
-    const orb = analysis?.dayTrader?.orb;
+    // ORB Zone (clamped safely to chartHeight so tint remains visible when zoomed)
+    const orb = scopedAnalysis?.dayTrader?.orb;
     if (overlays.orb && orb && orb.orHigh != null && orb.orLow != null) {
       const yOrH = priceToY(orb.orHigh);
       const yOrL = priceToY(orb.orLow);
-      if (yOrH >= 0 && yOrH <= chartHeight && yOrL >= 0 && yOrL <= chartHeight) {
+      const clampTop = Math.max(0, Math.min(chartHeight, yOrH));
+      const clampBot = Math.max(0, Math.min(chartHeight, yOrL));
+      if (clampBot > clampTop) {
         ctx.fillStyle = 'rgba(245, 158, 11, 0.05)';
-        ctx.fillRect(0, yOrH, chartWidth, Math.max(2, yOrL - yOrH));
+        ctx.fillRect(0, clampTop, chartWidth, clampBot - clampTop);
       }
       ctx.setLineDash([6, 4]);
       ctx.strokeStyle = 'rgba(245, 158, 11, 0.7)';
       ctx.beginPath();
-      if (yOrH >= 0 && yOrH <= chartHeight) {
-        ctx.moveTo(0, yOrH);
-        ctx.lineTo(chartWidth, yOrH);
-      }
-      if (yOrL >= 0 && yOrL <= chartHeight) {
-        ctx.moveTo(0, yOrL);
-        ctx.lineTo(chartWidth, yOrL);
-      }
+      if (yOrH >= 0 && yOrH <= chartHeight) { ctx.moveTo(0, yOrH); ctx.lineTo(chartWidth, yOrH); }
+      if (yOrL >= 0 && yOrL <= chartHeight) { ctx.moveTo(0, yOrL); ctx.lineTo(chartWidth, yOrL); }
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // 4. Trade Plan Projection Box (Entry / Stop Loss / Take Profit)
+    // Trade Plan Box
+    const plan = scopedAnalysis?.signal?.tradePlan;
     if (overlays.plan && plan && plan.valid) {
       const yEntry = priceToY(plan.entry);
       const ySL = priceToY(plan.stopLoss);
@@ -200,11 +246,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const zoneLeft = chartWidth * 0.72;
       const zoneW = chartWidth - zoneLeft;
 
-      // Profit Zone Green Tint
       ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
       ctx.fillRect(zoneLeft, Math.min(yEntry, yTP), zoneW, Math.abs(yTP - yEntry));
-
-      // Loss Zone Red Tint
       ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
       ctx.fillRect(zoneLeft, Math.min(yEntry, ySL), zoneW, Math.abs(ySL - yEntry));
 
@@ -218,7 +261,6 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.lineTo(chartWidth, y);
         ctx.stroke();
         ctx.setLineDash([]);
-
         ctx.fillStyle = color;
         ctx.fillRect(chartWidth + 2, y - 8, paddingRight - 4, 16);
         ctx.fillStyle = '#030712';
@@ -231,7 +273,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       drawLevelLine(ySL, '#ef4444', `SL ${plan.stopLoss.toFixed(precision)}`);
     }
 
-    // 5. Volume Histogram (bottom 15% of main chart)
+    // Volume Bars
     if (maxVol > 0) {
       const volMaxH = chartHeight * 0.16;
       visibleCandles.forEach((c, i) => {
@@ -243,7 +285,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
     }
 
-    // 6. Candlesticks
+    // Candlesticks
     visibleCandles.forEach((c, i) => {
       const x = i * stepX + stepX / 2;
       const isUp = c.close >= c.open;
@@ -259,12 +301,11 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const yOpen = priceToY(c.open);
       const yClose = priceToY(c.close);
       const top = Math.min(yOpen, yClose);
-      const bodyHeight = Math.max(1.5, Math.abs(yClose - yOpen));
       ctx.fillStyle = color;
-      ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyHeight);
+      ctx.fillRect(x - candleWidth / 2, top, candleWidth, Math.max(1.5, Math.abs(yClose - yOpen)));
     });
 
-    // 7. Moving Average & Bollinger Overlays
+    // EMA & Bollinger Overlays
     if (overlays.ema) {
       const drawSeries = (arr, color, dash = []) => {
         ctx.strokeStyle = color;
@@ -284,8 +325,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
         ctx.setLineDash([]);
       };
-      drawSeries(fullEma20, '#06b6d4');
-      drawSeries(fullEma50, '#f59e0b', [4, 3]);
+      drawSeries(indicatorsMemo.ema20, '#06b6d4');
+      drawSeries(indicatorsMemo.ema50, '#f59e0b', [4, 3]);
     }
 
     if (overlays.bollinger) {
@@ -296,7 +337,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.beginPath();
         let started = false;
         for (let i = 0; i < visibleCandles.length; i++) {
-          const val = fullBB[startIndex + i]?.[bandKey];
+          const val = indicatorsMemo.bb[startIndex + i]?.[bandKey];
           if (val !== null && val !== undefined) {
             const x = i * stepX + stepX / 2;
             const y = priceToY(val);
@@ -309,7 +350,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.setLineDash([]);
     }
 
-    // 8. Synchronized RSI(14) Sub-Panel
+    // RSI Sub-Panel
     if (showRsi) {
       const rsiTop = chartHeight + rsiGap;
       ctx.fillStyle = '#0a0e17';
@@ -318,29 +359,19 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.strokeRect(0, rsiTop, chartWidth, rsiHeight);
 
       const rsiToY = (r) => rsiTop + rsiHeight - (r / 100) * rsiHeight;
-
-      // 70 / 30 reference levels
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
-      ctx.beginPath();
-      ctx.moveTo(0, rsiToY(70));
-      ctx.lineTo(chartWidth, rsiToY(70));
-      ctx.stroke();
-
+      ctx.beginPath(); ctx.moveTo(0, rsiToY(70)); ctx.lineTo(chartWidth, rsiToY(70)); ctx.stroke();
       ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
-      ctx.beginPath();
-      ctx.moveTo(0, rsiToY(30));
-      ctx.lineTo(chartWidth, rsiToY(30));
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, rsiToY(30)); ctx.lineTo(chartWidth, rsiToY(30)); ctx.stroke();
       ctx.setLineDash([]);
 
-      // RSI Line
       ctx.strokeStyle = '#a78bfa';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       let rsiStarted = false;
       for (let i = 0; i < visibleCandles.length; i++) {
-        const val = fullRsi[startIndex + i];
+        const val = indicatorsMemo.rsi[startIndex + i];
         if (val !== null && val !== undefined) {
           const x = i * stepX + stepX / 2;
           const y = rsiToY(val);
@@ -350,8 +381,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       }
       ctx.stroke();
 
-      // Label
-      const latestRsi = fullRsi[fullRsi.length - 1];
+      const latestRsi = indicatorsMemo.rsi[indicatorsMemo.rsi.length - 1];
       ctx.fillStyle = '#a78bfa';
       ctx.font = '10px JetBrains Mono, monospace';
       ctx.fillText(`RSI(14): ${latestRsi ? latestRsi.toFixed(1) : '--'}`, 8, rsiTop + 13);
@@ -360,12 +390,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText('30', chartWidth + 6, rsiToY(30) + 3);
     }
 
-    // 9. Time Axis Labels
+    // Time Axis Labels
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono, monospace';
     const timeStep = Math.max(1, Math.floor(visibleCandles.length / 6));
     for (let i = 0; i < visibleCandles.length; i += timeStep) {
       const c = visibleCandles[i];
+      if (!Number.isFinite(c.timestamp)) continue;
       const x = i * stepX + stepX / 2;
       const d = new Date(c.timestamp);
       const label = timeframe === '1D' || timeframe === '1W'
@@ -373,115 +404,158 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         : d.toTimeString().slice(0, 5);
       ctx.fillText(label, x - 14, height - 6);
     }
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev]);
 
-    // 10. Interactive Crosshair
-    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleCandles.length && mousePos) {
-      const x = hoverIdx * stepX + stepX / 2;
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
-      ctx.setLineDash([4, 4]);
-      ctx.lineWidth = 1;
+  // 2. Fast Overlay Crosshair Canvas (runs cleanly inside requestAnimationFrame without re-drawing candles)
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
 
-      // Vertical line
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    if (!geometry || visibleCandles.length === 0 || hoverState.idx === null || !hoverState.pos) return;
+
+    const paddingRight = 76;
+    const paddingBottom = 26;
+    const chartWidth = width - paddingRight;
+    const rsiHeight = showRsi ? Math.min(110, Math.floor(height * 0.22)) : 0;
+    const rsiGap = showRsi ? 12 : 0;
+    const chartHeight = Math.max(120, height - paddingBottom - rsiHeight - rsiGap);
+    const stepX = chartWidth / visibleCandles.length;
+
+    const x = hoverState.idx * stepX + stepX / 2;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height - paddingBottom);
+    ctx.stroke();
+
+    if (hoverState.pos.y >= 0 && hoverState.pos.y <= chartHeight) {
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height - paddingBottom);
+      ctx.moveTo(0, hoverState.pos.y);
+      ctx.lineTo(chartWidth, hoverState.pos.y);
       ctx.stroke();
 
-      // Horizontal line if inside main chart
-      if (mousePos.y >= 0 && mousePos.y <= chartHeight) {
-        ctx.beginPath();
-        ctx.moveTo(0, mousePos.y);
-        ctx.lineTo(chartWidth, mousePos.y);
-        ctx.stroke();
-
-        const hoverPrice = paddedMax - (mousePos.y / chartHeight) * paddedRange;
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(chartWidth + 1, mousePos.y - 9, paddingRight - 2, 18);
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = '10px JetBrains Mono, monospace';
-        ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 6, mousePos.y + 3);
-      }
-      ctx.setLineDash([]);
+      const hoverPrice = geometry.paddedMax - (hoverState.pos.y / chartHeight) * geometry.paddedRange;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(chartWidth + 1, hoverState.pos.y - 9, paddingRight - 2, 18);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 6, hoverState.pos.y + 3);
     }
-  }, [candles, visibleCandles, overlays, analysis, hoverIdx, mousePos, startIndex, safeOffset, timeframe, sizeRev]);
+    ctx.setLineDash([]);
+  }, [hoverState, geometry, visibleCandles.length, showRsi, precision, sizeRev]);
+
+  // Pointer & Multi-Touch (Pan + 2-Finger Pinch-to-Zoom) with rAF throttling
+  const handleMouseMove = (e) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || visibleCandles.length === 0) return;
+    const clientX = e.clientX;
+    const clientY = e.clientY;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+
+    rafRef.current = requestAnimationFrame(() => {
+      const rect = canvas.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
+      const chartW = rect.width - 76;
+      const nextIdx = (x >= 0 && x <= chartW)
+        ? Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)))
+        : null;
+
+      setHoverState({ idx: nextIdx, pos: { x, y } });
+
+      if (dragRef.current.dragging) {
+        const dx = clientX - dragRef.current.startX;
+        const barShift = Math.round(dx / Math.max(4, chartW / visibleCandles.length));
+        setViewState((prev) => ({
+          ...prev,
+          offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
+        }));
+      }
+    });
+  };
 
   const handleTouchStart = (e) => {
-    if (e.touches && e.touches.length === 1) {
-      dragRef.current = { dragging: true, startX: e.touches[0].clientX, startOffset: safeOffset };
+    if (!e.touches) return;
+    if (e.touches.length === 2) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      dragRef.current = { ...dragRef.current, dragging: false, pinchDist: dist, startCount: viewState.count };
+    } else if (e.touches.length === 1) {
+      dragRef.current = {
+        dragging: true,
+        startX: e.touches[0].clientX,
+        startOffset: safeOffset,
+        pinchDist: null,
+        startCount: viewState.count
+      };
     }
   };
 
   const handleTouchMove = (e) => {
-    const canvas = canvasRef.current;
-    if (!canvas || !dragRef.current.dragging || !e.touches || e.touches.length !== 1) return;
-    const rect = canvas.getBoundingClientRect();
-    const chartW = rect.width - 72;
-    const dx = e.touches[0].clientX - dragRef.current.startX;
-    const barShift = Math.round(dx / Math.max(4, chartW / Math.max(1, visibleCandles.length)));
-    setViewState(prev => ({
-      ...prev,
-      offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
-    }));
-  };
-
-  const handleTouchEnd = () => {
-    dragRef.current.dragging = false;
-  };
-
-  const handleWheel = (e) => {
-    e.preventDefault();
-    const delta = e.deltaY > 0 ? 10 : -10;
-    setViewState(prev => ({
-      ...prev,
-      count: Math.min(200, Math.max(20, prev.count + delta))
-    }));
-  };
-
-  const handleMouseMove = (e) => {
-    const canvas = canvasRef.current;
-    if (!canvas || visibleCandles.length === 0) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    setMousePos({ x, y });
-
-    const chartW = rect.width - 72;
-    if (x >= 0 && x <= chartW) {
-      const idx = Math.floor((x / chartW) * visibleCandles.length);
-      setHoverIdx(Math.min(visibleCandles.length - 1, Math.max(0, idx)));
-    } else {
-      setHoverIdx(null);
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || !e.touches) return;
+    if (e.touches.length === 2 && dragRef.current.pinchDist) {
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const scale = dragRef.current.pinchDist / Math.max(10, dist);
+      const nextCount = Math.min(200, Math.max(20, Math.round(dragRef.current.startCount * scale)));
+      setViewState((prev) => ({ ...prev, count: nextCount }));
+      return;
     }
 
-    if (dragRef.current.dragging) {
-      const dx = e.clientX - dragRef.current.startX;
-      const barShift = Math.round(dx / Math.max(4, chartW / visibleCandles.length));
-      setViewState(prev => ({
+    if (dragRef.current.dragging && e.touches.length === 1) {
+      const clientX = e.touches[0].clientX;
+      const rect = canvas.getBoundingClientRect();
+      const chartW = rect.width - 76;
+      const dx = clientX - dragRef.current.startX;
+      const barShift = Math.round(dx / Math.max(4, chartW / Math.max(1, visibleCandles.length)));
+      setViewState((prev) => ({
         ...prev,
         offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
       }));
     }
   };
 
-  const inspectedCandle = hoverIdx !== null && visibleCandles[hoverIdx]
-    ? visibleCandles[hoverIdx]
-    : visibleCandles[visibleCandles.length - 1];
+  const handleTouchEnd = () => {
+    dragRef.current.dragging = false;
+    dragRef.current.pinchDist = null;
+  };
 
-  const prec = analysis?.precision ?? (inspectedCandle?.close > 500 ? 2 : inspectedCandle?.close < 5 ? 4 : 2);
+  const inspectedCandle = hoverState.idx !== null && visibleCandles[hoverState.idx]
+    ? visibleCandles[hoverState.idx]
+    : visibleCandles[visibleCandles.length - 1];
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
       {/* Top OHLCV Bar */}
-      <div style={{ padding: '7px 16px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+      <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
           <h2 style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.4px' }}>{symbol}</h2>
           <span style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{timeframe}</span>
           {inspectedCandle && (
-            <div style={{ display: 'flex', gap: '10px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-              <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(prec)}</strong></span>
-              <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(prec)}</strong></span>
-              <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(prec)}</strong></span>
-              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#10b981' : '#ef4444' }}>{inspectedCandle.close?.toFixed(prec)}</strong></span>
+            <div style={{ display: 'flex', gap: '10px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+              <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
+              <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
+              <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#10b981' : '#ef4444' }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
               <span>Vol: <strong style={{ color: '#cbd5e1' }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
             </div>
           )}
@@ -504,25 +578,34 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         </div>
       </div>
 
-      {/* Interactive Canvas */}
+      {/* Stacked Dual Canvas Container (Base Chart + Overlay Crosshair) */}
       <div style={{ flex: 1, position: 'relative', width: '100%', minHeight: 0 }}>
+        {visibleCandles.length === 0 && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', zIndex: 2, color: 'var(--text-muted)', fontSize: '12px' }}>
+            <div className="skeleton" style={{ width: '60%', height: '140px' }} />
+            <span>Loading {symbol} ({timeframe}) market bars...</span>
+          </div>
+        )}
         <canvas
-          ref={canvasRef}
-          onWheel={handleWheel}
+          ref={baseCanvasRef}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }}
+        />
+        <canvas
+          ref={overlayCanvasRef}
           onMouseDown={(e) => {
-            dragRef.current = { dragging: true, startX: e.clientX, startOffset: safeOffset };
+            dragRef.current = { ...dragRef.current, dragging: true, startX: e.clientX, startOffset: safeOffset };
           }}
           onMouseUp={() => { dragRef.current.dragging = false; }}
           onMouseLeave={() => {
             dragRef.current.dragging = false;
-            setHoverIdx(null);
+            setHoverState({ idx: null, pos: null });
           }}
           onMouseMove={handleMouseMove}
           onTouchStart={handleTouchStart}
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
           onDoubleClick={() => setViewState({ count: 90, offset: 0 })}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
         />
       </div>
     </div>

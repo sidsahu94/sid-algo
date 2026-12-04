@@ -1,30 +1,44 @@
 /**
- * Killzones Engine
- * Identifies institutional trading windows (Asia, London Open, NY AM, NY PM).
- * Section 6.4 Specification
+ * Killzones Engine (DST-aware & non-overlapping priority)
+ * Checks high-priority open windows (London Open, NY AM, NY PM) before broad Asia range.
  */
 
 export const KILLZONES = {
-  ASIA: { name: 'Asia Session', startHourUTC: 0, endHourUTC: 8 },
   LONDON_OPEN: { name: 'London Open Killzone', startHourUTC: 7, endHourUTC: 10 },
-  NY_AM: { name: 'New York AM Killzone', startHourUTC: 12, endHourUTC: 15 },
-  NY_PM: { name: 'New York PM Killzone', startHourUTC: 18, endHourUTC: 20 }
+  NY_AM: { name: 'New York AM Killzone', startHourNY: 7, endHourNY: 10 },
+  NY_PM: { name: 'New York PM Killzone', startHourNY: 13, endHourNY: 16 },
+  ASIA: { name: 'Asia Session', startHourUTC: 0, endHourUTC: 7 }
 };
 
-/**
- * Returns active killzone for a given UTC timestamp.
- * @param {number} timestamp - Epoch ms
- * @returns {object|null}
- */
+function getNewYorkHour(timestamp) {
+  try {
+    const str = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      hour: 'numeric',
+      hour12: false
+    }).format(new Date(timestamp));
+    return Number(str) % 24;
+  } catch {
+    return (new Date(timestamp).getUTCHours() + 19) % 24;
+  }
+}
+
 export function getActiveKillzone(timestamp) {
   const date = new Date(timestamp);
-  const hour = date.getUTCHours();
+  const utcHour = date.getUTCHours();
+  const nyHour = getNewYorkHour(timestamp);
 
-  for (const [key, kz] of Object.entries(KILLZONES)) {
-    if (hour >= kz.startHourUTC && hour < kz.endHourUTC) {
-      return { id: key, ...kz };
-    }
+  if (utcHour >= KILLZONES.LONDON_OPEN.startHourUTC && utcHour < KILLZONES.LONDON_OPEN.endHourUTC) {
+    return { id: 'LONDON_OPEN', ...KILLZONES.LONDON_OPEN };
   }
-
+  if (nyHour >= KILLZONES.NY_AM.startHourNY && nyHour < KILLZONES.NY_AM.endHourNY) {
+    return { id: 'NY_AM', ...KILLZONES.NY_AM };
+  }
+  if (nyHour >= KILLZONES.NY_PM.startHourNY && nyHour < KILLZONES.NY_PM.endHourNY) {
+    return { id: 'NY_PM', ...KILLZONES.NY_PM };
+  }
+  if (utcHour >= KILLZONES.ASIA.startHourUTC && utcHour < KILLZONES.ASIA.endHourUTC) {
+    return { id: 'ASIA', ...KILLZONES.ASIA };
+  }
   return null;
 }

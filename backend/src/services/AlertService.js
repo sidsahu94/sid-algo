@@ -1,12 +1,13 @@
 /**
- * Multi-Channel Alerting Engine & Rules DSL (Section 15)
- * 
- * Evaluates user-defined alert rules on candle closes or market events,
- * enforces deduplication, cooldowns, and blackout embargo muting,
- * and records delivery telemetry across In-App, Webhook, and simulated channels.
+ * Multi-Channel Alerting Engine & Rules DSL
+ * Evaluates alert rules on closed bars, enforces symbol-spec currency blackout muting (BUG-07 fix),
+ * caps delivery logs cleanly with consistent unshift ordering, and dispatches HTTP webhooks when configured.
  */
 
 import crypto from 'node:crypto';
+import { getSymbolSpec } from '@trading-platform/shared';
+
+const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
 
 export class AlertService {
   constructor(calendarService = null) {
@@ -14,29 +15,27 @@ export class AlertService {
     this.rules = new Map();
     this.notifications = [];
     this.deliveryLogs = [];
-    this.cooldowns = new Map(); // key -> lastTriggerTimestamp
+    this.cooldowns = new Map();
   }
 
-  /**
-   * Registers a new alert rule.
-   */
-  createRule(rule) {
+  createRule(rule = {}) {
     const id = rule.id || `rule-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`;
     const newRule = {
       id,
       name: rule.name || 'Unnamed Alert',
       enabled: rule.enabled !== false,
-      symbol: rule.symbol || 'ANY',
-      timeframe: rule.timeframe || '1m',
-      channels: rule.channels || ['IN_APP'],
-      urgency: rule.urgency || 'MEDIUM', // LOW, MEDIUM, HIGH, CRITICAL
+      symbol: (rule.symbol || 'ANY').toUpperCase(),
+      timeframe: rule.timeframe || null,
+      channels: Array.isArray(rule.channels) ? rule.channels : ['IN_APP'],
+      webhookUrl: typeof rule.webhookUrl === 'string' && /^https?:\/\//i.test(rule.webhookUrl) ? rule.webhookUrl : null,
+      urgency: rule.urgency || 'MEDIUM',
       soundFile: rule.soundFile || 'chime.mp3',
       muteDuringBlackout: rule.muteDuringBlackout !== false,
       cooldownMinutes: Number(rule.cooldownMinutes) || 0,
       oneShot: Boolean(rule.oneShot),
-      conditions: rule.conditions || [], // [{ field: 'confluenceScore', operator: '>=', value: 75 }]
-      logic: rule.logic || 'AND', // AND | OR
-      template: rule.template || 'Alert triggered for {{symbol}}: price at {{price}}',
+      conditions: Array.isArray(rule.conditions) ? rule.conditions : [],
+      logic: rule.logic || 'AND',
+      template: rule.template || 'Alert triggered for {{symbol}}: score={{confluenceScore}}, price={{price}}',
       createdAt: Date.now()
     };
     this.rules.set(id, newRule);
@@ -55,9 +54,20 @@ export class AlertService {
     return this.rules.delete(id);
   }
 
-  /**
-   * Evaluates conditions against context (candle, features, signal).
-   */
+  _getCurrenciesForSymbol(symbol) {
+    if (!symbol) return ['USD'];
+    const spec = getSymbolSpec(symbol);
+    if (spec.assetClass === 'FOREX' || spec.assetClass === 'COMMODITY_METALS') {
+      return [spec.baseCurrency || 'USD', spec.quoteCurrency || 'USD'];
+    }
+    return ['USD'];
+  }
+
+  _recordDeliveryLog(entry) {
+    this.deliveryLogs.unshift(entry);
+    if (this.deliveryLogs.length > 1000) this.deliveryLogs.pop();
+  }
+
   _evaluateConditions(rule, context) {
     if (!rule.conditions || rule.conditions.length === 0) return true;
 
@@ -77,25 +87,15 @@ export class AlertService {
       }
     });
 
-    if (rule.logic === 'OR') {
-      return results.some(Boolean);
-    }
-    return results.every(Boolean);
+    return rule.logic === 'OR' ? results.some(Boolean) : results.every(Boolean);
   }
 
-  /**
-   * Renders templated message.
-   */
   _renderTemplate(template, context) {
     return template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
       return context[key] !== undefined ? context[key] : `{{${key}}}`;
     });
   }
 
-  /**
-   * Evaluates active rules on a candle or market event.
-   * @param {Object} context { symbol, timeframe, price, confluenceScore, rsi, timestamp, ... }
-   */
   evaluate(context) {
     const firedAlerts = [];
     const now = context.timestamp || Date.now();
@@ -103,46 +103,44 @@ export class AlertService {
     for (const rule of this.rules.values()) {
       if (!rule.enabled) continue;
       if (rule.symbol !== 'ANY' && rule.symbol !== context.symbol) continue;
-      if (rule.timeframe && context.timeframe && rule.timeframe !== context.timeframe) continue;
+      if (rule.timeframe && context.timeframe && rule.timeframe !== context.timeframe && rule.symbol !== 'ANY') continue;
 
-      // 1. Check blackout embargo muting
       if (rule.muteDuringBlackout && this.calendarService) {
-        const baseCur = (context.symbol && context.symbol.length >= 6) ? context.symbol.slice(0, 3) : 'USD';
-        const quoteCur = (context.symbol && context.symbol.length >= 6) ? context.symbol.slice(3, 6) : 'USD';
-        const baseEmbargo = this.calendarService.checkEmbargo(now, baseCur);
-        const quoteEmbargo = this.calendarService.checkEmbargo(now, quoteCur);
-        const embargo = baseEmbargo.active ? baseEmbargo : quoteEmbargo;
-
-        if (embargo.active) {
-          this.deliveryLogs.push({
+        const currencies = this._getCurrenciesForSymbol(context.symbol);
+        let activeEmbargo = null;
+        for (const cur of currencies) {
+          const check = this.calendarService.checkEmbargo(now, cur);
+          if (check.active) {
+            activeEmbargo = check;
+            break;
+          }
+        }
+        if (activeEmbargo) {
+          this._recordDeliveryLog({
             ruleId: rule.id,
             symbol: context.symbol,
+            channel: 'BLACKOUT_FILTER',
             timestamp: now,
             status: 'MUTED_BLACKOUT',
-            reason: `Muted due to ${embargo.event.event} blackout`
+            reason: `Muted due to ${activeEmbargo.event.event} blackout`
           });
           continue;
         }
       }
 
-      // 2. Cooldown and deduplication
       const cooldownMs = rule.cooldownMinutes * 60000;
-      if (this.cooldowns.has(rule.id) && cooldownMs > 0) {
-        const lastTrigger = this.cooldowns.get(rule.id);
+      const cooldownKey = `${rule.id}:${context.symbol}`;
+      if (this.cooldowns.has(cooldownKey) && cooldownMs > 0) {
+        const lastTrigger = this.cooldowns.get(cooldownKey);
         if ((now - lastTrigger) < cooldownMs) {
           continue;
         }
       }
 
-      // 3. Condition check
-      const matches = this._evaluateConditions(rule, context);
-      if (!matches) continue;
+      if (!this._evaluateConditions(rule, context)) continue;
 
-      // 4. Fire alert
-      this.cooldowns.set(rule.id, now);
-      if (rule.oneShot) {
-        rule.enabled = false;
-      }
+      this.cooldowns.set(cooldownKey, now);
+      if (rule.oneShot) rule.enabled = false;
 
       const message = this._renderTemplate(rule.template, context);
       const alertItem = {
@@ -160,7 +158,6 @@ export class AlertService {
       this.notifications.unshift(alertItem);
       if (this.notifications.length > 500) this.notifications.pop();
 
-      // Dispatch delivery
       this._dispatch(rule, alertItem);
       firedAlerts.push(alertItem);
     }
@@ -168,41 +165,77 @@ export class AlertService {
     return firedAlerts;
   }
 
-  /**
-   * Internal delivery dispatch simulator & webhook signer.
-   */
   _dispatch(rule, alertItem) {
+    const signingSecret = process.env.WEBHOOK_SIGNING_SECRET || EPHEMERAL_WEBHOOK_SECRET;
+
     for (const ch of rule.channels) {
-      const logEntry = {
-        ruleId: rule.id,
-        channel: ch,
-        timestamp: Date.now(),
-        status: 'DELIVERED',
-        latencyMs: 12
-      };
-
-      if (ch === 'WEBHOOK') {
-        const secret = 'webhook-secret-key';
+      if (ch === 'IN_APP') {
+        this._recordDeliveryLog({
+          ruleId: rule.id,
+          channel: 'IN_APP',
+          symbol: alertItem.symbol,
+          timestamp: Date.now(),
+          status: 'DELIVERED',
+          latencyMs: 1
+        });
+      } else if (ch === 'WEBHOOK') {
         const payload = JSON.stringify(alertItem);
-        const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
-        logEntry.signature = signature;
-      }
+        const signature = crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
 
-      this.deliveryLogs.unshift(logEntry);
-      if (this.deliveryLogs.length > 1000) this.deliveryLogs.pop();
+        if (!rule.webhookUrl) {
+          this._recordDeliveryLog({
+            ruleId: rule.id,
+            channel: 'WEBHOOK',
+            symbol: alertItem.symbol,
+            timestamp: Date.now(),
+            status: 'WEBHOOK_NOT_CONFIGURED',
+            signature
+          });
+          continue;
+        }
+
+        const started = Date.now();
+        fetch(rule.webhookUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Alert-Signature': `sha256=${signature}`
+          },
+          body: payload,
+          signal: AbortSignal.timeout(4000)
+        }).then((res) => {
+          this._recordDeliveryLog({
+            ruleId: rule.id,
+            channel: 'WEBHOOK',
+            symbol: alertItem.symbol,
+            timestamp: Date.now(),
+            status: res.ok ? 'DELIVERED' : `HTTP_${res.status}`,
+            latencyMs: Date.now() - started,
+            signature
+          });
+        }).catch((err) => {
+          this._recordDeliveryLog({
+            ruleId: rule.id,
+            channel: 'WEBHOOK',
+            symbol: alertItem.symbol,
+            timestamp: Date.now(),
+            status: 'FAILED',
+            reason: err.message,
+            latencyMs: Date.now() - started,
+            signature
+          });
+        });
+      }
     }
   }
 
-  /**
-   * Triggers a synthetic test execution of an alert rule.
-   */
   testRule(ruleId) {
     const rule = this.rules.get(ruleId);
     if (!rule) throw new Error(`Rule ${ruleId} not found`);
 
     const mockContext = {
       symbol: rule.symbol === 'ANY' ? 'BTCUSDT' : rule.symbol,
-      timeframe: rule.timeframe || '1m',
+      timeframe: rule.timeframe || '5m',
       price: 65200.5,
       confluenceScore: 82,
       rsi: 28.4,
@@ -219,12 +252,14 @@ export class AlertService {
       channels: rule.channels,
       message: `[TEST] ${message}`,
       context: mockContext,
-      timestamp: Date.now(),
-      isTest: true
+      isTest: true,
+      timestamp: Date.now()
     };
 
     this.notifications.unshift(notification);
+    if (this.notifications.length > 500) this.notifications.pop();
     this._dispatch(rule, notification);
+
     return notification;
   }
 

@@ -1,24 +1,31 @@
 /**
- * Deterministic Synthetic Market Data Generator
- * Provides realistic, seeded regime-switching market data for offline/demo operation.
- * All generated data carries the permanent SYNTHETIC watermark.
+ * Deterministic Synthetic Market Data Generator (Test / Opt-In Demo / Replay Seed ONLY)
+ * Never injected silently on live failures unless ENABLE_SYNTHETIC_FALLBACK=true or explicit allowSynthetic=true.
  */
 
 import { MarketDataProvider } from './MarketDataProvider.js';
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
-// Linear congruential pseudo-random generator with seed
-class SeededRNG {
+function hashSeed(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+// Mulberry32 PRNG (deterministic 32-bit unsigned arithmetic, zero 2^53 overflow)
+class Mulberry32 {
   constructor(seed = 42) {
-    this.m = 0x80000000;
-    this.a = 1103515245;
-    this.c = 12345;
-    this.state = seed ? seed : Math.floor(Math.random() * (this.m - 1));
+    this.state = (Number(seed) || 42) >>> 0;
   }
 
   nextFloat() {
-    this.state = (this.a * this.state + this.c) % this.m;
-    return this.state / (this.m - 1);
+    let t = (this.state += 0x6D2B79F5);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   }
 
   nextGaussian() {
@@ -29,20 +36,31 @@ class SeededRNG {
 }
 
 const BASE_PRICES = {
-  'XAUUSD': 2650.50,
-  'EURUSD': 1.0850,
-  'GBPUSD': 1.3020,
-  'USDJPY': 148.80,
-  'AUDUSD': 0.6720,
-  'BTCUSDT': 68500.0,
-  'ETHUSDT': 2640.0
+  XAUUSD: 2650.50,
+  EURUSD: 1.0850,
+  GBPUSD: 1.3020,
+  USDJPY: 148.80,
+  AUDUSD: 0.6720,
+  USDCAD: 1.3580,
+  BTCUSDT: 68500.0,
+  ETHUSDT: 2640.0,
+  SOLUSDT: 155.0,
+  BNBUSDT: 585.0,
+  XRPUSDT: 0.62,
+  AAPL: 225.0,
+  NVDA: 132.0,
+  TSLA: 245.0,
+  MSFT: 425.0,
+  SPY: 575.0,
+  QQQ: 495.0
 };
 
 export class SyntheticProvider extends MarketDataProvider {
   constructor(seed = 1337) {
-    super('synthetic-demo', 'Deterministic Synthetic Generator');
-    this.rng = new SeededRNG(seed);
+    super('synthetic-demo', 'Deterministic Synthetic Generator (Opt-In Only)');
+    this.rng = new Mulberry32(seed);
     this.subscribers = new Set();
+    this.subscribedSymbols = new Set();
     this.timer = null;
     this.currentPrices = { ...BASE_PRICES };
   }
@@ -50,9 +68,9 @@ export class SyntheticProvider extends MarketDataProvider {
   capabilities() {
     return {
       id: this.id,
-      assetClasses: ['CRYPTO', 'FOREX', 'COMMODITY_METALS'],
+      assetClasses: ['CRYPTO', 'FOREX', 'COMMODITY_METALS', 'EQUITY'],
       timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
-      realtime: true,
+      realtime: false,
       delayMinutes: 0,
       volumeType: 'tick',
       hasBidAsk: true,
@@ -65,32 +83,34 @@ export class SyntheticProvider extends MarketDataProvider {
   }
 
   async healthCheck() {
-    return { healthy: true, latencyMs: 1 };
+    return { healthy: true, synthetic: true, latencyMs: 1 };
   }
 
   async getHistoricalCandles({ symbol, timeframe = '1m', limit = 200 }) {
-    const spec = getSymbolSpec(symbol);
-    const base = BASE_PRICES[symbol] || 100.0;
-    const now = Math.floor(Date.now() / 60000) * 60000;
-    const intervalMs = 60000; // 1m
+    const cleanSym = String(symbol || 'BTCUSDT').toUpperCase().replace(/[/_-]/g, '');
+    const spec = getSymbolSpec(cleanSym);
+    const base = BASE_PRICES[cleanSym] || 100.0;
+    const intervalMs = TIMEFRAME_MS[timeframe] || 60000;
+    const now = Math.floor(Date.now() / intervalMs) * intervalMs;
 
     const candles = [];
     let price = base;
-    const localRNG = new SeededRNG(42 + symbol.charCodeAt(0));
+    const localRNG = new Mulberry32(hashSeed(`${cleanSym}:${timeframe}`));
+    const volScale = Math.sqrt(intervalMs / 60000);
 
     for (let i = limit - 1; i >= 0; i--) {
       const ts = now - (i * intervalMs);
-      const shock = localRNG.nextGaussian() * (spec.tickSize * 15);
+      const shock = localRNG.nextGaussian() * (spec.tickSize * 15 * volScale);
       const open = price;
       const close = Math.max(spec.tickSize, open + shock);
-      const high = Math.max(open, close) + Math.abs(localRNG.nextGaussian() * spec.tickSize * 8);
-      const low = Math.min(open, close) - Math.abs(localRNG.nextGaussian() * spec.tickSize * 8);
+      const high = Math.max(open, close) + Math.abs(localRNG.nextGaussian() * spec.tickSize * 8 * volScale);
+      const low = Math.min(open, close) - Math.abs(localRNG.nextGaussian() * spec.tickSize * 8 * volScale);
       const volume = Math.floor(50 + localRNG.nextFloat() * 200);
 
       price = close;
 
       candles.push({
-        symbol,
+        symbol: cleanSym,
         timeframe,
         timestamp: ts,
         closeTime: ts + intervalMs,
@@ -103,6 +123,7 @@ export class SyntheticProvider extends MarketDataProvider {
         feed: this.id,
         priceSide: 'mid',
         volumeType: 'TICK',
+        dataMode: 'SYNTHETIC',
         state: 'CLOSED',
         isSynthetic: true
       });
@@ -113,10 +134,14 @@ export class SyntheticProvider extends MarketDataProvider {
 
   subscribe({ symbols = ['XAUUSD', 'EURUSD'], onData }) {
     this.subscribers.add(onData);
+    symbols.forEach(s => {
+      const clean = String(s || '').toUpperCase().replace(/[/_-]/g, '');
+      if (clean) this.subscribedSymbols.add(clean);
+    });
 
     if (!this.timer) {
       this.timer = setInterval(() => {
-        for (const sym of symbols) {
+        for (const sym of this.subscribedSymbols) {
           const spec = getSymbolSpec(sym);
           const current = this.currentPrices[sym] || BASE_PRICES[sym] || 100;
           const delta = this.rng.nextGaussian() * (spec.tickSize * 4);
@@ -132,6 +157,7 @@ export class SyntheticProvider extends MarketDataProvider {
             ask: Number((newPrice + spread / 2).toFixed(spec.pricePrecision)),
             timestamp: Date.now(),
             feed: this.id,
+            dataMode: 'SYNTHETIC',
             isSynthetic: true
           };
 
@@ -140,6 +166,7 @@ export class SyntheticProvider extends MarketDataProvider {
           }
         }
       }, 1000);
+      this.timer.unref?.();
     }
 
     return () => {

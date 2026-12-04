@@ -136,13 +136,54 @@ test('ORBScanner detects breakouts, 20d breakout, RSI oversold, and rejects nois
 });
 
 test('AlgoAnalyzer produces complete point-in-time analysis with confluence and trade plan', () => {
-  const bars = buildRealisticSessionBars(4, 30, 50000);
+  const baseTs = Date.UTC(2026, 4, 14, 13, 0);
+  const htfBars = Array.from({ length: 28 }, (_, i) => {
+    const wave = Math.sin(i * 0.8) * 140;
+    const base = 48000 + i * 75 + wave;
+    const close = base + (Math.cos(i * 0.8) >= 0 ? 45 : -25);
+    return {
+      symbol: 'BTCUSDT',
+      timeframe: '1H',
+      timestamp: baseTs - (28 - i) * 3600000,
+      closeTime: baseTs - (27 - i) * 3600000,
+      open: Number(base.toFixed(2)),
+      high: Number((Math.max(base, close) + 35).toFixed(2)),
+      low: Number((Math.min(base, close) - 35).toFixed(2)),
+      close: Number(close.toFixed(2)),
+      volume: 4200 + i * 60,
+      state: 'CLOSED'
+    };
+  });
+
+  let price = 50000;
+  const bars = Array.from({ length: 48 }, (_, i) => {
+    const swing = Math.sin(i * 0.72) * 55 + 22;
+    const open = price;
+    // Strong impulse breakout on final 2 bars with elevated volume
+    const delta = i >= 46 ? 110 : swing;
+    const close = Math.max(100, open + delta);
+    price = close;
+    return {
+      symbol: 'BTCUSDT',
+      timeframe: '5m',
+      timestamp: baseTs + i * 300000,
+      closeTime: baseTs + (i + 1) * 300000,
+      open: Number(open.toFixed(2)),
+      high: Number((Math.max(open, close) + 28).toFixed(2)),
+      low: Number((Math.min(open, close) - 22).toFixed(2)),
+      close: Number(close.toFixed(2)),
+      volume: i >= 46 ? 3400 : 1200 + (i % 5) * 80,
+      state: 'CLOSED'
+    };
+  });
   const engine = new SignalEngine();
 
   const snapshot = AlgoAnalyzer.analyze({
     symbol: 'BTCUSDT',
     timeframe: '5m',
     bars,
+    htfBars,
+    htfTimeframe: '1H',
     accountBalance: 25000,
     riskPct: 1.0,
     dataHealth: 98,
@@ -155,6 +196,6 @@ test('AlgoAnalyzer produces complete point-in-time analysis with confluence and 
   assert.ok(snapshot.indicators.atr14 > 0);
   assert.ok(['UPTREND', 'DOWNTREND', 'RANGE', 'TRANSITION'].includes(snapshot.structure.trend));
   assert.ok(snapshot.signal.eventHash.length === 64);
-  assert.ok(snapshot.signal.tradePlan);
+  assert.ok(snapshot.signal.tradePlan, `expected tradePlan, got state=${snapshot.signal.state} conf=${snapshot.signal.confluence?.score} vetoes=${JSON.stringify(snapshot.signal.vetoes)}`);
   assert.ok(snapshot.signal.tradePlan.sizing);
 });

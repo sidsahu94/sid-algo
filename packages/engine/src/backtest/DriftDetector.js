@@ -1,10 +1,6 @@
 /**
- * Forward Paper Trading & Live-vs-Backtest Drift Detector (Section 9.6)
- * 
- * Compares forward live/paper trading return distribution against benchmark backtest returns
- * using two complementary statistical tests:
- * 1. Two-sample Welch/Z-test on expectancy with p-value and confidence intervals
- * 2. CUSUM (Cumulative Sum Control Chart) sequential test for change-point detection
+ * Forward Paper Trading & Live-vs-Backtest Drift Detector
+ * Exposes Welch/Z-test stats AND full CUSUM change-point series for visualization.
  */
 
 function normalCdf(x) {
@@ -15,12 +11,6 @@ function normalCdf(x) {
 }
 
 export class DriftDetector {
-  /**
-   * Evaluates forward paper trading results against backtest baseline.
-   * @param {number[]} backtestReturns Array of historical trade returns (e.g. in R or %)
-   * @param {number[]} forwardReturns Array of forward/live trade returns
-   * @param {Object} options Configuration options
-   */
   static analyzeDrift(backtestReturns = [], forwardReturns = [], options = {}) {
     if (backtestReturns.length < 10) {
       throw new Error('Insufficient backtest trades to establish baseline distribution (min 10 required)');
@@ -30,31 +20,37 @@ export class DriftDetector {
         status: 'INSUFFICIENT_FORWARD_DATA',
         forwardTrades: 0,
         driftDetected: false,
-        recommendation: 'CONTINUE_OBSERVING'
+        recommendation: 'CONTINUE_OBSERVING',
+        backtestBaseline: {
+          tradesCount: backtestReturns.length,
+          expectancy: Number((backtestReturns.reduce((s, v) => s + v, 0) / backtestReturns.length).toFixed(4)),
+          stdDev: 0
+        },
+        statistics: {
+          cusumSeries: [],
+          cusumThreshold: 0,
+          cusumAlarmTriggered: false
+        },
+        alertMessage: 'Execute at least 1 closed live/paper trade to begin forward drift monitoring.'
       };
     }
 
-    // 1. Backtest baseline statistics
     const n0 = backtestReturns.length;
     const mu0 = backtestReturns.reduce((s, v) => s + v, 0) / n0;
     const var0 = backtestReturns.reduce((s, v) => s + Math.pow(v - mu0, 2), 0) / (n0 - 1);
     const sigma0 = Math.sqrt(var0) || 1e-4;
 
-    // 2. Forward trade statistics
     const n1 = forwardReturns.length;
     const mu1 = forwardReturns.reduce((s, v) => s + v, 0) / n1;
     const var1 = n1 > 1 ? forwardReturns.reduce((s, v) => s + Math.pow(v - mu1, 2), 0) / (n1 - 1) : var0;
     const sigma1 = Math.sqrt(var1) || 1e-4;
 
-    // 3. Statistical Z-Score of mean return degradation
     const se = Math.sqrt((var0 / n0) + (var1 / n1));
     const zScore = (mu1 - mu0) / se;
-    // One-tailed p-value for negative drift (underperformance)
     const pValue = normalCdf(zScore);
 
-    // 4. Sequential CUSUM (Cumulative Sum) tracking
-    const k = 0.5 * sigma0; // Reference value / allowance
-    const h = (options.thresholdMultiplier || 3.5) * sigma0; // Decision threshold
+    const k = 0.5 * sigma0;
+    const h = (options.thresholdMultiplier || 3.5) * sigma0;
 
     let s = 0;
     const cusumSeries = [];
@@ -62,7 +58,6 @@ export class DriftDetector {
     let alarmIndex = -1;
 
     for (let i = 0; i < n1; i++) {
-      // Downward CUSUM: tracks drop below expected mean mu0
       s = Math.max(0, s + (mu0 - forwardReturns[i] - k));
       cusumSeries.push(Number(s.toFixed(4)));
 
@@ -72,11 +67,9 @@ export class DriftDetector {
       }
     }
 
-    // 5. Regime vs Alpha Decay check
     const volatilityRatio = sigma1 / sigma0;
     const isRegimeShift = volatilityRatio > 1.8;
 
-    // 6. Classification & Recommendation
     let status = 'HEALTHY_TRACKING';
     let recommendation = 'ALLOW_TRADING';
     let driftDetected = false;
@@ -112,11 +105,12 @@ export class DriftDetector {
         cusumValue: Number(s.toFixed(4)),
         cusumThreshold: Number(h.toFixed(4)),
         cusumAlarmTriggered: cusumAlarm,
-        alarmBarIndex: alarmIndex
+        alarmBarIndex: alarmIndex,
+        cusumSeries
       },
-      alertMessage: driftDetected ?
-        `Strategy expectancy has drifted below backtest baseline (Z=${zScore.toFixed(2)}, p=${pValue.toFixed(4)}). Recommendation: ${recommendation}.` :
-        'Forward trading remains statistically consistent with backtest expectations.'
+      alertMessage: driftDetected
+        ? `Strategy expectancy has drifted below backtest baseline (Z=${zScore.toFixed(2)}, p=${pValue.toFixed(4)}). Recommendation: ${recommendation}.`
+        : 'Forward trading remains statistically consistent with backtest expectations.'
     };
   }
 }

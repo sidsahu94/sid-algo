@@ -1,9 +1,7 @@
 /**
- * Economic Calendar & Pre-Event Embargo Service (Section 14.1)
- * 
- * Manages macroeconomic event schedules, impact tiers (RED, ORANGE, YELLOW),
- * and enforces strict pre-event embargo windows (blackouts) where new signal generation
- * is vetoed and position risk alerts are raised.
+ * Live Economic Calendar & Pre-Event Embargo Service
+ * Fetches real weekly macro releases (ForexFactory public calendar JSON) with exact UTC scheduled timestamps.
+ * Never fabricates boot-relative fake NFP/CPI timestamps in production.
  */
 
 export const IMPACT_TIERS = {
@@ -13,96 +11,78 @@ export const IMPACT_TIERS = {
   HOLIDAY: { label: 'HOLIDAY', blackoutBeforeMinutes: 0, blackoutAfterMinutes: 0 }
 };
 
+function mapImpact(rawImpact) {
+  const s = String(rawImpact || '').toUpperCase();
+  if (s === 'HIGH' || s === 'RED') return 'RED';
+  if (s === 'MEDIUM' || s === 'ORANGE') return 'ORANGE';
+  if (s === 'HOLIDAY') return 'HOLIDAY';
+  return 'YELLOW';
+}
+
 export class CalendarService {
   constructor(customEvents = null) {
-    this.events = customEvents || this._initializeSeedEvents();
+    this.events = Array.isArray(customEvents) ? customEvents : [];
+    this.source = Array.isArray(customEvents) ? 'CUSTOM' : 'UNSYNCED';
+    this.lastSyncAt = 0;
   }
 
-  /**
-   * Initializes realistic benchmark economic events.
-   */
-  _initializeSeedEvents() {
-    const baseTime = Date.now();
-    const minMs = 60000;
-
-    return [
-      {
-        id: 'evt-001',
-        event: 'Non-Farm Payrolls',
-        country: 'US',
-        currency: 'USD',
-        impact: 'RED',
-        scheduledTime: baseTime + (180 * minMs), // Upcoming in 3 hours (outside immediate 15m blackout)
-        forecast: '185K',
-        previous: '220K',
-        actual: null
-      },
-      {
-        id: 'evt-002',
-        event: 'Unemployment Rate',
-        country: 'US',
-        currency: 'USD',
-        impact: 'RED',
-        scheduledTime: baseTime + (180 * minMs),
-        forecast: '3.9%',
-        previous: '3.8%',
-        actual: null
-      },
-      {
-        id: 'evt-003',
-        event: 'CPI m/m',
-        country: 'US',
-        currency: 'USD',
-        impact: 'RED',
-        scheduledTime: baseTime + (1440 * minMs), // Tomorrow
-        forecast: '0.3%',
-        previous: '0.4%',
-        actual: null
-      },
-      {
-        id: 'evt-004',
-        event: 'ECB Monetary Policy Statement',
-        country: 'EU',
-        currency: 'EUR',
-        impact: 'RED',
-        scheduledTime: baseTime + (2880 * minMs),
-        forecast: '3.75%',
-        previous: '4.00%',
-        actual: null
-      },
-      {
-        id: 'evt-005',
-        event: 'Flash Manufacturing PMI',
-        country: 'US',
-        currency: 'USD',
-        impact: 'ORANGE',
-        scheduledTime: baseTime + (180 * minMs),
-        forecast: '50.2',
-        previous: '49.8',
-        actual: null
+  async refreshLiveEvents() {
+    try {
+      const res = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; trading-platform/2.0)' },
+        signal: AbortSignal.timeout(6000)
+      });
+      if (!res.ok) {
+        this.source = 'UNAVAILABLE';
+        return { synced: false, count: this.events.length, source: this.source };
       }
-    ];
+      const rows = await res.json();
+      if (!Array.isArray(rows)) {
+        this.source = 'UNAVAILABLE';
+        return { synced: false, count: this.events.length, source: this.source };
+      }
+
+      const parsed = rows
+        .map((r, idx) => {
+          const ts = Date.parse(r.date);
+          if (!Number.isFinite(ts)) return null;
+          return {
+            id: `ff_${ts}_${idx}`,
+            event: r.title,
+            country: r.country,
+            currency: String(r.country || '').toUpperCase(),
+            impact: mapImpact(r.impact),
+            scheduledTime: ts,
+            forecast: r.forecast || null,
+            previous: r.previous || null,
+            actual: r.actual || null,
+            source: 'FOREX_FACTORY_LIVE'
+          };
+        })
+        .filter(Boolean);
+
+      this.events = parsed;
+      this.source = 'LIVE_CALENDAR';
+      this.lastSyncAt = Date.now();
+      return { synced: true, count: parsed.length, source: this.source };
+    } catch (err) {
+      this.source = 'UNAVAILABLE';
+      return { synced: false, count: this.events.length, error: err.message, source: this.source };
+    }
   }
 
-  /**
-   * Retrieves upcoming or past events with filtering.
-   */
   getEvents({ currency, impact, from = 0, to = Infinity, limit = 50 } = {}) {
     let filtered = this.events.filter(e => e.scheduledTime >= from && e.scheduledTime <= to);
-    if (currency) filtered = filtered.filter(e => e.currency === currency);
-    if (impact) filtered = filtered.filter(e => e.impact === impact);
+    if (currency) filtered = filtered.filter(e => e.currency === currency.toUpperCase());
+    if (impact) filtered = filtered.filter(e => e.impact === impact.toUpperCase());
 
     filtered.sort((a, b) => a.scheduledTime - b.scheduledTime);
     return filtered.slice(0, limit);
   }
 
-  /**
-   * Checks whether a currency or symbol is under an active pre/post event blackout embargo.
-   * @param {number} currentTime
-   * @param {string} currency e.g. 'USD'
-   */
   checkEmbargo(currentTime = Date.now(), currency = 'USD') {
-    const relevantEvents = this.events.filter(e => e.currency === currency);
+    const targetCur = String(currency || 'USD').toUpperCase();
+    const relevantEvents = this.events.filter(e => e.currency === targetCur);
 
     for (const evt of relevantEvents) {
       const tierConfig = IMPACT_TIERS[evt.impact] || IMPACT_TIERS.YELLOW;
@@ -115,12 +95,9 @@ export class CalendarService {
         const diffMs = evt.scheduledTime - currentTime;
         const minutesToEvent = Math.ceil(diffMs / 60000);
 
-        let banner = '';
-        if (minutesToEvent > 0) {
-          banner = `${evt.event} (${evt.currency}) in ${minutesToEvent} minute${minutesToEvent === 1 ? '' : 's'} — reduce size or trail stop.`;
-        } else {
-          banner = `${evt.event} (${evt.currency}) released ${Math.abs(minutesToEvent)}m ago — high volatility blackout active.`;
-        }
+        const banner = minutesToEvent > 0
+          ? `${evt.event} (${evt.currency}) in ${minutesToEvent} minute${minutesToEvent === 1 ? '' : 's'} — reduce size or trail stop.`
+          : `${evt.event} (${evt.currency}) released ${Math.abs(minutesToEvent)}m ago — high volatility blackout active.`;
 
         return {
           active: true,
@@ -139,22 +116,17 @@ export class CalendarService {
       active: false,
       event: null,
       restriction: 'NONE',
-      banner: null
+      banner: null,
+      source: this.source
     };
   }
 
-  /**
-   * Appends or updates an economic calendar event.
-   */
   addEvent(event) {
     const id = event.id || `evt-${this.events.length + 1}`;
     const record = { id, ...event };
     const idx = this.events.findIndex(e => e.id === id);
-    if (idx >= 0) {
-      this.events[idx] = record;
-    } else {
-      this.events.push(record);
-    }
+    if (idx >= 0) this.events[idx] = record;
+    else this.events.push(record);
     return record;
   }
 }

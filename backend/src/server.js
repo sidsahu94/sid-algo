@@ -1,7 +1,8 @@
 /**
  * Master Backend Server
- * Initializes Express, WebSocket Gateway, Live Bybit + Yahoo Providers,
- * Live Algorithmic Analyst, Paper Position Monitor, and Static Frontend Serving for Multi-Device Access.
+ * Boots Express (CORS allowlist, 128kb JSON limit, global JSON error handler),
+ * WebSocket Gateway, Ingestion Pipeline (1m -> 5m/15m/1H/4H/1D rollup),
+ * AutoTrader Service, Real Macro/FRED/CFTC/Calendar Sync, Disk Persistence, and Static PWA Serving.
  */
 
 import http from 'node:http';
@@ -16,30 +17,46 @@ import { WebSocketGateway } from './websocket/gateway.js';
 import { IngestionPipeline } from './ingest/pipeline.js';
 import { providerRegistry } from './providers/ProviderRegistry.js';
 import { db } from './database/db.js';
-import { liveAnalyst, paperBroker, setBroadcastHandler } from './services/platformContainer.js';
+import {
+  runtimeState,
+  liveAnalyst,
+  paperBroker,
+  autoTrader,
+  macroService,
+  calendarService,
+  setBroadcastHandler
+} from './services/platformContainer.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
+const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', '..', 'database', 'runtime-snapshot.json');
+
+// Enable durable disk state restoration & autosave
+db.enablePersistence(snapshotPath);
 
 const app = express();
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
 
-app.use(cors());
-app.use(express.json());
+const allowedOrigins = process.env.ALLOWED_ORIGINS
+  ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
+  : null;
+
+app.use(cors(allowedOrigins ? { origin: allowedOrigins, credentials: true } : {}));
+app.use(express.json({ limit: '128kb' }));
 
 // Attach API Routes
 app.use('/api', apiRouter);
 
-// Serve built responsive PWA frontend directly on port 5000 for instant unified desktop/tablet/mobile access
+// Serve built responsive PWA frontend directly on port 5000
 if (fs.existsSync(frontendDistDir)) {
   app.use(express.static(frontendDistDir));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
     const accept = req.headers.accept || '';
     if (!accept.includes('text/html') && accept.includes('application/json') && req.path === '/') {
-      return res.json({ name: 'Apex Algo Terminal & Gateway', version: '2.0.0', status: 'online', timestamp: Date.now() });
+      return res.json({ name: 'Apex Algo Terminal & Gateway', version: '2.1.0', status: runtimeState.isReady ? 'online' : 'warming', timestamp: Date.now() });
     }
     res.sendFile(path.join(frontendDistDir, 'index.html'));
   });
@@ -47,26 +64,38 @@ if (fs.existsSync(frontendDistDir)) {
   app.get('/', (req, res) => {
     res.json({
       name: 'Trading Platform Engine & Gateway',
-      version: '2.0.0',
-      status: 'online',
+      version: '2.1.0',
+      status: runtimeState.isReady ? 'online' : 'warming',
       timestamp: Date.now()
     });
   });
 }
 
-const server = http.createServer(app);
+// Global JSON Error Middleware (eliminates default HTML stack responses)
+app.use((err, req, res, next) => {
+  if (err?.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: { code: 'INVALID_JSON', message: 'Malformed JSON request body' } });
+  }
+  console.error('[Server] Unhandled route error:', err?.message || err);
+  res.status(err?.status || 500).json({
+    error: {
+      code: err?.code || 'INTERNAL_SERVER_ERROR',
+      message: process.env.NODE_ENV === 'production' ? 'Internal server error' : (err?.message || 'Unexpected error')
+    }
+  });
+});
 
-// Initialize WebSocket Gateway & wire broadcast to shared platform container
+const server = http.createServer(app);
 const wsGateway = new WebSocketGateway(server);
 setBroadcastHandler((event) => wsGateway.broadcast(event));
 
-// Initialize Ingestion Pipeline wired directly into LiveAnalyst + PaperBroker
+// Initialize Multi-Timeframe Ingestion Pipeline
 const pipeline = new IngestionPipeline(
   (event) => wsGateway.broadcast(event),
   {
     onTick: (tick) => {
       paperBroker.onTick(tick);
-      liveAnalyst.onMarketEvent({ ...tick, type: 'tick', timeframe: '1m' });
+      autoTrader.onTick(tick);
     },
     onCandle: (candle) => {
       liveAnalyst.onMarketEvent({ ...candle, type: 'candle' });
@@ -74,14 +103,11 @@ const pipeline = new IngestionPipeline(
   }
 );
 
-// Start Live Market Data Ingestion
 console.log('[Ingestion] Attaching live market data providers...');
-
 const watchlist = db.getWatchlist();
 const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('USDC'));
 const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
 
-// 1. Live Bybit Crypto Spot WebSocket (ticks + 1m klines)
 const bybit = providerRegistry.get('bybit-spot');
 if (bybit && cryptoSymbols.length > 0) {
   bybit.subscribe({
@@ -91,7 +117,6 @@ if (bybit && cryptoSymbols.length > 0) {
   });
 }
 
-// 2. Live Yahoo Finance Quotes for US Equities, ETFs, FX & COMEX Gold (GC=F)
 const yahoo = providerRegistry.get('yahoo-finance');
 if (yahoo && yahooSymbols.length > 0) {
   yahoo.subscribe({
@@ -101,39 +126,56 @@ if (yahoo && yahooSymbols.length > 0) {
   });
 }
 
-// Pre-fill initial multi-asset candles & run initial algo analysis in parallel
 async function prefillInitialData() {
-  console.log(`[Ingestion] Parallel pre-fill & initial algorithmic scan across ${watchlist.length} symbols...`);
+  console.log(`[Ingestion] Parallel pre-fill & initial multi-TF scan across ${watchlist.length} symbols...`);
 
   await Promise.all(watchlist.map(async (sym) => {
     try {
-      const bars = await providerRegistry.fetchHistoricalWithFailover({
-        symbol: sym,
-        timeframe: '5m',
-        limit: 150
-      });
-      for (const bar of bars) {
-        db.saveCandle(bar);
-      }
-      if (bars.length > 0) {
-        const last = bars[bars.length - 1];
+      const [bars5m, bars1h] = await Promise.all([
+        providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
+        providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
+      ]);
+      for (const bar of bars5m) db.saveCandle(bar);
+      for (const bar of bars1h) db.saveCandle(bar);
+
+      if (bars5m.length > 0) {
+        const last = bars5m[bars5m.length - 1];
         db.saveTick({
           symbol: sym,
           price: last.close,
           timestamp: last.timestamp,
           feed: last.feed,
           isSynthetic: Boolean(last.isSynthetic),
-          dataMode: last.isSynthetic ? 'SYNTHETIC' : 'LIVE'
+          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE')
         });
       }
-      await liveAnalyst.analyzeSymbol(sym, '5m', { recordAll: false });
+      await liveAnalyst.analyzeSymbol(sym, '5m', { readOnly: false, commit: true, recordAll: false, skipFetch: true, skipHtfFetch: true });
     } catch (err) {
       console.warn(`[Ingestion] Pre-fill notice for ${sym}:`, err.message);
     }
   }));
 
-  console.log('[Ingestion] Parallel pre-fill & initial algo analysis complete.');
+  runtimeState.lastPrefillAt = Date.now();
+
+  // Sync live Macro (FRED CSV + CFTC COT + Gold/Silver) and Live Economic Calendar
+  const [macroRes, calRes] = await Promise.all([
+    macroService.refreshLiveData(providerRegistry.yahoo),
+    calendarService.refreshLiveEvents()
+  ]);
+  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh;
+  runtimeState.lastCalendarSyncAt = Date.now();
+  runtimeState.isReady = true;
+
+  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources.DFII10}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
+  console.log('[Ingestion] Parallel pre-fill, live macro sync & initial algo analysis complete.');
 }
+
+// Refresh calendar & macro periodically (every 30 mins)
+const macroRefreshTimer = setInterval(() => {
+  macroService.refreshLiveData(providerRegistry.yahoo).catch(() => {});
+  calendarService.refreshLiveEvents().catch(() => {});
+}, 30 * 60000);
+macroRefreshTimer.unref?.();
 
 function getLanAddresses() {
   const nets = os.networkInterfaces();
@@ -157,12 +199,16 @@ server.listen(PORT, HOST, async () => {
     console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
   }
   console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
+  console.log(`🤖 AutoTrader:  ${autoTrader.getConfig().enabled ? 'ACTIVE (Paper Firewall Guarded)' : 'PAUSED'}`);
   console.log(`====================================================`);
   await prefillInitialData();
 });
 
 function handleShutdown() {
-  console.log('\n[Server] Shutting down gracefully...');
+  console.log('\n[Server] Saving snapshot and shutting down gracefully...');
+  clearInterval(macroRefreshTimer);
+  pipeline.close();
+  db.flushSnapshot();
   wsGateway.close();
   server.close(() => {
     console.log('[Server] Closed all listeners. Exit.');

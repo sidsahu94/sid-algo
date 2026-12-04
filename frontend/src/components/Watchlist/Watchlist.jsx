@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAddSymbol }) {
+export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAddSymbol, onRemoveSymbol }) {
   const [filterClass, setFilterClass] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [newTicker, setNewTicker] = useState('');
@@ -31,6 +31,7 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
           </h3>
           <form onSubmit={handleAdd} style={{ display: 'flex', gap: '4px' }}>
             <input
+              aria-label="Add ticker symbol"
               value={newTicker}
               onChange={(e) => setNewTicker(e.target.value)}
               placeholder="+ Ticker"
@@ -44,7 +45,7 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
                 borderRadius: '3px'
               }}
             />
-            <button type="submit" className="btn btn-primary" style={{ padding: '2px 7px', fontSize: '11px' }}>
+            <button type="submit" aria-label="Subscribe new symbol" className="btn btn-primary" style={{ padding: '2px 7px', fontSize: '11px' }}>
               Add
             </button>
           </form>
@@ -52,6 +53,7 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
 
         {/* Search & Asset Class Tabs */}
         <input
+          aria-label="Filter watchlist tickers"
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
           placeholder="Filter ticker..."
@@ -66,7 +68,7 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
           }}
         />
 
-        <div style={{ display: 'flex', gap: '3px' }}>
+        <div role="tablist" aria-label="Asset class filter" style={{ display: 'flex', gap: '3px' }}>
           {[
             { id: 'ALL', label: 'All' },
             { id: 'CRYPTO', label: 'Crypto' },
@@ -75,6 +77,8 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
           ].map(tab => (
             <button
               key={tab.id}
+              role="tab"
+              aria-selected={filterClass === tab.id}
               onClick={() => setFilterClass(tab.id)}
               style={{
                 flex: 1,
@@ -110,7 +114,15 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
           return (
             <div
               key={item.symbol}
+              role="button"
+              tabIndex={0}
               onClick={() => onSelectSymbol(item.symbol)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectSymbol(item.symbol);
+                }
+              }}
               style={{
                 padding: '9px 12px',
                 borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
@@ -130,12 +142,35 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
                       borderRadius: '50%',
                       background: isLive ? '#10b981' : '#f59e0b'
                     }}
-                    title={item.dataMode}
+                    title={`${item.dataMode} (Health ${item.dataHealth})`}
                   />
                 </div>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 600 }}>
-                  {item.price != null ? item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 5 }) : '---'}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 600 }}>
+                    {item.price != null ? item.price.toLocaleString(undefined, { minimumFractionDigits: item.pricePrecision || 2, maximumFractionDigits: item.pricePrecision || 5 }) : '---'}
+                  </span>
+                  {onRemoveSymbol && (
+                    <button
+                      aria-label={`Remove ${item.symbol} from watchlist`}
+                      title={`Remove ${item.symbol}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRemoveSymbol(item.symbol);
+                      }}
+                      style={{
+                        background: 'transparent',
+                        border: 'none',
+                        color: 'var(--text-muted)',
+                        cursor: 'pointer',
+                        fontSize: '13px',
+                        lineHeight: 1,
+                        padding: '0 3px'
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px' }}>

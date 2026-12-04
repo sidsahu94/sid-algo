@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { ConceptEdgeLab, MonteCarloSimulator } from '@trading-platform/engine';
 
-export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null, prefillPlan = null }) {
+export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null, prefillPlan = null, onNotice }) {
   const plan = prefillPlan || analysis?.signal?.tradePlan;
   const [tmSymbol, setTmSymbol] = useState(symbol);
   const [tmSide, setTmSide] = useState(plan?.side || 'BUY');
@@ -13,11 +13,17 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [tmLoading, setTmLoading] = useState(false);
   const [tmError, setTmError] = useState(null);
 
-  const [selectedConcept, setSelectedConcept] = useState('ORDER_BLOCK');
+  const [driftData, setDriftData] = useState(null);
+  const [btResult, setBtResult] = useState(null);
+  const [btLoading, setBtLoading] = useState(false);
+
+  const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
   const [studyResult, setStudyResult] = useState(null);
   const [mcResult, setMcResult] = useState(null);
+  const [mcSource, setMcSource] = useState('');
 
+  const [fanSizeRev, setFanSizeRev] = useState(0);
   const fanCanvasRef = useRef(null);
 
   useEffect(() => {
@@ -27,10 +33,32 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       setTmEntry(plan.entry);
       setTmStop(plan.stopLoss);
       setTmTarget(plan.takeProfit);
+    } else if (analysis?.currentPrice) {
+      setTmEntry(analysis.currentPrice);
     }
-  }, [symbol, plan]);
+  }, [symbol, plan, analysis?.currentPrice]);
 
-  // Draw Time Machine 10,000-Path Fan Chart
+  // BUG-16 fix: ResizeObserver for Time Machine fan chart
+  useEffect(() => {
+    const canvas = fanCanvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setFanSizeRev(v => v + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, [tmResult]);
+
+  const loadDrift = async () => {
+    try {
+      const res = await fetch(`/api/research/drift?symbol=${encodeURIComponent(symbol)}&timeframe=5m`);
+      const json = await res.json();
+      if (json.data) setDriftData(json.data);
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadDrift();
+  }, [symbol]);
+
   useEffect(() => {
     const canvas = fanCanvasRef.current;
     if (!canvas || !tmResult?.bands?.length) return;
@@ -40,9 +68,9 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     if (w <= 0 || h <= 0) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    ctx.scale(dpr, dpr);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     ctx.fillStyle = '#070a10';
     ctx.fillRect(0, 0, w, h);
@@ -58,7 +86,6 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     const toX = (i) => 16 + (i / (bands.length - 1)) * (w - 82);
     const toY = (p) => h - 20 - ((p - lo) / (hi - lo)) * (h - 36);
 
-    // P5 - P95 Envelope
     ctx.fillStyle = 'rgba(6, 182, 212, 0.12)';
     ctx.beginPath();
     bands.forEach((b, i) => (i === 0 ? ctx.moveTo(toX(i), toY(b.p95)) : ctx.lineTo(toX(i), toY(b.p95))));
@@ -66,7 +93,6 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     ctx.closePath();
     ctx.fill();
 
-    // P25 - P75 Inner Envelope
     ctx.fillStyle = 'rgba(6, 182, 212, 0.22)';
     ctx.beginPath();
     bands.forEach((b, i) => (i === 0 ? ctx.moveTo(toX(i), toY(b.p75)) : ctx.lineTo(toX(i), toY(b.p75))));
@@ -74,23 +100,18 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     ctx.closePath();
     ctx.fill();
 
-    // Median Line (P50)
     ctx.strokeStyle = '#22d3ee';
     ctx.lineWidth = 2;
     ctx.beginPath();
     bands.forEach((b, i) => (i === 0 ? ctx.moveTo(toX(i), toY(b.p50)) : ctx.lineTo(toX(i), toY(b.p50))));
     ctx.stroke();
 
-    // Target & Stop Reference Lines
     const drawH = (price, color, label) => {
       const y = toY(price);
       ctx.setLineDash([5, 4]);
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(16, y);
-      ctx.lineTo(w - 66, y);
-      ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(w - 66, y); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = color;
       ctx.font = 'bold 10px JetBrains Mono, monospace';
@@ -100,7 +121,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     drawH(target, '#10b981', `TP ${target}`);
     drawH(entry, '#94a3b8', `EN ${entry}`);
     drawH(stop, '#ef4444', `SL ${stop}`);
-  }, [tmResult]);
+  }, [tmResult, fanSizeRev]);
 
   const handleRunTimeMachine = async () => {
     setTmLoading(true);
@@ -129,42 +150,77 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     }
   };
 
+  const handleRunBacktest = async () => {
+    setBtLoading(true);
+    try {
+      const res = await fetch('/api/research/backtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
+      setBtResult(json.data);
+      onNotice?.(`Backtest complete: ${json.data.trades.length} real historical trades`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setBtLoading(false);
+    }
+  };
+
   const handleRunConceptStudy = () => {
     const events = [];
-    const step = Math.max(4, Math.floor(candles.length / 15));
-    for (let i = 15; i < candles.length - 10; i += step) {
-      events.push({
-        timestamp: candles[i].timestamp,
-        knownAt: candles[i].timestamp,
-        price: candles[i].close,
-        type: selectedConcept
-      });
+    const closed = candles.filter(b => b.state !== 'FORMING');
+    for (let i = 10; i < closed.length - 10; i++) {
+      const b = closed[i];
+      const prevMax = Math.max(...closed.slice(i - 5, i).map(x => x.high));
+      if (b.close > prevMax) {
+        events.push({
+          timestamp: b.timestamp,
+          knownAt: b.closeTime || (b.timestamp + 60000),
+          direction: 'bull',
+          price: b.close,
+          type: selectedConcept
+        });
+      }
     }
-    const result = ConceptEdgeLab.evaluateConceptEdge(candles, events, { horizonBars });
+    const result = ConceptEdgeLab.evaluateConceptEdge(closed, events, [1, 3, 5, 10]);
     setStudyResult(result);
   };
 
-  const handleRunMonteCarlo = () => {
-    const sampleTrades = [
-      1.5, -1.0, 2.0, -1.0, 1.8, 2.5, -1.0, -1.0, 3.0, 1.2,
-      -1.0, 2.1, -1.0, 1.5, 2.8, -1.0, -1.0, 1.9, 2.2, -1.0,
-      1.4, -1.0, 2.6, -1.0, 1.7, 3.1, -1.0, -1.0, 1.6, 2.4
-    ];
-    setMcResult(MonteCarloSimulator.runSimulation(sampleTrades, { iterations: 1000 }));
+  const handleRunMonteCarlo = async () => {
+    try {
+      const res = await fetch('/api/trades');
+      const json = await res.json();
+      const trades = (json.data || []).filter(t => t.pnl !== undefined && t.pnl !== null);
+      if (trades.length >= 5) {
+        setMcSource(`Real Journal History (n=${trades.length})`);
+        setMcResult(MonteCarloSimulator.runSimulation(trades, { iterations: 1000, seed: 42 }));
+        return;
+      }
+      setMcSource('Insufficient Journal Trades (< 5 needed)');
+      setMcResult(null);
+      onNotice?.('Record at least 5 closed trades in Paper Broker / Journal to run Sequence Monte Carlo on real returns.', 'info');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
   };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div>
           <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Research Lab & 10,000-Session Time Machine
+            Quantitative Research Lab, Time Machine &amp; Drift CUSUM
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Bootstrapped intraday reality checks (from day-trader-skill) + Concept Edge Studies + Sequence Monte Carlo
+            Bootstrapped intraday reality checks + Real Event-Driven BacktestEngine + Forward CUSUM Alpha Drift Detector
           </span>
         </div>
-        <span className="badge badge-health-high">PRINCIPLE P6 • FALSIFIABILITY</span>
+        <button onClick={handleRunBacktest} disabled={btLoading} className="btn btn-primary">
+          {btLoading ? 'Running Backtest...' : `▶ Run Real EMA Backtest (${symbol})`}
+        </button>
       </div>
 
       {/* HERO SECTION: INTRADAY TIME MACHINE */}
@@ -174,66 +230,54 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             <h3 style={{ fontSize: '14px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
               Intraday Time Machine (10,000 Simulated Sessions From Real 5m Bars)
             </h3>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Draws 5-minute return ratios from the ticker's recent sessions with conservative stop-first collision checking.
-            </span>
           </div>
-          <button onClick={handleRunTimeMachine} disabled={tmLoading} className="btn btn-primary" style={{ padding: '8px 18px' }}>
-            {tmLoading ? 'Simulating 10,000 sessions...' : '▶ Run 10,000 Time Machine Replays'}
+          <button onClick={handleRunTimeMachine} disabled={tmLoading} className="btn btn-primary">
+            {tmLoading ? 'Simulating...' : '▶ Run 10,000 Replays'}
           </button>
         </div>
 
-        {/* Inputs */}
         <div className="responsive-6col">
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
-            <input value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <label htmlFor="tm-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
+            <input id="tm-sym" value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
-            <select value={tmSide} onChange={e => setTmSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <label htmlFor="tm-side" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
+            <select id="tm-side" value={tmSide} onChange={e => setTmSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value="BUY">BUY (Long)</option>
               <option value="SELL">SELL (Short)</option>
             </select>
           </div>
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY</label>
-            <input type="number" step="any" value={tmEntry} onChange={e => setTmEntry(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <label htmlFor="tm-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY</label>
+            <input id="tm-entry" type="number" step="any" value={tmEntry} onChange={e => setTmEntry(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
-            <input type="number" step="any" value={tmStop} onChange={e => setTmStop(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <label htmlFor="tm-stop" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
+            <input id="tm-stop" type="number" step="any" value={tmStop} onChange={e => setTmStop(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TARGET</label>
-            <input type="number" step="any" value={tmTarget} onChange={e => setTmTarget(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <label htmlFor="tm-target" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TARGET</label>
+            <input id="tm-target" type="number" step="any" value={tmTarget} onChange={e => setTmTarget(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
-            <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>REPLAYS</label>
-            <input type="number" value={tmReplays} onChange={e => setTmReplays(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <label htmlFor="tm-rep" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>REPLAYS</label>
+            <input id="tm-rep" type="number" value={tmReplays} onChange={e => setTmReplays(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
           </div>
         </div>
 
-        {tmError && (
-          <div style={{ padding: '10px', background: 'rgba(239,68,68,0.15)', border: '1px solid #ef4444', borderRadius: '4px', color: '#fca5a5', fontSize: '12px' }}>
-            {tmError}
-          </div>
-        )}
+        {tmError && <div style={{ padding: '10px', background: 'rgba(239,68,68,0.15)', borderRadius: '4px', color: '#fca5a5', fontSize: '12px' }}>{tmError}</div>}
 
         {tmResult && (
-          <div className="responsive-2col" style={{ marginTop: '4px' }}>
-            {/* Fan Chart */}
+          <div className="responsive-2col">
             <div style={{ height: '240px', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
               <canvas ref={fanCanvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
             </div>
-
-            {/* Probabilities & Honest Verdict */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
-              <div style={{ padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${tmResult.verdict.gapPctPoints >= 5 ? '#10b981' : tmResult.verdict.gapPctPoints <= -5 ? '#ef4444' : '#f59e0b'}` }}>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>HONEST VERDICT (vs Break-Even {(tmResult.verdict.breakEvenShare * 100).toFixed(1)}%)</div>
+              <div style={{ padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${tmResult.verdict.gapPctPoints >= 5 ? '#10b981' : '#f59e0b'}` }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VERDICT (vs Break-Even {(tmResult.verdict.breakEvenShare * 100).toFixed(1)}%)</div>
                 <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{tmResult.verdict.headline}</div>
               </div>
-
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
                 <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>
                   <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>TARGET FIRST</span>
@@ -244,47 +288,79 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
                   <strong style={{ color: '#ef4444', fontSize: '16px' }}>{(tmResult.probabilities.stopFirst * 100).toFixed(1)}%</strong>
                 </div>
                 <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVG R / SESSION</span>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVG R</span>
                   <strong style={{ color: tmResult.outcomes.avgR >= 0 ? '#10b981' : '#ef4444', fontSize: '16px' }}>{tmResult.outcomes.avgR}R</strong>
                 </div>
               </div>
-
-              {tmResult.historicalReplay && (
-                <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px' }}>
-                  <strong>Past-Session ORB History:</strong> {tmResult.historicalReplay.triggeredCount} triggers across {tmResult.historicalReplay.sessionsEvaluated} sessions — {tmResult.historicalReplay.targetHits} targets, {tmResult.historicalReplay.stopHits} stops (Avg {tmResult.historicalReplay.avgR}R).
-                </div>
-              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* LOWER GRID: Concept Edge Lab & Sequence Monte Carlo */}
+      {/* Backtest + Drift CUSUM Row */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: '#34d399' }}>
+              Forward vs. Backtest Drift (CUSUM)
+            </h3>
+            <button onClick={loadDrift} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>↻ Check</button>
+          </div>
+          {driftData ? (
+            <div style={{ fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div>Status: <strong style={{ color: driftData.driftDetected ? '#ef4444' : '#10b981' }}>{driftData.status}</strong> ({driftData.baselineSource})</div>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{driftData.alertMessage}</div>
+              <div className="responsive-3col" style={{ marginTop: '4px' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '7px', borderRadius: '4px' }}>BT Mean R: <strong>{driftData.backtestBaseline?.expectancy ?? '--'}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '7px', borderRadius: '4px' }}>Fwd Mean R: <strong>{driftData.forwardPerformance?.expectancy ?? '--'}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '7px', borderRadius: '4px' }}>CUSUM: <strong>{driftData.statistics?.cusumValue ?? 0}</strong></div>
+              </div>
+            </div>
+          ) : (
+            <div className="skeleton" style={{ height: '60px' }} />
+          )}
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+            Historical BacktestEngine Result ({symbol})
+          </h3>
+          {btResult ? (
+            <div className="responsive-4col" style={{ fontSize: '12px' }}>
+              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Trades: <strong>{btResult.trades.length}</strong></div>
+              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Win Rate: <strong>{btResult.metrics?.winRate ?? 0}%</strong></div>
+              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Final $: <strong>${btResult.finalBalance?.toLocaleString()}</strong></div>
+              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>PF: <strong>{btResult.metrics?.profitFactor ?? 0}</strong></div>
+            </div>
+          ) : (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Click "Run Real EMA Backtest" above to evaluate real historical bars with spread, slippage &amp; commission.</div>
+          )}
+        </div>
+      </div>
+
+      {/* LOWER GRID: Concept Edge Lab & Real Sequence Monte Carlo */}
       <div className="responsive-2col">
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
             Concept Edge Lab (Statistical Event Studies)
           </h3>
-
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <select value={selectedConcept} onChange={(e) => setSelectedConcept(e.target.value)} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select aria-label="Concept type" value={selectedConcept} onChange={(e) => setSelectedConcept(e.target.value)} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <option value="BREAK_OF_STRUCTURE">Break of Structure (BOS)</option>
               <option value="ORDER_BLOCK">Order Block (OB)</option>
               <option value="FAIR_VALUE_GAP">Fair Value Gap (FVG)</option>
               <option value="LIQUIDITY_SWEEP">Liquidity Sweep</option>
-              <option value="BREAK_OF_STRUCTURE">Break of Structure (BOS)</option>
             </select>
-            <select value={horizonBars} onChange={(e) => setHorizonBars(Number(e.target.value))} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select aria-label="Forward horizon" value={horizonBars} onChange={(e) => setHorizonBars(Number(e.target.value))} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value={1}>1 Bar Horizon</option>
               <option value={3}>3 Bars Horizon</option>
               <option value={5}>5 Bars Horizon</option>
               <option value={10}>10 Bars Horizon</option>
             </select>
           </div>
-
           <button onClick={handleRunConceptStudy} className="btn btn-primary">
-            Test Concept Significance on Stored {symbol} Bars
+            Test Real {symbol} Closed Bars ({candles.length})
           </button>
-
           {studyResult && (
             <div style={{ padding: '10px', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', fontSize: '12px' }}>
               <div>Sample n: <strong>{studyResult.n}</strong> • p-value: <strong>{studyResult.pValue}</strong> • Fwd Mean: <strong>{studyResult.meanForward5BarATR} ATR</strong></div>
@@ -295,11 +371,12 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
 
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-purple)' }}>
-            Monte Carlo Sequence Risk (1,000 Permutations)
+            Monte Carlo Sequence Risk (Real Journal Trades)
           </h3>
           <button onClick={handleRunMonteCarlo} className="btn" style={{ background: 'var(--accent-purple)', color: '#fff', border: 'none' }}>
             Run Sequence Drawdown Simulation
           </button>
+          {mcSource && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Source: {mcSource}</div>}
           {mcResult && (
             <div style={{ padding: '10px', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', fontSize: '12px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               <div>Risk of Ruin: <strong style={{ color: '#10b981' }}>{mcResult.riskOfRuin}%</strong></div>

@@ -1,10 +1,19 @@
 /**
- * Monte Carlo Simulation Engine
- * Section 9.3 Specification
+ * Deterministic Monte Carlo Simulation Engine (Mulberry32 seeded PRNG)
  * Evaluates sequence risk, drawdown percentiles, and risk of ruin over trade reshuffles.
  */
 
-export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) {
+function createMulberry32(seed = 42) {
+  let a = (Number(seed) || 42) >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500, seed = 42) {
   if (!Array.isArray(trades) || trades.length < 5) {
     return {
       status: 'INSUFFICIENT_SAMPLE',
@@ -14,17 +23,17 @@ export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) 
     };
   }
 
-  const pnlList = trades.map(t => t.pnl);
+  const rand = createMulberry32(seed);
+  const pnlList = trades.map(t => Number(t.pnl || 0));
   const maxDrawdowns = [];
   const finalBalances = [];
   let ruinCount = 0;
-  const ruinThreshold = initialCapital * 0.5; // 50% account loss considered ruin
+  const ruinThreshold = initialCapital * 0.5;
 
   for (let iter = 0; iter < iterations; iter++) {
-    // Reshuffle trade order
     const shuffled = [...pnlList];
     for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
+      const j = Math.floor(rand() * (i + 1));
       [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
     }
 
@@ -36,10 +45,8 @@ export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) 
     for (const pnl of shuffled) {
       equity += pnl;
       if (equity > peak) peak = equity;
-
-      const dd = ((peak - equity) / peak) * 100;
+      const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
       if (dd > maxDD) maxDD = dd;
-
       if (equity <= ruinThreshold) ruined = true;
     }
 
@@ -57,6 +64,7 @@ export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) 
 
   return {
     iterations,
+    seed,
     sampleSize: trades.length,
     drawdownPercentiles: {
       p5: p5DD,
@@ -70,8 +78,14 @@ export function runMonteCarlo(trades, initialCapital = 10000, iterations = 500) 
 
 export const MonteCarloSimulator = {
   runSimulation(trades, options = {}) {
-    const formattedTrades = trades.map(t => (typeof t === 'number' ? { pnl: t * 100 } : t));
-    const result = runMonteCarlo(formattedTrades, options.initialCapital || 10000, options.iterations || 1000);
+    const riskPerTrade = Number(options.riskPerTradeUsd || 100);
+    const formattedTrades = trades.map(t => (typeof t === 'number' ? { pnl: t * riskPerTrade } : t));
+    const result = runMonteCarlo(
+      formattedTrades,
+      options.initialCapital || 10000,
+      options.iterations || 1000,
+      options.seed || 42
+    );
     return {
       iterations: result.iterations,
       riskOfRuin: result.riskOfRuinPct,
@@ -80,4 +94,3 @@ export const MonteCarloSimulator = {
     };
   }
 };
-

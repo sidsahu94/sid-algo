@@ -1,13 +1,20 @@
 /**
  * Database Adapter & Persistence Layer
- * Automatically detects PostgreSQL connection if configured,
- * otherwise transparently degrades to an in-memory store for instant out-of-the-box operation.
+ * Supports optional PostgreSQL connectivity when DATABASE_URL + pg are present,
+ * plus clean disk state-snapshot persistence on server boot/writes with bounded memory rings.
  */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+function utcDateKey(ts = Date.now()) {
+  return new Date(ts).toISOString().slice(0, 10);
+}
 
 class MemoryStore {
   constructor() {
-    this.candles = new Map(); // key: `${symbol}:${timeframe}` -> Array<Candle>
-    this.ticks = new Map();   // key: symbol -> Array<Tick>
+    this.candles = new Map();
+    this.ticks = new Map();
     this.quarantine = [];
     this.signalEvents = [];
     this.trades = [];
@@ -16,9 +23,8 @@ class MemoryStore {
       'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
       'TSLA', 'NVDA', 'AAPL', 'MSFT', 'SPY', 'QQQ', 'AMD'
     ];
-    this.alerts = [];
     this.auditLog = [];
-    this.analyses = new Map(); // key: `${symbol}:${timeframe}` -> latest analysis snapshot
+    this.analyses = new Map();
     this.paperAccount = {
       startingBalance: 25000,
       cash: 25000,
@@ -26,7 +32,8 @@ class MemoryStore {
       orders: [],
       dailyRealizedPnl: 0,
       tradesToday: 0,
-      ordersToday: 0
+      ordersToday: 0,
+      tradingDay: utcDateKey()
     };
     this.riskConfig = {
       budget: 25000,
@@ -45,14 +52,109 @@ class MemoryStore {
       flat_by: '15:55',
       paper: true,
       allow_short: true,
-      enforce_equity_window: false, // Toggleable strictly for US Equities RTH
+      enforce_equity_window: false,
       pdt_guard: false,
       blocked: []
     };
+
+    this._snapshotPath = null;
+    this._saveTimer = null;
+    this._nextTradeId = 1;
+    this.pgPool = null;
+  }
+
+  /**
+   * Enables local JSON disk snapshot persistence so trades, portfolio, risk config, and ledger survive restarts.
+   */
+  enablePersistence(snapshotPath) {
+    this._snapshotPath = snapshotPath;
+    try {
+      if (fs.existsSync(snapshotPath)) {
+        const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+        if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists;
+        if (Array.isArray(raw.trades)) {
+          this.trades = raw.trades;
+          this._nextTradeId = this.trades.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
+        }
+        if (raw.paperAccount) {
+          this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
+          this.rolloverPaperDayIfNeeded();
+        }
+        if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
+        if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
+        if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
+        console.log(`[DB] Restored persisted state (${this.trades.length} trades, $${this.paperAccount.cash} cash)`);
+      }
+    } catch (err) {
+      console.warn('[DB] Snapshot load notice:', err.message);
+    }
+  }
+
+  _scheduleSnapshotSave() {
+    if (!this._snapshotPath) return;
+    if (this._saveTimer) return;
+    this._saveTimer = setTimeout(() => {
+      this._saveTimer = null;
+      this.flushSnapshot();
+    }, 500);
+    this._saveTimer.unref?.();
+  }
+
+  flushSnapshot() {
+    if (!this._snapshotPath) return;
+    try {
+      fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
+      const payload = {
+        savedAt: Date.now(),
+        watchlists: this.watchlists,
+        trades: this.trades,
+        paperAccount: this.paperAccount,
+        riskConfig: this.riskConfig,
+        signalEvents: this.signalEvents.slice(-1000),
+        auditLog: this.auditLog.slice(0, 500)
+      };
+      const tmp = `${this._snapshotPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+      fs.renameSync(tmp, this._snapshotPath);
+    } catch (err) {
+      console.warn('[DB] Snapshot save failed:', err.message);
+    }
+  }
+
+  /**
+   * Automatically resets daily paper counters when UTC date rolls over.
+   */
+  rolloverPaperDayIfNeeded(now = Date.now()) {
+    const today = utcDateKey(now);
+    if (this.paperAccount.tradingDay !== today) {
+      this.paperAccount.tradingDay = today;
+      this.paperAccount.dailyRealizedPnl = 0;
+      this.paperAccount.tradesToday = 0;
+      this.paperAccount.ordersToday = 0;
+      this._scheduleSnapshotSave();
+      return true;
+    }
+    return false;
+  }
+
+  recordAudit(actor, action, details = {}) {
+    this.auditLog.unshift({
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      actor,
+      action,
+      details
+    });
+    if (this.auditLog.length > 2000) this.auditLog.length = 2000;
+    this._scheduleSnapshotSave();
   }
 
   saveAnalysis(symbol, timeframe, analysis) {
     this.analyses.set(`${symbol}:${timeframe}`, analysis);
+    if (this.analyses.size > 300) {
+      const oldest = this.analyses.keys().next().value;
+      this.analyses.delete(oldest);
+    }
     return analysis;
   }
 
@@ -64,23 +166,48 @@ class MemoryStore {
     return Array.from(this.analyses.values());
   }
 
+  /**
+   * Fast-path O(1) append when in chronological order + binary search replacement/insert when out-of-order.
+   */
   saveCandle(candle) {
     const key = `${candle.symbol}:${candle.timeframe}`;
     if (!this.candles.has(key)) {
+      if (this.candles.size > 300) {
+        const oldest = this.candles.keys().next().value;
+        this.candles.delete(oldest);
+      }
       this.candles.set(key, []);
     }
     const series = this.candles.get(key);
-    const existingIdx = series.findIndex(c => c.timestamp === candle.timestamp);
-    if (existingIdx >= 0) {
-      series[existingIdx] = candle;
-    } else {
+    const n = series.length;
+
+    if (n === 0 || candle.timestamp > series[n - 1].timestamp) {
       series.push(candle);
-      series.sort((a, b) => a.timestamp - b.timestamp);
-      // Keep bounded history in memory
-      if (series.length > 2000) {
-        series.shift();
-      }
+      if (series.length > 2000) series.shift();
+      return candle;
     }
+
+    if (candle.timestamp === series[n - 1].timestamp) {
+      series[n - 1] = candle;
+      return candle;
+    }
+
+    // Binary search for matching or insertion position
+    let lo = 0;
+    let hi = n - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const midTs = series[mid].timestamp;
+      if (midTs === candle.timestamp) {
+        series[mid] = candle;
+        return candle;
+      }
+      if (midTs < candle.timestamp) lo = mid + 1;
+      else hi = mid - 1;
+    }
+
+    series.splice(lo, 0, candle);
+    if (series.length > 2000) series.shift();
     return candle;
   }
 
@@ -92,6 +219,10 @@ class MemoryStore {
 
   saveTick(tick) {
     if (!this.ticks.has(tick.symbol)) {
+      if (this.ticks.size > 200) {
+        const oldest = this.ticks.keys().next().value;
+        this.ticks.delete(oldest);
+      }
       this.ticks.set(tick.symbol, []);
     }
     const list = this.ticks.get(tick.symbol);
@@ -119,6 +250,8 @@ class MemoryStore {
 
   appendSignalEvent(event) {
     this.signalEvents.push(event);
+    if (this.signalEvents.length > 5000) this.signalEvents.shift();
+    this._scheduleSnapshotSave();
     return event;
   }
 
@@ -127,9 +260,11 @@ class MemoryStore {
   }
 
   saveTrade(trade) {
-    const id = this.trades.length + 1;
-    const record = { id, ...trade, createdAt: Date.now() };
+    const id = this._nextTradeId++;
+    const record = { id, ...trade, createdAt: trade.createdAt || Date.now() };
     this.trades.push(record);
+    if (this.trades.length > 5000) this.trades.shift();
+    this._scheduleSnapshotSave();
     return record;
   }
 
@@ -149,8 +284,11 @@ class MemoryStore {
     this.trades[index] = {
       ...this.trades[index],
       ...updates,
+      id: numId,
+      createdAt: this.trades[index].createdAt,
       updatedAt: Date.now()
     };
+    this._scheduleSnapshotSave();
     return this.trades[index];
   }
 
@@ -160,6 +298,7 @@ class MemoryStore {
 
   setWatchlist(list) {
     this.watchlists = [...list];
+    this._scheduleSnapshotSave();
     return this.watchlists;
   }
 }

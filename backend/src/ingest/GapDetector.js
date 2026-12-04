@@ -1,10 +1,10 @@
 /**
  * Stage 6: Gap Detector
- * Detects missing intervals in candle sequences and distinguishes
- * legitimate trading pauses (e.g. weekend gaps) from abnormal data stream dropouts.
+ * Detects missing intervals in candle sequences across all supported timeframes and distinguishes
+ * legitimate trading pauses (weekend gaps) from abnormal data stream dropouts.
  */
 
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
 export class GapDetector {
   /**
@@ -13,30 +13,37 @@ export class GapDetector {
    * @param {string} timeframe
    * @param {number} prevTimestamp
    * @param {number} nextTimestamp
-   * @returns {{ isGap: boolean, isMarketHolidayOrWeekend: boolean, missingBars: number }}
+   * @returns {{ isGap: boolean, isMarketHolidayOrWeekend: boolean, missingBars: number, timeframe: string }}
    */
   evaluateGap(symbol, timeframe, prevTimestamp, nextTimestamp) {
     const spec = getSymbolSpec(symbol);
-    const expectedIntervalMs = 60000; // 1m
+    const expectedIntervalMs = TIMEFRAME_MS[timeframe] || 60000;
     const diffMs = nextTimestamp - prevTimestamp;
 
-    if (diffMs <= expectedIntervalMs) {
-      return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0 };
+    if (!Number.isFinite(diffMs) || diffMs <= expectedIntervalMs * 1.1) {
+      return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0, timeframe };
     }
 
-    const missingBars = Math.floor(diffMs / expectedIntervalMs) - 1;
+    const missingBars = Math.max(0, Math.floor(diffMs / expectedIntervalMs) - 1);
+    if (missingBars === 0) {
+      return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0, timeframe };
+    }
 
-    // Check if weekend gap
+    // Check bounded weekend close (Friday UTC evening to Sunday/Monday reopen <= ~56h)
     const prevDate = new Date(prevTimestamp);
     const nextDate = new Date(nextTimestamp);
-    const isFridayToSunday = prevDate.getUTCDay() === 5 && (nextDate.getUTCDay() === 0 || nextDate.getUTCDay() === 1);
+    const prevDay = prevDate.getUTCDay();
+    const nextDay = nextDate.getUTCDay();
+    const isFridayToMon = (prevDay === 5 || prevDay === 6) && (nextDay === 0 || nextDay === 1);
+    const isReasonableWeekend = diffMs <= 60 * 60 * 1000;
 
-    const isMarketWeekend = spec.weekendGaps && isFridayToSunday;
+    const isMarketWeekend = Boolean(spec.weekendGaps && isFridayToMon && isReasonableWeekend);
 
     return {
       isGap: true,
       isMarketHolidayOrWeekend: isMarketWeekend,
-      missingBars
+      missingBars,
+      timeframe
     };
   }
 }

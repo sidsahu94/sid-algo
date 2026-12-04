@@ -1,27 +1,52 @@
 /**
- * Classical Day-Trader Scanner & Exit Planner (Ported from day-trader-skill)
- * Pure point-in-time analysis for:
- * - Opening Range Breakout (ORB): strict completed candle close beyond OR High/Low + volume confirmation
- * - Daily Setups: 20d breakout, Bull Flag, MA20 Reclaim, RSI(14) Oversold & Bounce
- * - Exit Plan Builder: or-mid, or-low, atr:K, pct:X, structural levels + R-multiple targets
+ * Classical Day-Trader Scanner & Exit Planner
+ * DST-aware NY 09:30 session detection for US equities, adaptive price precision,
+ * Opening Range Breakout (ORB), Daily Setups, and Exit Plan Builder.
  */
 
 import { calculateSMA } from '../indicators/SMA.js';
 import { calculateRSI } from '../indicators/RSI.js';
-import { calculateATR } from '../indicators/ATR.js';
+import { getSymbolSpec } from '@trading-platform/shared';
+
+function getSessionKey(timestamp, isEquity) {
+  try {
+    if (isEquity) {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/New_York',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+      }).format(new Date(timestamp));
+    }
+  } catch {
+    // fallback below
+  }
+  return new Date(timestamp).toISOString().split('T')[0];
+}
+
+function getNewYorkMinutesOfDay(timestamp) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/New_York',
+      hour: 'numeric',
+      minute: 'numeric',
+      hour12: false
+    }).formatToParts(new Date(timestamp));
+    const h = Number(parts.find(p => p.type === 'hour')?.value || 0) % 24;
+    const m = Number(parts.find(p => p.type === 'minute')?.value || 0);
+    return h * 60 + m;
+  } catch {
+    return 0;
+  }
+}
 
 export const ORBScanner = {
-  /**
-   * Computes Opening Range Breakout status for an intraday candle series.
-   * For US equities: Opening range = first N minutes after 09:30 NY.
-   * For 24/7 assets (Crypto/FX): Rolling session open or first N bars of current UTC/NY day.
-   *
-   * @param {Array<object>} bars Closed/forming bars oldest first
-   * @param {{ orBars?: number, minVolumeX?: number, side?: 'both'|'buy'|'sell' }} [opts]
-   */
   analyzeORB(bars, opts = {}) {
-    const orBars = opts.orBars || 3; // e.g., first 3 x 5m bars = 15m opening range
+    const orBars = opts.orBars || 3;
     const minVolumeX = opts.minVolumeX || 0;
+    const symbol = opts.symbol || bars?.[0]?.symbol || '';
+    const spec = symbol ? getSymbolSpec(symbol) : null;
+    const isEquity = spec?.assetClass === 'EQUITY' || spec?.assetClass === 'ETF';
 
     if (!Array.isArray(bars) || bars.length < orBars + 2) {
       return {
@@ -34,12 +59,18 @@ export const ORBScanner = {
       };
     }
 
-    // Group latest day/session bars (up to last 78 bars or current UTC date)
     const lastBar = bars[bars.length - 1];
-    const latestDate = new Date(lastBar.timestamp).toISOString().split('T')[0];
-    let sessionBars = bars.filter(b => new Date(b.timestamp).toISOString().split('T')[0] === latestDate);
+    const latestDate = getSessionKey(lastBar.timestamp, isEquity);
+    let sessionBars = bars.filter(b => getSessionKey(b.timestamp, isEquity) === latestDate);
 
-    // If current UTC day just rolled over with fewer than orBars+2 bars, use prior rolling session window of 30 bars
+    // For US equities, start Opening Range at 09:30 America/New_York when regular session bars are present
+    if (isEquity) {
+      const rthBars = sessionBars.filter(b => getNewYorkMinutesOfDay(b.timestamp) >= 570); // 09:30 = 570m
+      if (rthBars.length >= orBars + 2) {
+        sessionBars = rthBars;
+      }
+    }
+
     if (sessionBars.length < orBars + 2) {
       sessionBars = bars.slice(-Math.min(bars.length, 48));
     }
@@ -50,7 +81,6 @@ export const ORBScanner = {
     const orMid = (orHigh + orLow) / 2;
     const orAvgVol = orSlice.reduce((s, b) => s + (b.volume || 0), 0) / orBars;
 
-    // Look only at completed bars after the opening range
     const closedAfterOR = sessionBars.slice(orBars).filter(b => b.state !== 'FORMING');
 
     let triggerBar = null;
@@ -73,8 +103,8 @@ export const ORBScanner = {
       }
     }
 
-    const pctFromORHigh = ((lastBar.close - orHigh) / orHigh) * 100;
-    const pctFromORLow = ((lastBar.close - orLow) / orLow) * 100;
+    const pctFromORHigh = orHigh > 0 ? ((lastBar.close - orHigh) / orHigh) * 100 : 0;
+    const pctFromORLow = orLow > 0 ? ((lastBar.close - orLow) / orLow) * 100 : 0;
 
     return {
       status: triggerBar ? 'TRIGGERED' : 'WAITING',
@@ -84,31 +114,25 @@ export const ORBScanner = {
       orHigh: Number(orHigh.toFixed(6)),
       orLow: Number(orLow.toFixed(6)),
       orMid: Number(orMid.toFixed(6)),
-      orRangePct: Number((((orHigh - orLow) / orMid) * 100).toFixed(2)),
+      orRangePct: orMid > 0 ? Number((((orHigh - orLow) / orMid) * 100).toFixed(2)) : 0,
       triggerPrice: triggerBar ? triggerBar.close : null,
-      triggerTime: triggerBar ? triggerBar.closeTime || triggerBar.timestamp : null,
+      triggerTime: triggerBar ? (triggerBar.closeTime || triggerBar.timestamp) : null,
       volumeRatio,
       pctFromORHigh: Number(pctFromORHigh.toFixed(2)),
       pctFromORLow: Number(pctFromORLow.toFixed(2))
     };
   },
 
-  /**
-   * Scans completed bars for daily/swing setups (from day-trader-skill/trader-scanner):
-   * - breakout_20d: Close above highest close of previous 20 bars
-   * - bull_flag: Prior 10-bar advance >= 10% followed by tight <= 5% consolidation in last 5 bars
-   * - reclaim_ma20: Previous close <= SMA(20), current close > SMA(20)
-   * - oversold: RSI(14) < 30
-   * - oversold_bounce: Previous RSI(14) < 30 and current bar closed higher
-   */
-  scanSetups(bars) {
+  scanSetups(bars, opts = {}) {
     if (!Array.isArray(bars) || bars.length < 25) return [];
 
-    // Use only closed bars (exclude trailing FORMING bar)
     const closed = bars.filter(b => b.state !== 'FORMING');
     if (closed.length < 22) return [];
 
     const closes = closed.map(b => b.close);
+    const refClose = closes[closes.length - 1];
+    const prec = opts.precision ?? (refClose < 2 ? 4 : refClose < 20 ? 3 : 2);
+
     const sma20 = calculateSMA(closes, 20);
     const rsi14 = calculateRSI(closes, 14);
     const lastIdx = closed.length - 1;
@@ -118,7 +142,6 @@ export const ORBScanner = {
     const prevClose = closes[prevIdx];
     const setups = [];
 
-    // 1. 20-bar Closing High Breakout
     if (closed.length >= 21) {
       const prior20Max = Math.max(...closes.slice(lastIdx - 20, lastIdx));
       if (lastClose > prior20Max) {
@@ -128,12 +151,11 @@ export const ORBScanner = {
           label: '20-Period Closing Breakout',
           direction: 'bull',
           strength: Math.min(1.0, 0.65 + breakoutPct * 0.05),
-          detail: `Close ${lastClose.toFixed(2)} cleared prior 20-bar high ${prior20Max.toFixed(2)} (+${breakoutPct.toFixed(2)}%)`
+          detail: `Close ${lastClose.toFixed(prec)} cleared prior 20-bar high ${prior20Max.toFixed(prec)} (+${breakoutPct.toFixed(2)}%)`
         });
       }
     }
 
-    // 2. Bull Flag
     if (closed.length >= 15) {
       const flagpoleSlice = closes.slice(lastIdx - 15, lastIdx - 5);
       const poleLow = Math.min(...flagpoleSlice);
@@ -156,7 +178,6 @@ export const ORBScanner = {
       }
     }
 
-    // 3. Reclaim MA20 / Reject MA20
     const maNow = sma20[lastIdx];
     const maPrev = sma20[prevIdx];
     if (maNow !== null && maPrev !== null) {
@@ -166,7 +187,7 @@ export const ORBScanner = {
           label: 'Reclaimed 20-Period SMA',
           direction: 'bull',
           strength: 0.7,
-          detail: `Closed above SMA(20) at ${maNow.toFixed(2)}`
+          detail: `Closed above SMA(20) at ${maNow.toFixed(prec)}`
         });
       } else if (prevClose >= maPrev && lastClose < maNow) {
         setups.push({
@@ -174,12 +195,11 @@ export const ORBScanner = {
           label: 'Lost 20-Period SMA',
           direction: 'bear',
           strength: 0.68,
-          detail: `Closed below SMA(20) at ${maNow.toFixed(2)}`
+          detail: `Closed below SMA(20) at ${maNow.toFixed(prec)}`
         });
       }
     }
 
-    // 4. RSI(14) Oversold / Oversold Bounce / Overbought Rejection
     const rsiNow = rsi14[lastIdx];
     const rsiPrev = rsi14[prevIdx];
     if (rsiNow !== null) {
@@ -213,10 +233,6 @@ export const ORBScanner = {
     return setups;
   },
 
-  /**
-   * Computes precision Exit Plan (stop, target, risk distance, RRR) before entry.
-   * Mirrors trader-exit/exit.py: rejects noise stops (< 0.05% of price).
-   */
   buildExitPlan({
     entry,
     direction = 'bull',
@@ -228,7 +244,7 @@ export const ORBScanner = {
     structuralStop = null,
     precision = 2
   }) {
-    if (!entry || entry <= 0) return { valid: false, reason: 'Invalid entry price' };
+    if (!Number.isFinite(entry) || entry <= 0) return { valid: false, reason: 'Invalid entry price' };
     const isLong = direction === 'bull' || direction === 'buy';
 
     let rawStop = null;
@@ -258,14 +274,13 @@ export const ORBScanner = {
       stopSource = 'pct:1.0';
     }
 
-    // Round conservatively away from entry
     const factor = Math.pow(10, precision);
     const stopLoss = isLong
       ? Math.floor(rawStop * factor) / factor
       : Math.ceil(rawStop * factor) / factor;
 
     const riskPerUnit = isLong ? (entry - stopLoss) : (stopLoss - entry);
-    if (riskPerUnit <= 0) {
+    if (!Number.isFinite(riskPerUnit) || riskPerUnit <= 0) {
       return { valid: false, reason: 'Stop placed on wrong side of entry' };
     }
 

@@ -1,0 +1,280 @@
+import React, { useState, useEffect } from 'react';
+
+export function AlertsLedgerView({ onNotice }) {
+  const [rules, setRules] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [deliveryLogs, setDeliveryLogs] = useState([]);
+  const [signals, setSignals] = useState([]);
+  const [ledgerEvents, setLedgerEvents] = useState([]);
+  const [verifyResult, setVerifyResult] = useState(null);
+  const [providers, setProviders] = useState([]);
+  const [explained, setExplained] = useState(null);
+
+  const [newRule, setNewRule] = useState({
+    name: 'Breakout Confluence Alert',
+    symbol: 'ANY',
+    timeframe: '5m',
+    minScore: 70,
+    cooldownMinutes: 10,
+    webhookUrl: ''
+  });
+
+  const loadAll = async () => {
+    try {
+      const [rRes, nRes, dRes, sRes, pRes] = await Promise.all([
+        fetch('/api/alerts/rules'),
+        fetch('/api/alerts/notifications?limit=30'),
+        fetch('/api/alerts/delivery-logs?limit=30'),
+        fetch('/api/signals'),
+        fetch('/api/status/providers')
+      ]);
+      const [rJson, nJson, dJson, sJson, pJson] = await Promise.all([
+        rRes.json(), nRes.json(), dRes.json(), sRes.json(), pRes.json()
+      ]);
+      if (rJson.data) setRules(rJson.data);
+      if (nJson.data) setNotifications(nJson.data);
+      if (dJson.data) setDeliveryLogs(dJson.data);
+      if (sJson.data) setSignals(sJson.data);
+      if (sJson.ledgerEvents) setLedgerEvents(sJson.ledgerEvents);
+      if (pJson.data) setProviders(pJson.data);
+    } catch (err) {
+      onNotice?.(`Failed loading Alerts & Ledger: ${err.message}`, 'error');
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, []);
+
+  const handleCreateRule = async (e) => {
+    e.preventDefault();
+    try {
+      const channels = newRule.webhookUrl.trim() ? ['IN_APP', 'WEBHOOK'] : ['IN_APP'];
+      const res = await fetch('/api/alerts/rules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newRule.name,
+          symbol: newRule.symbol.toUpperCase(),
+          timeframe: newRule.timeframe,
+          channels,
+          webhookUrl: newRule.webhookUrl.trim() || undefined,
+          cooldownMinutes: Number(newRule.cooldownMinutes) || 10,
+          conditions: [{ field: 'confluenceScore', operator: '>=', value: Number(newRule.minScore) || 70 }],
+          template: `${newRule.name}: {{symbol}} scored {{confluenceScore}}/100 at {{price}}`
+        })
+      });
+      if (!res.ok) throw new Error('Create rule failed');
+      onNotice?.('Alert rule created', 'success');
+      await loadAll();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleDeleteRule = async (id) => {
+    await fetch(`/api/alerts/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await loadAll();
+  };
+
+  const handleTestRule = async (id) => {
+    const res = await fetch(`/api/alerts/rules/${encodeURIComponent(id)}/test`, { method: 'POST' });
+    if (res.ok) {
+      onNotice?.('Synthetic alert test dispatched', 'info');
+      await loadAll();
+    }
+  };
+
+  const handleVerifyChain = async () => {
+    const res = await fetch('/api/ledger/verify');
+    const json = await res.json();
+    setVerifyResult(json);
+    onNotice?.(json.verified ? `Hash Chain Verified (${json.totalRecords} records)` : 'Tamper detected in ledger!', json.verified ? 'success' : 'error');
+  };
+
+  const handleExplainSignal = async (sig) => {
+    const res = await fetch('/api/ai/explain-signal', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sig)
+    });
+    const json = await res.json();
+    if (json.data) setExplained(json.data);
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
+            Alerts Engine, SHA-256 Signal Ledger & Provider Console
+          </h2>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+            Manage real-time alert rules, verify cryptographic signal transitions, and monitor live feed provider latency.
+          </span>
+        </div>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button onClick={handleVerifyChain} className="btn btn-primary">🔐 Verify SHA-256 Ledger</button>
+          <button onClick={loadAll} className="btn">↻ Refresh</button>
+        </div>
+      </div>
+
+      {verifyResult && (
+        <div style={{ padding: '10px 14px', borderRadius: '6px', background: verifyResult.verified ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.15)', border: `1px solid ${verifyResult.verified ? '#10b981' : '#ef4444'}`, fontSize: '12px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+          <span>
+            <strong style={{ color: verifyResult.verified ? '#10b981' : '#ef4444' }}>
+              {verifyResult.verified ? 'LEDGER INTEGRITY VERIFIED' : 'LEDGER HASH MISMATCH'}
+            </strong> • Records Checked: {verifyResult.totalRecords}
+          </span>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-muted)' }}>
+            Latest: {verifyResult.latestHash?.slice(0, 24)}...
+          </span>
+        </div>
+      )}
+
+      {/* Row 1: Rule Builder + Active Rules */}
+      <div className="responsive-2col">
+        <form onSubmit={handleCreateRule} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+            Create Multi-Channel Alert Rule
+          </h3>
+          <div className="responsive-2col" style={{ gap: '8px' }}>
+            <div>
+              <label htmlFor="ar-name" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>RULE NAME</label>
+              <input id="ar-name" value={newRule.name} onChange={e => setNewRule({ ...newRule, name: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label htmlFor="ar-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL (or ANY)</label>
+              <input id="ar-sym" value={newRule.symbol} onChange={e => setNewRule({ ...newRule, symbol: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label htmlFor="ar-score" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MIN CONFLUENCE SCORE</label>
+              <input id="ar-score" type="number" value={newRule.minScore} onChange={e => setNewRule({ ...newRule, minScore: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label htmlFor="ar-cd" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>COOLDOWN (MIN)</label>
+              <input id="ar-cd" type="number" value={newRule.cooldownMinutes} onChange={e => setNewRule({ ...newRule, cooldownMinutes: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="ar-hook" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OPTIONAL WEBHOOK URL (HMAC-SHA256 Signed HTTP POST)</label>
+            <input id="ar-hook" placeholder="https://example.com/webhook" value={newRule.webhookUrl} onChange={e => setNewRule({ ...newRule, webhookUrl: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <button type="submit" className="btn btn-primary">Save Alert Rule</button>
+        </form>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '280px', overflowY: 'auto' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase' }}>Active Alert Rules ({rules.length})</h3>
+          {rules.map(r => (
+            <div key={r.id} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: 700 }}>{r.name} <span style={{ color: 'var(--accent-cyan)' }}>({r.symbol})</span></div>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Channels: {r.channels.join(', ')} • Blackout Muted: {r.muteDuringBlackout ? 'Yes' : 'No'}</div>
+              </div>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                <button onClick={() => handleTestRule(r.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Test</button>
+                <button onClick={() => handleDeleteRule(r.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', color: '#ef4444' }}>Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 2: Notifications & Delivery Telemetry */}
+      <div className="responsive-2col">
+        <div className="card" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+          <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: 'var(--accent-amber)' }}>
+            Fired Notifications ({notifications.length})
+          </h4>
+          {notifications.map(n => (
+            <div key={n.id} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px' }}>
+              <div style={{ fontWeight: 600 }}>{n.message}</div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()} • {n.urgency}</div>
+            </div>
+          ))}
+          {notifications.length === 0 && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No notifications fired yet.</div>}
+        </div>
+
+        <div className="card" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+          <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px' }}>
+            Delivery Audit Logs ({deliveryLogs.length})
+          </h4>
+          {deliveryLogs.map((l, idx) => (
+            <div key={idx} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
+              <span>{l.channel} • {l.symbol}</span>
+              <span style={{ color: l.status === 'DELIVERED' ? '#10b981' : '#f59e0b', fontWeight: 700 }}>{l.status}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Row 3: SHA-256 Signal Ledger Timeline + Explainer */}
+      <div className="card">
+        <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: 'var(--accent-cyan)' }}>
+          Cryptographic Signal Transition Ledger ({ledgerEvents.length} recorded state transitions)
+        </h4>
+        {explained && (
+          <div style={{ padding: '10px', marginBottom: '10px', background: 'rgba(6,182,212,0.1)', border: '1px solid var(--accent-cyan)', borderRadius: '6px', fontSize: '12px' }}>
+            <strong>Signal Explainer ({explained.symbol}):</strong> {explained.explanation}
+            <div style={{ fontSize: '11px', color: '#34d399', marginTop: '4px' }}>Checks Verified: {explained.vetoesVerified.join(' • ')}</div>
+          </div>
+        )}
+        <div style={{ overflowX: 'auto', maxHeight: '240px' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
+            <thead>
+              <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
+                <th style={{ padding: '6px' }}>Seq</th>
+                <th style={{ padding: '6px' }}>Symbol</th>
+                <th style={{ padding: '6px' }}>Transition</th>
+                <th style={{ padding: '6px' }}>Score</th>
+                <th style={{ padding: '6px' }}>Prev Hash -&gt; Event Hash</th>
+                <th style={{ padding: '6px' }}>Inspect</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ledgerEvents.slice(0, 30).map((ev, i) => (
+                <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                  <td style={{ padding: '6px', fontFamily: 'var(--font-mono)' }}>#{ev.seq}</td>
+                  <td style={{ padding: '6px', fontWeight: 700 }}>{ev.symbol} ({ev.timeframe})</td>
+                  <td style={{ padding: '6px' }}>{ev.fromState} → <strong>{ev.state}</strong> ({ev.direction})</td>
+                  <td style={{ padding: '6px', fontFamily: 'var(--font-mono)' }}>{ev.score}/100</td>
+                  <td style={{ padding: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>
+                    {ev.previousHash?.slice(0, 8)} → {ev.eventHash?.slice(0, 12)}...
+                  </td>
+                  <td style={{ padding: '6px' }}>
+                    <button onClick={() => handleExplainSignal(ev)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>Explain</button>
+                  </td>
+                </tr>
+              ))}
+              {ledgerEvents.length === 0 && (
+                <tr><td colSpan={6} style={{ padding: '12px', color: 'var(--text-muted)' }}>Waiting for closed-bar state transitions (or view live scores in Signal table).</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Row 4: Provider Diagnostics */}
+      <div className="card">
+        <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px' }}>
+          Live Provider Diagnostics
+        </h4>
+        <div className="responsive-3col">
+          {providers.map(p => (
+            <div key={p.id} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                <strong>{p.name}</strong>
+                <span style={{ color: p.health?.healthy ? '#10b981' : '#f87171', fontWeight: 700 }}>
+                  {p.health?.healthy ? `HEALTHY (${p.health.latencyMs}ms)` : 'UNAVAILABLE'}
+                </span>
+              </div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                {p.health?.error || `Stream: ${p.capabilities?.streaming} • Real Volume: ${p.capabilities?.volumeType}`}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

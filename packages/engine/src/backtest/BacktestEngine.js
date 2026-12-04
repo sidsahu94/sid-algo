@@ -1,12 +1,22 @@
 /**
  * Event-Driven Point-In-Time Backtesting Engine
- * Section 9.1 Specification
- * Executes strategies strictly bar-by-bar with next-bar-open fills and realistic cost modeling.
+ * Executes strategies strictly bar-by-bar with next-bar-open fills, exit slippage/spread,
+ * timeframe-accurate PIT boundaries, and quote-currency USD normalization.
  */
 
 import { PITView } from '../pit/PITView.js';
 import { calculateMetrics } from './Metrics.js';
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
+
+function getQuoteToUsd(spec, price) {
+  if (!spec || !spec.quoteCurrency || spec.quoteCurrency === 'USD' || spec.quoteCurrency === 'USDT' || spec.quoteCurrency === 'USDC') {
+    return 1.0;
+  }
+  if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
+    return 1 / price;
+  }
+  return 1.0;
+}
 
 export class BacktestEngine {
   constructor({
@@ -19,7 +29,8 @@ export class BacktestEngine {
     slippagePips = 0.5
   }) {
     this.symbol = symbol;
-    this.timeframe = timeframe;
+    this.timeframe = timeframe || '1m';
+    this.stepMs = TIMEFRAME_MS[this.timeframe] || 60000;
     this.spec = getSymbolSpec(symbol);
     this.candles = [...candles].sort((a, b) => a.timestamp - b.timestamp);
     this.initialCapital = initialCapital;
@@ -31,11 +42,6 @@ export class BacktestEngine {
     this.ambiguousTradesCount = 0;
   }
 
-  /**
-   * Runs the backtest with a given strategy callback.
-   * @param {(view: PITView) => { signal: 'BUY'|'SELL'|'HOLD', stopLoss?: number, takeProfit?: number, lots?: number }|null} strategyFn
-   * @returns {object} Completed trades and quantitative performance metrics
-   */
   run(strategyFn) {
     let openPosition = null;
     let pendingOrder = null;
@@ -43,13 +49,11 @@ export class BacktestEngine {
 
     for (let i = 20; i < this.candles.length; i++) {
       const currentBar = this.candles[i];
-      const asOf = currentBar.closeTime || currentBar.timestamp + 60000;
+      const asOf = currentBar.closeTime || (currentBar.timestamp + this.stepMs);
       const view = new PITView(this.candles.slice(0, i + 1), asOf);
 
-      // 1. Process Pending Order generated on PREVIOUS bar (fills at NEXT bar OPEN)
       if (pendingOrder) {
         const isLong = pendingOrder.direction === 'BUY';
-        // Apply spread and slippage to entry
         const effectiveEntry = isLong
           ? currentBar.open + (this.spread / 2) + this.slippage
           : currentBar.open - (this.spread / 2) - this.slippage;
@@ -62,7 +66,6 @@ export class BacktestEngine {
         pendingOrder = null;
       }
 
-      // 2. Check Exits for Open Position on current bar
       if (openPosition) {
         const isLong = openPosition.direction === 'BUY';
         const sl = openPosition.stopLoss;
@@ -75,14 +78,13 @@ export class BacktestEngine {
         let result = null;
 
         if (hitSL && hitTP) {
-          // Intrabar ambiguity: Pessimistic policy dictates stop hit first
           this.ambiguousTradesCount++;
           result = 'LOSS';
-          exitPrice = sl;
+          exitPrice = isLong ? (sl - this.slippage) : (sl + this.slippage);
         } else if (hitSL) {
           result = 'LOSS';
-          // Gap check: if opened beyond stop, fill at gap open
-          exitPrice = isLong ? Math.min(sl, currentBar.open) : Math.max(sl, currentBar.open);
+          const baseStop = isLong ? Math.min(sl, currentBar.open) : Math.max(sl, currentBar.open);
+          exitPrice = isLong ? (baseStop - this.slippage) : (baseStop + this.slippage);
         } else if (hitTP) {
           result = 'WIN';
           exitPrice = tp;
@@ -91,8 +93,14 @@ export class BacktestEngine {
         if (result && exitPrice !== null) {
           const stopDist = Math.abs(openPosition.entryPrice - sl);
           const profitDist = isLong ? (exitPrice - openPosition.entryPrice) : (openPosition.entryPrice - exitPrice);
-          const grossPnl = profitDist * openPosition.lots * this.spec.contractSize;
-          const commissionCost = openPosition.lots * this.commissionPerLot;
+          const quoteToUsd = getQuoteToUsd(this.spec, exitPrice);
+          const grossPnl = profitDist * openPosition.lots * this.spec.contractSize * quoteToUsd;
+
+          // Equities use contractSize = 1 (shares), so scale commission realistically ($0.005/share min $1, vs FX/CFD per lot)
+          const commissionCost = this.spec.contractSize <= 1 && this.spec.assetClass === 'EQUITY'
+            ? Math.max(0.5, Number((openPosition.lots * 0.005).toFixed(2)))
+            : Number((openPosition.lots * this.commissionPerLot).toFixed(2));
+
           const netPnl = Number((grossPnl - commissionCost).toFixed(2));
           const rMultiple = stopDist > 0 ? Number((profitDist / stopDist).toFixed(2)) : 0;
 
@@ -120,7 +128,6 @@ export class BacktestEngine {
         }
       }
 
-      // 3. Generate Signals from Point-In-Time View (Only if flat and no pending order)
       if (!openPosition && !pendingOrder) {
         const decision = strategyFn(view);
         if (decision && (decision.signal === 'BUY' || decision.signal === 'SELL')) {

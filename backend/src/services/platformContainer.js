@@ -1,6 +1,6 @@
 /**
  * Shared Platform Service Container
- * Ensures API routes, WebSocket ingestion pipeline, and background schedulers share identical live instances.
+ * Wires singletons across API routes, Ingestion Pipeline, Live Analyst, AutoTrader, Risk Firewall, Paper Broker, Macro & Calendar.
  */
 
 import { db } from '../database/db.js';
@@ -15,12 +15,22 @@ import { ScannerService } from './ScannerService.js';
 import { RiskFirewallService } from './RiskFirewallService.js';
 import { PaperBrokerService } from './PaperBrokerService.js';
 import { NewsIntelService } from './NewsIntelService.js';
+import { AutoTraderService } from './AutoTraderService.js';
 
 let broadcastFn = () => {};
 
 export function setBroadcastHandler(fn) {
   broadcastFn = fn || (() => {});
 }
+
+export const runtimeState = {
+  isReady: false,
+  startedAt: Date.now(),
+  lastPrefillAt: null,
+  lastMacroSyncAt: null,
+  lastCalendarSyncAt: null,
+  prefillError: null
+};
 
 export const journalService = new JournalService(db);
 export const macroService = new MacroService();
@@ -31,13 +41,25 @@ alertService.createRule({
   id: 'rule-default-confluence',
   name: 'High Confluence Setup',
   symbol: 'ANY',
-  channels: ['IN_APP', 'WEBHOOK'],
+  timeframe: '5m',
+  channels: ['IN_APP'],
   urgency: 'HIGH',
-  conditions: [{ field: 'confluenceScore', operator: '>=', value: 75 }],
-  template: 'High confluence setup detected on {{symbol}} with score {{confluenceScore}}'
+  cooldownMinutes: 10,
+  conditions: [{ field: 'confluenceScore', operator: '>=', value: 70 }],
+  template: 'High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}'
 });
 
-export const aiService = new AiService({ db, macroService, calendarService, alertService });
+export const newsIntel = new NewsIntelService({
+  yahooProvider: providerRegistry.yahoo
+});
+
+export const aiService = new AiService({
+  db,
+  macroService,
+  calendarService,
+  alertService,
+  newsIntel
+});
 
 export const liveAnalyst = new LiveAnalystService({
   db,
@@ -63,6 +85,11 @@ export const paperBroker = new PaperBrokerService({
   broadcast: (evt) => broadcastFn(evt)
 });
 
-export const newsIntel = new NewsIntelService({
-  yahooProvider: providerRegistry.yahoo
+export const autoTrader = new AutoTraderService({
+  db,
+  riskFirewall,
+  paperBroker,
+  broadcast: (evt) => broadcastFn(evt)
 });
+
+liveAnalyst.setClosedAnalysisHook((analysis) => autoTrader.onClosedAnalysis(analysis));

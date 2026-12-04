@@ -1,7 +1,7 @@
 /**
  * Provider Registry and Routing Manager
- * Routes Crypto to Bybit Spot (fast live WS/REST), Equities/FX/Gold to Yahoo Finance,
- * and falls back gracefully to SyntheticProvider if live feeds are offline.
+ * Routes Crypto to Bybit Spot (or Binance secondary), Equities/FX/Gold to OANDA (if configured) -> Yahoo Finance.
+ * Never fabricates silent fake candles when live feeds fail unless explicitly opted in (ENABLE_SYNTHETIC_FALLBACK=true).
  */
 
 import { BybitProvider } from './BybitProvider.js';
@@ -38,40 +38,63 @@ class ProviderRegistry {
     return Array.from(this.providers.values());
   }
 
-  /**
-   * Resolves the primary provider for a given symbol.
-   * @param {string} symbol
-   * @returns {import('./MarketDataProvider.js').MarketDataProvider}
-   */
+  isCryptoSymbol(symbol) {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    return sym.endsWith('USDT') || sym.endsWith('USDC') || sym === 'BTCUSD' || sym === 'ETHUSD';
+  }
+
   resolveProvider(symbol) {
-    const sym = (symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
     if (sym.endsWith('USDT') || sym.endsWith('USDC')) {
       return this.bybit;
     }
-    if (this.oanda.isConfigured && ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'].includes(sym)) {
+    if (this.oanda.isConfigured && ['XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD'].includes(sym)) {
       return this.oanda;
     }
     return this.yahoo;
   }
 
   /**
-   * Fetches historical candles with automatic failover (Primary -> Yahoo -> Synthetic).
+   * Fetches historical candles using real providers only by default.
+   * Failover chain: Primary -> (Binance if crypto) -> Yahoo.
+   * Only falls back to SyntheticProvider when allowSynthetic=true or ENABLE_SYNTHETIC_FALLBACK=true.
    */
-  async fetchHistoricalWithFailover({ symbol, timeframe = '1m', limit = 200, customRange = null }) {
-    const primary = this.resolveProvider(symbol);
-    let bars = await primary.getHistoricalCandles({ symbol, timeframe, limit, customRange });
+  async fetchHistoricalWithFailover({ symbol, timeframe = '1m', limit = 200, customRange = null, allowSynthetic = false }) {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const primary = this.resolveProvider(sym);
+    let bars = await primary.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
 
-    // If Bybit failed/timed out or doesn't list a crypto ticker, try Yahoo (BTC-USD etc.)
-    if ((!bars || bars.length === 0) && primary !== this.yahoo) {
-      bars = await this.yahoo.getHistoricalCandles({ symbol, timeframe, limit, customRange });
+    if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.yahoo) {
+      // Try Yahoo BTC-USD / ETH-USD etc. first since Binance may be ISP-blocked on some networks
+      bars = await this.yahoo.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
     }
 
-    // Final deterministic offline fallback
-    if (!bars || bars.length === 0) {
-      bars = await this.synthetic.getHistoricalCandles({ symbol, timeframe, limit });
+    if ((!bars || bars.length === 0) && primary === this.oanda) {
+      bars = await this.yahoo.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
     }
 
-    return bars;
+    if ((!bars || bars.length === 0) && (allowSynthetic || process.env.ENABLE_SYNTHETIC_FALLBACK === 'true')) {
+      bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
+    }
+
+    return bars || [];
+  }
+
+  syncWatchlistSubscription(symbol, action = 'add') {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    if (!sym) return;
+    const isCrypto = sym.endsWith('USDT') || sym.endsWith('USDC');
+
+    if (action === 'add') {
+      if (isCrypto) {
+        this.bybit.subscribeSymbols([sym]);
+      } else {
+        this.yahoo.subscribeSymbols([sym]);
+      }
+    } else if (action === 'remove') {
+      this.bybit.unsubscribeSymbols([sym]);
+      this.yahoo.unsubscribeSymbols([sym]);
+    }
   }
 }
 

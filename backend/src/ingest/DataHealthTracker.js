@@ -1,49 +1,79 @@
 /**
  * Data Health Score (0-100) and Latency Telemetry Manager
- * Section 4.5 & 4.8
+ * Scores honestly using tick market timestamps, data mode, outliers, gaps, and reconnects.
  */
 
 export class DataHealthTracker {
   constructor() {
     this.symbolStats = new Map();
-    this.latencies = []; // Array of latency numbers in ms
+    this.latencies = []; // Observed ingest - tick latency in ms
   }
 
-  recordTick(symbol, tickTimestamp, ingestTimestamp = Date.now()) {
-    const lagMs = Math.max(0, ingestTimestamp - tickTimestamp);
-    this.latencies.push(lagMs);
-    if (this.latencies.length > 1000) this.latencies.shift();
-
+  _ensureStat(symbol, now = Date.now()) {
     if (!this.symbolStats.has(symbol)) {
       this.symbolStats.set(symbol, {
-        lastSeen: ingestTimestamp,
+        lastSeenIngest: now,
+        lastTickTs: now,
         totalTicks: 0,
         gapCount: 0,
         outlierCount: 0,
-        reconnects: 0
+        reconnects: 0,
+        dataMode: 'UNKNOWN',
+        isSynthetic: false
       });
     }
+    return this.symbolStats.get(symbol);
+  }
 
-    const stat = this.symbolStats.get(symbol);
-    stat.lastSeen = ingestTimestamp;
+  recordTick(symbol, tickTimestamp, ingestTimestamp = Date.now(), meta = {}) {
+    if (!symbol) return;
+    const rawLag = ingestTimestamp - tickTimestamp;
+    const lagMs = Number.isFinite(rawLag) ? Math.max(0, rawLag) : 0;
+    if (Number.isFinite(rawLag) && !meta.isSynthetic) {
+      this.latencies.push(lagMs);
+      if (this.latencies.length > 1000) this.latencies.shift();
+    }
+
+    const stat = this._ensureStat(symbol, ingestTimestamp);
+    stat.lastSeenIngest = ingestTimestamp;
+    stat.lastTickTs = Number.isFinite(tickTimestamp) ? tickTimestamp : ingestTimestamp;
     stat.totalTicks += 1;
+    stat.isSynthetic = Boolean(meta.isSynthetic);
+    stat.dataMode = meta.dataMode || (meta.isSynthetic ? 'SYNTHETIC' : 'LIVE');
   }
 
   recordOutlier(symbol) {
-    if (this.symbolStats.has(symbol)) {
-      this.symbolStats.get(symbol).outlierCount += 1;
-    }
+    const stat = this._ensureStat(symbol);
+    stat.outlierCount += 1;
+  }
+
+  recordGap(symbol, missingBars = 1) {
+    const stat = this._ensureStat(symbol);
+    stat.gapCount += Math.max(1, Number(missingBars) || 1);
+  }
+
+  recordReconnect(symbol) {
+    const stat = this._ensureStat(symbol);
+    stat.reconnects += 1;
   }
 
   getHealthScore(symbol) {
     const stat = this.symbolStats.get(symbol);
-    if (!stat) return 100;
+    if (!stat || stat.totalTicks === 0) return 0;
+    if (stat.isSynthetic || stat.dataMode === 'SYNTHETIC') return 0;
 
-    const ageMs = Date.now() - stat.lastSeen;
     let score = 100;
 
-    // Freshness penalty (no ticks for > 15s)
-    if (ageMs > 15000) score -= Math.min(40, Math.floor((ageMs - 15000) / 1000) * 2);
+    // Delayed data cannot claim full real-time health
+    if (stat.dataMode === 'DELAYED') {
+      score -= 15;
+    }
+
+    // Freshness against actual market quote timestamp (not just local poll time)
+    const tickAgeMs = Math.max(0, Date.now() - stat.lastTickTs);
+    if (tickAgeMs > 30000) {
+      score -= Math.min(45, Math.floor((tickAgeMs - 30000) / 2000));
+    }
 
     // Outlier rate penalty
     if (stat.totalTicks > 0) {
@@ -52,18 +82,55 @@ export class DataHealthTracker {
       else if (outlierRate > 0.01) score -= 10;
     }
 
-    return Math.max(0, Math.min(100, score));
+    // Gap penalty (exponential decay up to 25)
+    if (stat.gapCount > 0) {
+      score -= Math.min(25, stat.gapCount * 3);
+    }
+
+    // Reconnect jitter penalty
+    if (stat.reconnects > 0) {
+      score -= Math.min(10, stat.reconnects * 2);
+    }
+
+    return Math.max(0, Math.min(100, Math.round(score)));
+  }
+
+  getSymbolDiagnostics(symbol) {
+    const stat = this.symbolStats.get(symbol);
+    if (!stat) {
+      return {
+        symbol,
+        known: false,
+        score: 0,
+        status: 'UNKNOWN',
+        dataMode: 'OFFLINE'
+      };
+    }
+    const score = this.getHealthScore(symbol);
+    return {
+      symbol,
+      known: true,
+      score,
+      status: score >= 60 ? 'HEALTHY' : (stat.dataMode === 'SYNTHETIC' ? 'SYNTHETIC' : 'DEGRADED'),
+      dataMode: stat.dataMode,
+      lastTickTs: stat.lastTickTs,
+      ageMs: Math.max(0, Date.now() - stat.lastTickTs),
+      totalTicks: stat.totalTicks,
+      gapCount: stat.gapCount,
+      outlierCount: stat.outlierCount,
+      reconnects: stat.reconnects
+    };
   }
 
   getLatencyPercentiles() {
     if (this.latencies.length === 0) {
-      return { p50: 1, p95: 5, p99: 12 };
+      return { p50: null, p95: null, p99: null, samples: 0 };
     }
     const sorted = [...this.latencies].sort((a, b) => a - b);
     const p50 = sorted[Math.floor(sorted.length * 0.50)];
     const p95 = sorted[Math.floor(sorted.length * 0.95)];
     const p99 = sorted[Math.floor(sorted.length * 0.99)];
-    return { p50, p95, p99 };
+    return { p50, p95, p99, samples: sorted.length };
   }
 }
 

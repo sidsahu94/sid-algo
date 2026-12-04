@@ -1,34 +1,104 @@
 /**
  * WebSocket Gateway
- * Manages client connections, channel subscriptions, backpressure, and message broadcasting.
+ * Manages client connections, channel + symbol filtering, backpressure, sequence recovery ring buffer,
+ * payload limits, and optional auth/origin checks.
  */
 
 import { WebSocketServer, WebSocket } from 'ws';
 
+const DEFAULT_CHANNELS = ['ticks', 'candle.forming', 'candle.closed', 'signals', 'status', 'alerts', 'autotrader'];
+const MAX_BUFFERED_BYTES = 512 * 1024;
+const RING_BUFFER_SIZE = 250;
+
 export class WebSocketGateway {
   constructor(server) {
-    this.wss = new WebSocketServer({ server, path: '/ws' });
+    const allowedOrigins = process.env.ALLOWED_ORIGINS
+      ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
+      : null;
+
+    this.wss = new WebSocketServer({
+      server,
+      path: '/ws',
+      maxPayload: 64 * 1024,
+      verifyClient: (info, done) => {
+        if (allowedOrigins && info.origin && !allowedOrigins.includes(info.origin)) {
+          return done(false, 403, 'Origin not allowed');
+        }
+        if (process.env.API_AUTH_TOKEN && process.env.REQUIRE_WS_AUTH === 'true') {
+          const url = new URL(info.req.url, 'http://localhost');
+          const token = url.searchParams.get('token') || info.req.headers['x-api-key'];
+          if (token !== process.env.API_AUTH_TOKEN) {
+            return done(false, 401, 'Unauthorized');
+          }
+        }
+        return done(true);
+      }
+    });
+
     this.clients = new Set();
     this.seq = 0;
+    this.recentFrames = [];
 
-    this.wss.on('connection', (ws) => {
+    this.wss.on('error', (err) => {
+      console.warn('[WS Gateway] Server socket notice:', err.message);
+    });
+
+    this.wss.on('connection', (ws, req) => {
       ws.isAlive = true;
-      ws.subscriptions = new Set(['ticks', 'candle.forming', 'candle.closed', 'signals', 'status']);
+      ws.subscriptions = new Set(DEFAULT_CHANNELS);
+      ws.symbolFilter = null; // null = receive all symbols
+      ws.timeframeFilter = null;
+      ws._msgTimestamps = [];
       this.clients.add(ws);
+
+      ws.on('error', (err) => {
+        console.warn('[WS Gateway] Client socket error:', err.message);
+        this.clients.delete(ws);
+      });
 
       ws.on('pong', () => {
         ws.isAlive = true;
       });
 
       ws.on('message', (message) => {
+        const now = Date.now();
+        ws._msgTimestamps = ws._msgTimestamps.filter(t => now - t < 5000);
+        if (ws._msgTimestamps.length >= 60) return; // Soft rate limit
+        ws._msgTimestamps.push(now);
+
         try {
           const parsed = JSON.parse(message.toString());
-          if (parsed.action === 'subscribe' && Array.isArray(parsed.channels)) {
-            parsed.channels.forEach(ch => ws.subscriptions.add(ch));
-          } else if (parsed.action === 'unsubscribe' && Array.isArray(parsed.channels)) {
-            parsed.channels.forEach(ch => ws.subscriptions.delete(ch));
+          if (parsed.action === 'subscribe') {
+            if (Array.isArray(parsed.channels)) {
+              parsed.channels.slice(0, 20).forEach(ch => ws.subscriptions.add(String(ch)));
+            }
+            if (Array.isArray(parsed.symbols)) {
+              ws.symbolFilter = parsed.symbols.length > 0
+                ? new Set(parsed.symbols.slice(0, 50).map(s => String(s).toUpperCase().replace(/[/_-]/g, '')))
+                : null;
+            }
+            if (Array.isArray(parsed.timeframes)) {
+              ws.timeframeFilter = parsed.timeframes.length > 0
+                ? new Set(parsed.timeframes.slice(0, 12).map(String))
+                : null;
+            }
+          } else if (parsed.action === 'unsubscribe') {
+            if (Array.isArray(parsed.channels)) {
+              parsed.channels.slice(0, 20).forEach(ch => ws.subscriptions.delete(String(ch)));
+            }
+            if (parsed.symbols === null) {
+              ws.symbolFilter = null;
+            } else if (Array.isArray(parsed.symbols) && ws.symbolFilter) {
+              parsed.symbols.forEach(s => ws.symbolFilter.delete(String(s).toUpperCase().replace(/[/_-]/g, '')));
+            }
           } else if (parsed.action === 'ping') {
-            ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+            this._safeSend(ws, JSON.stringify({
+              v: 1,
+              type: 'pong',
+              channel: 'status',
+              seq: this.seq,
+              ts: Date.now()
+            }));
           }
         } catch {
           // Ignore malformed client frames
@@ -40,7 +110,7 @@ export class WebSocketGateway {
       });
 
       // Send initial welcome frame
-      ws.send(JSON.stringify({
+      this._safeSend(ws, JSON.stringify({
         v: 1,
         type: 'connected',
         channel: 'status',
@@ -48,6 +118,23 @@ export class WebSocketGateway {
         ts: Date.now(),
         data: { message: 'WebSocket gateway connected' }
       }));
+
+      // Sequence-based replay on reconnect (?sinceSeq=N)
+      try {
+        const url = new URL(req.url, 'http://localhost');
+        if (url.searchParams.has('sinceSeq')) {
+          const sinceSeq = Number(url.searchParams.get('sinceSeq'));
+          if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
+            for (const frame of this.recentFrames) {
+              if (frame.seq > sinceSeq && this._matchesClient(ws, frame.meta)) {
+                this._safeSend(ws, frame.json);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore URL parsing fallback errors
+      }
     });
 
     // Heartbeat ping interval every 30s
@@ -59,26 +146,67 @@ export class WebSocketGateway {
           continue;
         }
         ws.isAlive = false;
-        ws.ping();
+        try {
+          ws.ping();
+        } catch {
+          this.clients.delete(ws);
+        }
       }
     }, 30000);
+    this.heartbeatInterval.unref?.();
+  }
+
+  _matchesClient(ws, meta) {
+    if (meta.channel && !ws.subscriptions.has(meta.channel)) return false;
+    // Always forward portfolio / status / alert / autotrader frames regardless of chart symbol filter
+    if (meta.symbol && ws.symbolFilter && ['ticks', 'candle.forming'].includes(meta.channel)) {
+      if (!ws.symbolFilter.has(meta.symbol)) return false;
+    }
+    return true;
+  }
+
+  _safeSend(ws, json, isDroppable = false) {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
+      if (isDroppable) return; // Drop noisy ticks when client socket is backpressured
+      if (ws.bufferedAmount > MAX_BUFFERED_BYTES * 4) {
+        ws.terminate();
+        this.clients.delete(ws);
+        return;
+      }
+    }
+    try {
+      ws.send(json);
+    } catch {
+      this.clients.delete(ws);
+    }
   }
 
   broadcast(payload) {
-    const message = JSON.stringify({
+    const channel = payload.channel || 'status';
+    const symbol = (payload.symbol || payload.data?.symbol || '').toUpperCase().replace(/[/_-]/g, '') || null;
+    const timeframe = payload.timeframe || payload.data?.timeframe || null;
+
+    const frame = {
       v: 1,
       type: payload.type || 'update',
-      channel: payload.channel || 'general',
+      channel,
       seq: ++this.seq,
       ts: Date.now(),
       data: payload.data
-    });
+    };
+    const json = JSON.stringify(frame);
 
+    const meta = { channel, symbol, timeframe };
+    this.recentFrames.push({ seq: frame.seq, json, meta });
+    if (this.recentFrames.length > RING_BUFFER_SIZE) {
+      this.recentFrames.shift();
+    }
+
+    const isDroppable = channel === 'ticks' || channel === 'candle.forming';
     for (const ws of this.clients) {
-      if (ws.readyState === WebSocket.OPEN) {
-        if (!payload.channel || ws.subscriptions.has(payload.channel)) {
-          ws.send(message);
-        }
+      if (ws.readyState === WebSocket.OPEN && this._matchesClient(ws, meta)) {
+        this._safeSend(ws, json, isDroppable);
       }
     }
   }
@@ -86,8 +214,16 @@ export class WebSocketGateway {
   close() {
     clearInterval(this.heartbeatInterval);
     for (const ws of this.clients) {
-      ws.close();
+      try {
+        ws.close();
+        setTimeout(() => {
+          if (ws.readyState !== WebSocket.CLOSED) ws.terminate();
+        }, 250).unref?.();
+      } catch {
+        // Ignore close cleanup errors
+      }
     }
+    this.clients.clear();
     this.wss.close();
   }
 }

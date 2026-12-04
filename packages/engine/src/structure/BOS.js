@@ -1,10 +1,9 @@
 /**
  * Break of Structure (BOS) Engine
- * Section 6.2 Specification
  * Rules:
- * 1. Candle body must close beyond the last confirmed swing in the trend direction.
- * 2. Wick-only break is classified as a sweep candidate, never a BOS.
- * 3. Evaluates displacement: body >= k * ATR.
+ * 1. Candle body must close beyond the latest unbroken confirmed swing in trend direction.
+ * 2. Each confirmed swing can only be broken once (no repeated firing on the same swing).
+ * 3. Evaluates displacement: body >= 1.2 * ATR.
  */
 
 import { calculateATR } from '../indicators/ATR.js';
@@ -15,8 +14,11 @@ export function detectBOS(candles, swings, trend = 'UPTREND', atrPeriod = 14) {
   const atrSeries = calculateATR(candles, atrPeriod);
   const bosEvents = [];
 
-  const swingHighs = swings.filter(s => s.kind === 'SWING_HIGH').sort((a, b) => a.eventTime - b.eventTime);
-  const swingLows = swings.filter(s => s.kind === 'SWING_LOW').sort((a, b) => a.eventTime - b.eventTime);
+  // Sort newest first to always test the most recent relevant swing first
+  const swingHighs = swings.filter(s => s.kind === 'SWING_HIGH').sort((a, b) => b.eventTime - a.eventTime);
+  const swingLows = swings.filter(s => s.kind === 'SWING_LOW').sort((a, b) => b.eventTime - a.eventTime);
+  const brokenHighIds = new Set();
+  const brokenLowIds = new Set();
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -25,11 +27,10 @@ export function detectBOS(candles, swings, trend = 'UPTREND', atrPeriod = 14) {
     const isBullCandle = candle.close > candle.open;
     const isBearCandle = candle.close < candle.open;
 
-    // Bullish BOS in Uptrend: body closes above prior swing high that was ALREADY known at candle close
     if (trend === 'UPTREND' && isBullCandle) {
       for (const sh of swingHighs) {
-        if (sh.knownAt <= candle.timestamp && candle.close > sh.price) {
-          // Check displacement
+        if (!brokenHighIds.has(sh.id) && sh.knownAt <= candle.timestamp && candle.close > sh.price) {
+          brokenHighIds.add(sh.id);
           const hasDisplacement = body >= 1.2 * atr;
           bosEvents.push({
             id: `bos_bull_${candle.timestamp}_${sh.id}`,
@@ -43,17 +44,17 @@ export function detectBOS(candles, swings, trend = 'UPTREND', atrPeriod = 14) {
             brokenSwingId: sh.id,
             brokenLevel: sh.price,
             hasDisplacement,
-            strength: hasDisplacement ? 0.9 : 0.6
+            strength: hasDisplacement ? 0.9 : 0.65
           });
-          break; // break once satisfied for latest relevant swing
+          break;
         }
       }
     }
 
-    // Bearish BOS in Downtrend: body closes below prior swing low
     if (trend === 'DOWNTREND' && isBearCandle) {
       for (const sl of swingLows) {
-        if (sl.knownAt <= candle.timestamp && candle.close < sl.price) {
+        if (!brokenLowIds.has(sl.id) && sl.knownAt <= candle.timestamp && candle.close < sl.price) {
+          brokenLowIds.add(sl.id);
           const hasDisplacement = body >= 1.2 * atr;
           bosEvents.push({
             id: `bos_bear_${candle.timestamp}_${sl.id}`,
@@ -67,7 +68,7 @@ export function detectBOS(candles, swings, trend = 'UPTREND', atrPeriod = 14) {
             brokenSwingId: sl.id,
             brokenLevel: sl.price,
             hasDisplacement,
-            strength: hasDisplacement ? 0.9 : 0.6
+            strength: hasDisplacement ? 0.9 : 0.65
           });
           break;
         }

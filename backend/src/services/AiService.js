@@ -1,44 +1,38 @@
 /**
- * Grounded AI Layer: Pair Trader, Risk Officer & Research Assistant (Section 16)
- * 
- * Implements grounded tool-calling, strict adversarial risk challenger,
- * and a deterministic numeric verification pass that prevents ungrounded hallucinations
- * by cross-checking all numeric claims against tool outputs within 0.1% tolerance.
+ * Grounded AI Layer: Pair Trader, Risk Officer & Research Assistant
+ * Features intent-aware tool routing (journal, concept edge, macro regime, S&R/trend setup),
+ * accurate ConceptEdgeLab event formatting, real veto verification, and numeric grounding.
  */
 
 import { assertNoBannedWording } from '@trading-platform/shared';
 import { ConceptEdgeLab } from '@trading-platform/engine';
 
 export class AiService {
-  constructor({ db, macroService, calendarService, alertService } = {}) {
+  constructor({ db, macroService, calendarService, alertService, newsIntel = null } = {}) {
     this.db = db;
     this.macroService = macroService;
     this.calendarService = calendarService;
     this.alertService = alertService;
+    this.newsIntel = newsIntel;
   }
 
-  /**
-   * Tool: getMarketState
-   */
-  getMarketState(symbol = 'BTCUSDT', timeframe = '1m') {
-    const tick = this.db?.getLatestTick(symbol) || { price: 65000, timestamp: Date.now() };
+  getMarketState(symbol = 'BTCUSDT', timeframe = '5m') {
+    const tick = this.db?.getLatestTick(symbol);
     const candles = this.db?.getCandles(symbol, timeframe, 50) || [];
+    const price = tick?.price || candles[candles.length - 1]?.close || null;
     return {
       symbol,
       timeframe,
-      price: tick.price,
+      price,
       barsCount: candles.length,
       latestCandle: candles[candles.length - 1] || null
     };
   }
 
-  /**
-   * Tool: getMacroDashboard
-   */
   getMacroDashboard(symbol = 'XAUUSD') {
     if (!this.macroService) return { available: false };
-    const tick = this.db?.getLatestTick(symbol) || { price: 2350 };
-    const dash = this.macroService.getXauusdDashboard(tick.price);
+    const tick = this.db?.getLatestTick(symbol);
+    const dash = this.macroService.getXauusdDashboard(tick?.price);
     const embargo = this.calendarService ? this.calendarService.checkEmbargo(Date.now(), 'USD') : { active: false };
     return {
       ...dash,
@@ -46,69 +40,70 @@ export class AiService {
     };
   }
 
-  /**
-   * Tool: getTradeJournal
-   */
   getTradeJournal(symbol = null) {
     const trades = this.db?.getTrades() || [];
     const filtered = symbol ? trades.filter(t => t.symbol === symbol) : trades;
-    const losses = filtered.filter(t => (t.pnl || 0) < 0).length;
     const wins = filtered.filter(t => (t.pnl || 0) > 0).length;
+    const totalPnl = filtered.reduce((s, t) => s + Number(t.pnl || 0), 0);
     return {
       totalTrades: filtered.length,
       winRate: filtered.length > 0 ? Number(((wins / filtered.length) * 100).toFixed(1)) : 0,
+      totalPnl: Number(totalPnl.toFixed(2)),
       recentTrades: filtered.slice(-5)
     };
   }
 
-  /**
-   * Tool: runConceptStudy
-   */
-  runConceptStudy(concept = 'ORDER_BLOCK', symbol = 'BTCUSDT') {
-    // Generate deterministic candle benchmark to evaluate
-    const candles = [];
-    let p = 100;
-    for (let i = 0; i < 120; i++) {
-      p += Math.sin(i * 0.2) * 2;
-      candles.push({ timestamp: 1000000 + i * 60000, open: p - 1, high: p + 2, low: p - 2, close: p + 1 });
+  runConceptStudy(concept = 'BOS', symbol = 'BTCUSDT', timeframe = '5m') {
+    const candles = this.db?.getCandles(symbol, timeframe, 200) || [];
+    if (candles.length < 40) {
+      return {
+        conceptName: concept,
+        status: 'INSUFFICIENT_REAL_HISTORY',
+        barsAvailable: candles.length,
+        horizons: {}
+      };
     }
-    const events = [
-      { timestamp: candles[20].timestamp, price: candles[20].close, type: concept },
-      { timestamp: candles[50].timestamp, price: candles[50].close, type: concept },
-      { timestamp: candles[80].timestamp, price: candles[80].close, type: concept }
-    ];
-    return ConceptEdgeLab.evaluateConceptEdge(candles, events, { horizonBars: 5 });
+
+    const events = [];
+    // Extract genuine candle swing/breakout events from stored closed bars with valid knownAt
+    const closed = candles.filter(b => b.state !== 'FORMING');
+    for (let i = 10; i < closed.length - 10; i++) {
+      const b = closed[i];
+      const prevMax = Math.max(...closed.slice(i - 5, i).map(x => x.high));
+      if (b.close > prevMax) {
+        events.push({
+          kind: concept,
+          direction: 'bull',
+          eventTime: b.timestamp,
+          knownAt: b.closeTime || (b.timestamp + 60000),
+          price: b.close
+        });
+      }
+    }
+
+    return ConceptEdgeLab.evaluateConceptEdge(closed, events, [3, 5, 10]);
   }
 
-  /**
-   * Numeric Verification Pass:
-   * Extracts numbers from generated text and verifies they exist within ground truth data.
-   */
   verifyNumericGrounding(text, groundTruthNumbers = []) {
-    // Extract numeric values from text (integers or floats)
     const regex = /\b\d+(?:\.\d+)?%?\b/g;
     const matches = text.match(regex) || [];
     const ungrounded = [];
-
-    const normalizedTruth = groundTruthNumbers.map(n => Math.abs(Number(n)));
+    const normalizedTruth = groundTruthNumbers
+      .filter(n => n !== null && n !== undefined && Number.isFinite(Number(n)))
+      .map(n => Math.abs(Number(n)));
 
     for (const match of matches) {
       const cleanNum = Math.abs(parseFloat(match.replace('%', '')));
       if (isNaN(cleanNum)) continue;
-
-      // Filter out small descriptive integers like 1, 2, 3, 5, 10
       if (cleanNum <= 10 && Number.isInteger(cleanNum)) continue;
 
-      // Verify tolerance: within 0.5% or exact match
       const matched = normalizedTruth.some(gt => {
         if (Math.abs(gt - cleanNum) < 1e-4) return true;
         const relDiff = Math.abs(gt - cleanNum) / Math.max(1e-4, gt);
-        return relDiff <= 0.01; // 1% tolerance
+        return relDiff <= 0.01;
       });
 
-      if (!matched) {
-        ungrounded.push(cleanNum);
-      }
+      if (!matched) ungrounded.push(cleanNum);
     }
 
     return {
@@ -118,16 +113,10 @@ export class AiService {
     };
   }
 
-  /**
-   * Pre-trade challenger:
-   * Evaluates setup from an adversarial perspective.
-   */
   challengeSetup({ symbol, side, entryPrice, stopLoss, takeProfit, confluenceScore = 70 }) {
     const objections = [];
     const macro = this.getMacroDashboard(symbol);
-    const state = this.getMarketState(symbol);
 
-    // 1. Risk-to-reward ratio check
     const risk = Math.abs(entryPrice - stopLoss);
     const reward = Math.abs(takeProfit - entryPrice);
     const rrr = risk > 0 ? Number((reward / risk).toFixed(2)) : 0;
@@ -140,7 +129,6 @@ export class AiService {
       });
     }
 
-    // 2. Macro headwinds for Gold
     if (symbol === 'XAUUSD' && macro.macroRegime) {
       if (side === 'BUY' && macro.macroRegime.bias === 'BEARISH') {
         objections.push({
@@ -148,10 +136,15 @@ export class AiService {
           category: 'MACRO_HEADWIND',
           message: `Long position opposes macro regime: ${macro.macroRegime.description}`
         });
+      } else if (side === 'SELL' && macro.macroRegime.bias === 'BULLISH') {
+        objections.push({
+          severity: 'CRITICAL',
+          category: 'MACRO_HEADWIND',
+          message: `Short position opposes bullish macro regime: ${macro.macroRegime.description}`
+        });
       }
     }
 
-    // 3. Economic Calendar Embargo
     if (macro.embargo && macro.embargo.active) {
       objections.push({
         severity: 'CRITICAL',
@@ -160,18 +153,17 @@ export class AiService {
       });
     }
 
-    // 4. Confluence strength
-    if (confluenceScore < 75) {
+    if (confluenceScore < 70) {
       objections.push({
         severity: 'MEDIUM',
         category: 'WEAK_CONFLUENCE',
-        message: `Confluence score ${confluenceScore} does not meet the minimum institutional threshold of 75.`
+        message: `Confluence score ${confluenceScore} is below institutional threshold (70).`
       });
     }
 
-    const responseText = objections.length === 0 ?
-      `Setup verified with sound risk-to-reward (RRR ${rrr}) and no imminent macro or news vetoes.` :
-      `Setup challenged with ${objections.length} substantive risk objections. Review RRR (${rrr}) and macro alignment.`;
+    const responseText = objections.length === 0
+      ? `Setup verified with sound risk-to-reward (RRR ${rrr}) and no imminent macro or news vetoes.`
+      : `Setup challenged with ${objections.length} substantive risk objections. Review RRR (${rrr}) and macro alignment.`;
 
     assertNoBannedWording(responseText);
 
@@ -187,38 +179,38 @@ export class AiService {
     };
   }
 
-  /**
-   * Signal Explainer:
-   * Structured breakdown of signal evidence groups, hash integrity, and vetoes.
-   */
   explainSignal(signal) {
     if (!signal) throw new Error('Signal object is required');
 
-    const breakdown = {
-      signalId: signal.id || 'sig-unknown',
+    const reasons = signal.reasons || signal.evidence || [];
+    const contradictions = signal.contradictions || [];
+    const embargo = this.calendarService ? this.calendarService.checkEmbargo(Date.now(), 'USD') : { active: false };
+    const verifiedChecks = [];
+
+    if (!embargo.active) verifiedChecks.push('ECONOMIC_CALENDAR_CLEAR');
+    if (signal.dataHealth === undefined || signal.dataHealth >= 60) verifiedChecks.push('DATA_HEALTH_HEALTHY');
+    if (!signal.risks?.some(r => String(r).includes('HTF_CONFLICT'))) verifiedChecks.push('HTF_ALIGNED');
+    if (!signal.risks?.some(r => String(r).includes('EXCESSIVE_SPREAD'))) verifiedChecks.push('SPREAD_WITHIN_LIMIT');
+
+    const hash = signal.eventHash || signal.hash || null;
+    const explanation = `Signal ${signal.id || signal.symbol || ''} (${signal.state || 'ANALYZED'}) scored ${signal.score ?? 0}/100 (${signal.direction || 'neutral'}) across ${reasons.length} supporting items and ${contradictions.length} contradictions.`;
+
+    assertNoBannedWording(explanation);
+
+    return {
+      signalId: signal.id || `${signal.symbol || 'SIG'}-${signal.seq || 0}`,
       symbol: signal.symbol,
       direction: signal.direction,
       confluenceScore: signal.score,
-      hash: signal.hash,
+      hash,
       previousHash: signal.previousHash,
-      evidenceSummary: signal.evidence || [],
-      vetoesVerified: [
-        'SPREAD_WITHIN_LIMIT',
-        'DATA_HEALTH_HEALTHY',
-        'ECONOMIC_CALENDAR_CLEAR',
-        'HTF_NOT_OPPOSING'
-      ],
-      explanation: `Signal ${signal.id || ''} confirmed with confluence score ${signal.score} across ${signal.evidence?.length || 0} independent evidence groups. PITView hash chaining verified.`
+      evidenceSummary: reasons,
+      contradictions,
+      vetoesVerified: verifiedChecks,
+      explanation
     };
-
-    assertNoBannedWording(breakdown.explanation);
-    return breakdown;
   }
 
-  /**
-   * Post-Mortem Interviewer:
-   * Objectively reviews trade execution, 2x2 quadrant, and identifies mistakes.
-   */
   conductPostMortem(trade) {
     const isLoss = (trade.pnl || 0) < 0 || (trade.rMultiple || 0) < 0;
     const quadrant = trade.quality?.quadrant || (isLoss ? 'BAD_BEAT' : 'DESERVED_WIN');
@@ -226,7 +218,7 @@ export class AiService {
     const reflectionQuestions = [
       'Did price sweep your planned reference level before or after you entered?',
       'Did you execute strictly within the intended session killzone?',
-      'Was your stop loss placed beyond structural invalidation rather than arbitrary pip distance?'
+      'Was your stop loss placed beyond structural invalidation rather than arbitrary distance?'
     ];
 
     if (trade.slMoved) {
@@ -242,11 +234,11 @@ export class AiService {
       rMultiple: trade.rMultiple || 0,
       mistakesTagged: trade.mistakes || [],
       reflectionQuestions,
-      coachingNote: quadrant === 'BAD_BEAT' ?
-        'Good process followed. This loss is acceptable variance / cost of doing business. Maintain discipline.' :
-        (quadrant === 'LUCKY_WIN' ?
-          'Trade was profitable despite execution lapses. Beware bad habit reinforcement.' :
-          'Review mistake taxonomy and adherence to mechanical entry criteria.')
+      coachingNote: quadrant === 'BAD_BEAT'
+        ? 'Good process followed. This loss is acceptable variance within statistical expectations.'
+        : (quadrant === 'LUCKY_WIN'
+          ? 'Trade was profitable despite execution lapses. Review plan adherence.'
+          : 'Review mistake taxonomy and mechanical entry criteria.')
     };
 
     assertNoBannedWording(analysis.coachingNote);
@@ -254,39 +246,68 @@ export class AiService {
   }
 
   /**
-   * Conversational Assistant with tool grounding & numeric verification.
+   * Intent-aware Conversational Assistant invoking grounded live tools & numeric verification.
    */
-  chat({ message, symbol = 'BTCUSDT' }) {
+  chat({ message = '', symbol = 'BTCUSDT' }) {
     assertNoBannedWording(message);
+    const q = String(message).toLowerCase();
 
-    const state = this.getMarketState(symbol);
-    const journal = this.getTradeJournal(symbol);
+    const state = this.getMarketState(symbol, '5m');
     const liveAnalysis = this.db?.getAnalysis(symbol, '5m') || this.db?.getAnalysis(symbol, '1m') || null;
-    const score = liveAnalysis?.signal?.score ?? 0;
-    const rsi = liveAnalysis?.indicators?.rsi14 ?? 50;
-    const atr = liveAnalysis?.indicators?.atr14 ?? 0;
-    const trend = liveAnalysis?.structure?.trend || 'RANGING';
-    const sigState = liveAnalysis?.signal?.state || 'NO_TRADE';
-    const plan = liveAnalysis?.signal?.tradePlan;
-
+    const journal = this.getTradeJournal(null);
     const groundTruth = [
       state.price,
-      journal.winRate,
       journal.totalTrades,
-      score,
-      rsi,
-      atr
+      journal.winRate,
+      journal.totalPnl
     ];
-    if (plan) {
-      groundTruth.push(plan.entry, plan.stopLoss, plan.takeProfit, plan.targetR);
+
+    const parts = [];
+
+    if (q.includes('journal') || q.includes('win') || q.includes('mistake') || q.includes('pnl')) {
+      parts.push(`Journal overview: ${journal.totalTrades} closed trades, win rate ${journal.winRate}%, net PnL $${journal.totalPnl}.`);
     }
 
-    const planSummary = plan
-      ? ` Plan benchmarks (${plan.side}): entry ${plan.entry}, SL ${plan.stopLoss}, TP ${plan.takeProfit} (${plan.targetR}R).`
-      : '';
+    if (q.includes('macro') || q.includes('yield') || q.includes('dxy') || q.includes('gold') || symbol === 'XAUUSD') {
+      const macro = this.getMacroDashboard(symbol);
+      if (macro?.macroRegime) {
+        groundTruth.push(macro.keyDrivers?.realYield10Y?.current, macro.keyDrivers?.dollarIndexDxy?.current, macro.keyDrivers?.goldSilverRatio?.ratio);
+        parts.push(`Macro regime for ${symbol}: ${macro.macroRegime.regime} (${macro.macroRegime.bias}). 10Y Real Yield: ${macro.keyDrivers?.realYield10Y?.current ?? 'N/A'}%, DXY: ${macro.keyDrivers?.dollarIndexDxy?.current ?? 'N/A'}, Gold/Silver Ratio: ${macro.keyDrivers?.goldSilverRatio?.ratio ?? 'N/A'}.`);
+      }
+    }
 
-    const reply = `Analysis context for ${symbol}: current price is ${state.price}, trend ${trend}, RSI ${rsi}, ATR ${atr}, signal state ${sigState} (confluence score ${score}).${planSummary} Historical journal reflects ${journal.totalTrades} recorded trades with a win rate of ${journal.winRate}%. NO TRADE remains default whenever hard vetoes or weak confluence persist.`;
+    if (q.includes('edge') || q.includes('backtest') || q.includes('concept') || q.includes('study')) {
+      const study = this.runConceptStudy('BREAKOUT', symbol, '5m');
+      if (study && study.n > 0) {
+        groundTruth.push(study.n, study.successRateOneR, study.meanForward5BarATR, study.pValue);
+        parts.push(`Concept Edge (${symbol} 5m, n=${study.n}): +1R Rate ${study.successRateOneR}%, Fwd 5-bar Mean ${study.meanForward5BarATR} ATR (p=${study.pValue}). ${study.conclusion}`);
+      } else {
+        parts.push(`Concept Edge (${symbol}): ${study?.conclusion || 'waiting for 40+ closed bars before running statistical event study.'}`);
+      }
+    }
 
+    if (parts.length === 0 || q.includes('setup') || q.includes('signal') || q.includes('trend') || q.includes('support') || q.includes('resistance') || q.includes('price')) {
+      const score = liveAnalysis?.signal?.score ?? 0;
+      const rsi = liveAnalysis?.indicators?.rsi14 ?? 50;
+      const atr = liveAnalysis?.indicators?.atr14 ?? 0;
+      const trend = liveAnalysis?.structure?.trend || 'RANGE';
+      const sigState = liveAnalysis?.signal?.state || 'NO_TRADE';
+      const sup = liveAnalysis?.structure?.nearestSupport?.level ?? null;
+      const res = liveAnalysis?.structure?.nearestResistance?.level ?? null;
+      const plan = liveAnalysis?.signal?.tradePlan;
+
+      groundTruth.push(score, rsi, atr, sup, res);
+      if (plan) groundTruth.push(plan.entry, plan.stopLoss, plan.takeProfit, plan.targetR);
+
+      const srText = (sup || res) ? ` Support: ${sup ?? 'N/A'}, Resistance: ${res ?? 'N/A'}.` : '';
+      const planText = plan
+        ? ` Actionable Plan (${plan.side}): Entry ${plan.entry}, SL ${plan.stopLoss}, TP ${plan.takeProfit} (${plan.targetR}R).`
+        : ' No active setup plan while signal remains non-actionable.';
+
+      parts.unshift(`${symbol} (${liveAnalysis?.dataMode || 'OFFLINE'}): Price ${state.price ?? 'N/A'}, Trend ${trend}, RSI ${rsi}, ATR ${atr}, Signal ${sigState} (confluence score ${score}).${srText}${planText}`);
+    }
+
+    const reply = parts.join(' ');
     assertNoBannedWording(reply);
     const verification = this.verifyNumericGrounding(reply, groundTruth);
 

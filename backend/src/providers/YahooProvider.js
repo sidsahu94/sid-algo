@@ -1,15 +1,18 @@
 /**
  * Yahoo Finance Live & Historical Market Data Provider
- * Applies resilient query2 -> query1 failover from day-trader-skill for Equities, ETFs, FX, and Gold.
+ * Applies resilient query2 -> query1 failover with adaptive 429 backoff,
+ * real regularMarketTime timestamps, dynamic subscriptions, and collision-safe LRU caching.
  */
 
 import { MarketDataProvider } from './MarketDataProvider.js';
+import { TIMEFRAME_MS } from '@trading-platform/shared';
 
 const UA = 'Mozilla/5.0 (compatible; trading-platform/2.0; day-trader-skill)';
 const HOSTS = ['https://query2.finance.yahoo.com', 'https://query1.finance.yahoo.com'];
 
 const SYMBOL_MAP = {
   XAUUSD: 'GC=F',
+  XAGUSD: 'SI=F',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
@@ -17,7 +20,9 @@ const SYMBOL_MAP = {
   USDCAD: 'USDCAD=X',
   SPX500: '^GSPC',
   NAS100: '^IXIC',
-  DXY: 'DX-Y.NYB'
+  DXY: 'DX-Y.NYB',
+  US10Y: '^TNX',
+  VIX: '^VIX'
 };
 
 const REVERSE_MAP = Object.fromEntries(
@@ -35,17 +40,23 @@ const TIMEFRAME_PARAMS = {
   '1W': { interval: '1wk', range: '3y', stepMs: 604800000 }
 };
 
+const MAX_CACHE_ENTRIES = 200;
+
 export class YahooProvider extends MarketDataProvider {
   constructor() {
-    super('yahoo-finance', 'Yahoo Finance Live & Delayed Equities/FX/Metals');
+    super('yahoo-finance', 'Yahoo Finance Equities/FX/Metals');
     this.subscribers = new Set();
     this.pollTimer = null;
-    this.subscribedSymbols = [];
+    this.isPolling = false;
+    this.subscribedSymbols = new Set();
+    this.lastQuoteBySym = new Map();
     this.cache = new Map();
+    this.backoffUntil = 0;
+    this.backoffMs = 8000;
   }
 
   toYahooSymbol(symbol) {
-    const clean = symbol.toUpperCase().trim();
+    const clean = String(symbol || '').toUpperCase().trim();
     if (SYMBOL_MAP[clean]) return SYMBOL_MAP[clean];
     if (clean.endsWith('USDT')) return `${clean.slice(0, -4)}-USD`;
     return clean.replace('.', '-');
@@ -62,10 +73,10 @@ export class YahooProvider extends MarketDataProvider {
       id: this.id,
       assetClasses: ['EQUITY', 'ETF', 'FOREX', 'COMMODITY_METALS'],
       timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
-      realtime: true,
+      realtime: false,
       delayMinutes: 0,
       volumeType: 'real',
-      hasBidAsk: true,
+      hasBidAsk: false,
       hasTrades: false,
       streaming: 'poll',
       maxHistoryBars: 2000,
@@ -75,6 +86,10 @@ export class YahooProvider extends MarketDataProvider {
   }
 
   async _fetchJson(path) {
+    if (Date.now() < this.backoffUntil) {
+      throw new Error('Yahoo rate-limit cooldown active');
+    }
+
     let lastErr = null;
     for (const host of HOSTS) {
       try {
@@ -82,10 +97,17 @@ export class YahooProvider extends MarketDataProvider {
           headers: { 'User-Agent': UA, Accept: 'application/json' },
           signal: AbortSignal.timeout(6000)
         });
-        if (res.status === 429 || res.status >= 500) {
+        if (res.status === 429) {
+          this.backoffMs = Math.min(60000, this.backoffMs * 2);
+          this.backoffUntil = Date.now() + this.backoffMs;
+          lastErr = new Error('HTTP 429 rate limited');
+          continue;
+        }
+        if (!res.ok) {
           lastErr = new Error(`HTTP ${res.status}`);
           continue;
         }
+        this.backoffMs = 8000; // reset backoff on clean success
         return await res.json();
       } catch (err) {
         lastErr = err;
@@ -104,19 +126,18 @@ export class YahooProvider extends MarketDataProvider {
     }
   }
 
-  /**
-   * Fetches full chart historical candles for any timeframe, including optional 60d/5m Time Machine fetch.
-   */
   async getHistoricalCandles({ symbol, timeframe = '1m', limit = 200, customRange = null }) {
-    const ySym = this.toYahooSymbol(symbol);
+    const canon = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const ySym = this.toYahooSymbol(canon);
     const params = TIMEFRAME_PARAMS[timeframe] || TIMEFRAME_PARAMS['5m'];
     const range = customRange || params.range;
-    const interval = customRange === '60d' ? '5m' : params.interval;
-    const cacheKey = `${ySym}:${timeframe}:${range}:${interval}`;
+    // Do not break 4H aggregation by downgrading customRange=60d to 5m without handling
+    const interval = (customRange === '60d' && timeframe !== '4H') ? '5m' : params.interval;
+    const cacheKey = `${canon}:${ySym}:${timeframe}:${range}:${interval}`;
 
     const cached = this.cache.get(cacheKey);
     if (cached && Date.now() - cached.fetchedAt < 15000) {
-      return cached.bars.slice(-limit);
+      return cached.bars.slice(-limit).map(b => ({ ...b, symbol: canon }));
     }
 
     try {
@@ -133,6 +154,10 @@ export class YahooProvider extends MarketDataProvider {
       const lows = quote.low || [];
       const closes = quote.close || [];
       const volumes = quote.volume || [];
+      const now = Date.now();
+
+      const delayMinutes = Number(meta.exchangeDataDelayedBy || 0);
+      const rawStepMs = interval === '60m' ? 3600000 : (TIMEFRAME_MS[timeframe] || params.stepMs);
 
       const rawBars = [];
       for (let i = 0; i < timestamps.length; i++) {
@@ -144,28 +169,35 @@ export class YahooProvider extends MarketDataProvider {
         if (tsSec == null || o == null || h == null || l == null || c == null) continue;
 
         const tsMs = tsSec * 1000;
+        const closeTime = tsMs + rawStepMs;
         rawBars.push({
-          symbol: symbol.toUpperCase(),
+          symbol: canon,
           yahooSymbol: ySym,
           timeframe: timeframe === '4H' ? '1H' : timeframe,
           timestamp: tsMs,
-          closeTime: tsMs + (interval === '60m' ? 3600000 : params.stepMs),
+          closeTime,
           open: Number(o),
           high: Number(h),
           low: Number(l),
           close: Number(c),
           volume: Number(volumes[i] || 0),
-          tickCount: 50,
+          tickCount: 0,
           feed: this.id,
           priceSide: 'last',
           volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
-          exchangeDelayMinutes: Number(meta.exchangeDataDelayedBy || 0),
-          state: i === timestamps.length - 1 ? 'FORMING' : 'CLOSED',
+          exchangeDelayMinutes: delayMinutes,
+          dataMode: delayMinutes > 0 ? 'DELAYED' : 'LIVE',
+          state: closeTime > now ? 'FORMING' : 'CLOSED',
           isSynthetic: false
         });
       }
 
-      const finalBars = timeframe === '4H' ? this._aggregate4H(rawBars, symbol.toUpperCase()) : rawBars;
+      const finalBars = timeframe === '4H' ? this._aggregate4H(rawBars, canon, now) : rawBars;
+
+      if (this.cache.size >= MAX_CACHE_ENTRIES) {
+        const oldestKey = this.cache.keys().next().value;
+        this.cache.delete(oldestKey);
+      }
       this.cache.set(cacheKey, { fetchedAt: Date.now(), bars: finalBars });
       return finalBars.slice(-limit);
     } catch (err) {
@@ -174,14 +206,17 @@ export class YahooProvider extends MarketDataProvider {
     }
   }
 
-  _aggregate4H(bars1h, symbol) {
+  _aggregate4H(bars1h, symbol, now = Date.now()) {
     const out = [];
     let bucket = null;
     const fourH = 14400000;
     for (const b of bars1h) {
       const bucketTs = Math.floor(b.timestamp / fourH) * fourH;
       if (!bucket || bucket.timestamp !== bucketTs) {
-        if (bucket) out.push(bucket);
+        if (bucket) {
+          bucket.state = bucket.closeTime > now ? 'FORMING' : 'CLOSED';
+          out.push(bucket);
+        }
         bucket = {
           ...b,
           symbol,
@@ -194,16 +229,15 @@ export class YahooProvider extends MarketDataProvider {
         bucket.low = Math.min(bucket.low, b.low);
         bucket.close = b.close;
         bucket.volume += b.volume;
-        bucket.state = b.state;
       }
     }
-    if (bucket) out.push(bucket);
+    if (bucket) {
+      bucket.state = bucket.closeTime > now ? 'FORMING' : 'CLOSED';
+      out.push(bucket);
+    }
     return out;
   }
 
-  /**
-   * Fetches up to 20 symbols in a single fast HTTP request via Yahoo spark endpoint.
-   */
   async getSparkQuotes(symbols) {
     if (!symbols || symbols.length === 0) return {};
     const out = {};
@@ -225,8 +259,10 @@ export class YahooProvider extends MarketDataProvider {
           const canon = batch.find(b => this.toYahooSymbol(b) === item.symbol) || this.toCanonicalSymbol(item.symbol);
           const changePct = prevClose > 0 ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : 0;
 
-          const closes = res?.indicators?.quote?.[0]?.close || [];
-          const timestamps = res?.timestamp || [];
+          const marketTs = Number(meta.regularMarketTime) > 0
+            ? Number(meta.regularMarketTime) * 1000
+            : Date.now();
+
           out[canon] = {
             symbol: canon,
             yahooSymbol: item.symbol,
@@ -235,45 +271,77 @@ export class YahooProvider extends MarketDataProvider {
             changePct,
             volume: Number(meta.regularMarketVolume || 0),
             delayMinutes: Number(meta.exchangeDataDelayedBy || 0),
-            timestamp: (Number(meta.regularMarketTime) || Math.floor(Date.now() / 1000)) * 1000,
-            closes,
-            timestamps,
+            marketState: meta.marketState || null,
+            timestamp: marketTs,
+            closes: res?.indicators?.quote?.[0]?.close || [],
+            timestamps: res?.timestamp || [],
             shortName: meta.shortName || meta.symbol
           };
         }
       } catch (err) {
-        console.warn('[YahooProvider] Spark batch error:', err.message);
+        console.warn('[YahooProvider] Spark batch notice:', err.message);
       }
     }
     return out;
   }
 
+  subscribeSymbols(symbols = []) {
+    for (const s of symbols) {
+      const clean = String(s || '').toUpperCase().replace(/[/_-]/g, '');
+      if (clean) this.subscribedSymbols.add(clean);
+    }
+  }
+
+  unsubscribeSymbols(symbols = []) {
+    for (const s of symbols) {
+      const clean = String(s || '').toUpperCase().replace(/[/_-]/g, '');
+      this.subscribedSymbols.delete(clean);
+      this.lastQuoteBySym.delete(clean);
+    }
+  }
+
   subscribe({ symbols = ['XAUUSD', 'EURUSD', 'TSLA', 'NVDA', 'AAPL', 'SPY'], onData, pollIntervalMs = 8000 }) {
     this.subscribers.add(onData);
-    this.subscribedSymbols = [...new Set([...this.subscribedSymbols, ...symbols])];
+    this.subscribeSymbols(symbols);
 
     const pollOnce = async () => {
-      if (this.subscribedSymbols.length === 0) return;
-      const quotes = await this.getSparkQuotes(this.subscribedSymbols);
-      const now = Date.now();
-      for (const [sym, q] of Object.entries(quotes)) {
-        if (!Number.isFinite(q.price) || q.price <= 0) continue;
-        const event = {
-          type: 'tick',
-          symbol: sym,
-          price: q.price,
-          bid: q.price,
-          ask: q.price,
-          prevClose: q.prevClose,
-          changePct: q.changePct,
-          volume: q.volume,
-          timestamp: now,
-          observedAt: q.timestamp,
-          feed: this.id,
-          dataMode: q.delayMinutes > 0 ? 'DELAYED' : 'LIVE',
-          isSynthetic: false
-        };
-        for (const sub of this.subscribers) sub(event);
+      if (this.isPolling || this.subscribedSymbols.size === 0 || Date.now() < this.backoffUntil) return;
+      this.isPolling = true;
+      try {
+        const list = Array.from(this.subscribedSymbols);
+        const quotes = await this.getSparkQuotes(list);
+        for (const [sym, q] of Object.entries(quotes)) {
+          if (!Number.isFinite(q.price) || q.price <= 0) continue;
+
+          // Do NOT fabricate flat weekend/closed-market ticks: emit only when quote timestamp or price changed
+          const prev = this.lastQuoteBySym.get(sym);
+          if (prev && prev.ts === q.timestamp && prev.price === q.price) {
+            continue;
+          }
+          this.lastQuoteBySym.set(sym, { ts: q.timestamp, price: q.price });
+
+          const event = {
+            type: 'tick',
+            symbol: sym,
+            price: q.price,
+            bid: undefined,
+            ask: undefined,
+            prevClose: q.prevClose,
+            changePct: q.changePct,
+            volume: q.volume,
+            timestamp: q.timestamp, // True exchange regularMarketTime
+            ingestedAt: Date.now(),
+            feed: this.id,
+            priceSide: 'last',
+            dataMode: q.delayMinutes > 0 ? 'DELAYED' : 'LIVE',
+            isSynthetic: false
+          };
+          for (const sub of this.subscribers) {
+            try { sub(event); } catch (e) { console.warn('[YahooProvider] subscriber error:', e.message); }
+          }
+        }
+      } finally {
+        this.isPolling = false;
       }
     };
 
@@ -283,6 +351,7 @@ export class YahooProvider extends MarketDataProvider {
       this.pollTimer = setInterval(() => {
         pollOnce().catch(() => {});
       }, pollIntervalMs);
+      this.pollTimer.unref?.();
     }
 
     return () => {

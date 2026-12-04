@@ -1,34 +1,116 @@
 /**
  * Pre-Trade Risk Firewall & Budget Sizing Service
- * Ported faithfully from day-trader-skill/trader-budget & trader-risk.
- * Enforces hard limits and signs every passing order ticket with a deterministic SHA-256 fingerprint.
+ * Enforces validated risk rules, USD quote-currency normalization (USDJPY etc.),
+ * strict numeric validation, economic blackout blocking, US equity trading-window & PDT guards,
+ * and SHA-256 fingerprint tickets.
  */
 
 import crypto from 'node:crypto';
 import { getSymbolSpec } from '@trading-platform/shared';
 
+const ALLOWED_CONFIG_SCHEMA = {
+  budget: { type: 'number', min: 100, max: 100000000 },
+  cash_buffer_pct: { type: 'number', min: 0, max: 90 },
+  max_position_pct: { type: 'number', min: 1, max: 100 },
+  max_order_usd: { type: 'number', min: 10, max: 10000000 },
+  min_order_usd: { type: 'number', min: 1, max: 10000 },
+  max_loss_per_trade_usd: { type: 'number', min: 1, max: 100000 },
+  max_daily_loss_usd: { type: 'number', min: 5, max: 500000 },
+  max_trades_per_day: { type: 'number', min: 1, max: 200 },
+  max_orders_per_day: { type: 'number', min: 1, max: 500 },
+  min_reward_risk: { type: 'number', min: 0.5, max: 20 },
+  require_stop: { type: 'boolean' },
+  allow_short: { type: 'boolean' },
+  enforce_equity_window: { type: 'boolean' },
+  pdt_guard: { type: 'boolean' },
+  no_entries_before: { type: 'time' },
+  no_entries_after: { type: 'time' },
+  flat_by: { type: 'time' },
+  blocked: { type: 'stringArray' }
+};
+
+function getNewYorkHHMM(ts = Date.now()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/New_York',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).formatToParts(new Date(ts));
+    const h = parts.find(p => p.type === 'hour')?.value || '00';
+    const m = parts.find(p => p.type === 'minute')?.value || '00';
+    return `${h}:${m}`;
+  } catch {
+    return '12:00';
+  }
+}
+
+export function getQuoteToUsdRate(spec, price, db = null) {
+  if (!spec || !spec.quoteCurrency || ['USD', 'USDT', 'USDC'].includes(spec.quoteCurrency)) {
+    return 1.0;
+  }
+  if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
+    return 1 / price;
+  }
+  const cross = db?.getLatestTick?.(`${spec.quoteCurrency}USD`);
+  if (cross?.price > 0) return cross.price;
+  return 1.0;
+}
+
 export class RiskFirewallService {
   constructor({ db, calendarService }) {
     this.db = db;
     this.calendarService = calendarService;
-    this.verdicts = new Map(); // fingerprint -> verdict record
+    this.verdicts = new Map();
   }
 
   getConfig() {
     return this.db.riskConfig;
   }
 
-  updateConfig(updates) {
+  updateConfig(updates = {}) {
+    if (!updates || typeof updates !== 'object' || Array.isArray(updates)) {
+      throw new Error('Invalid risk configuration payload');
+    }
+
+    const sanitized = {};
+    for (const [key, spec] of Object.entries(ALLOWED_CONFIG_SCHEMA)) {
+      if (updates[key] === undefined) continue;
+      const val = updates[key];
+
+      if (spec.type === 'number') {
+        const num = Number(val);
+        if (!Number.isFinite(num) || num < spec.min || num > spec.max) {
+          throw new Error(`Invalid ${key}: must be between ${spec.min} and ${spec.max}`);
+        }
+        sanitized[key] = num;
+      } else if (spec.type === 'boolean') {
+        if (typeof val !== 'boolean') {
+          throw new Error(`Invalid ${key}: must be boolean`);
+        }
+        sanitized[key] = val;
+      } else if (spec.type === 'time') {
+        if (typeof val !== 'string' || !/^\d{2}:\d{2}$/.test(val)) {
+          throw new Error(`Invalid ${key}: must match HH:MM format`);
+        }
+        sanitized[key] = val;
+      } else if (spec.type === 'stringArray') {
+        if (!Array.isArray(val)) {
+          throw new Error(`Invalid ${key}: must be array of ticker strings`);
+        }
+        sanitized[key] = val.slice(0, 100).map(s => String(s).toUpperCase().trim()).filter(Boolean);
+      }
+    }
+
     this.db.riskConfig = {
       ...this.db.riskConfig,
-      ...updates
+      ...sanitized
     };
+    this.db.recordAudit?.('RiskFirewall', 'CONFIG_UPDATED', sanitized);
+    this.db._scheduleSnapshotSave?.();
     return this.db.riskConfig;
   }
 
-  /**
-   * Computes deterministic SHA-256 fingerprint matching an exact order payload.
-   */
   static fingerprint(order) {
     const core = {
       symbol: order.symbol,
@@ -42,64 +124,64 @@ export class RiskFirewallService {
     return crypto.createHash('sha256').update(JSON.stringify(core)).digest('hex').slice(0, 16);
   }
 
-  /**
-   * Conservative position sizer (minimum across 4 risk/budget caps):
-   * 1. Max Loss Cap: max_loss_per_trade_usd / riskPerUnit
-   * 2. Position Cap: (budget * max_position_pct / 100) / effectiveEntry
-   * 3. Order Cap: max_order_usd / effectiveEntry
-   * 4. Available Cash Cap: (cash - budget * cash_buffer_pct / 100) / effectiveEntry
-   */
   sizeOrder({ symbol, side = 'BUY', entry, stopLoss, takeProfit, freshPrice = null }) {
-    const sym = symbol.toUpperCase();
+    if (!symbol || typeof symbol !== 'string') {
+      return { valid: false, reason: 'Symbol is required' };
+    }
+    const numEntry = Number(entry);
+    const numStop = Number(stopLoss);
+    const numTp = takeProfit != null && takeProfit !== '' ? Number(takeProfit) : null;
+    if (!Number.isFinite(numEntry) || numEntry <= 0 || !Number.isFinite(numStop) || numStop <= 0) {
+      return { valid: false, qty: 0, reason: 'Entry and stopLoss must be finite positive numbers' };
+    }
+
+    const sym = symbol.toUpperCase().trim();
     const spec = getSymbolSpec(sym);
     const cfg = this.getConfig();
     const acct = this.db.paperAccount;
     const isLong = side.toUpperCase() === 'BUY';
 
-    // Slippage protection: use higher entry for longs when market price ran up above plan
-    const effEntry = (freshPrice && isLong && freshPrice > entry) ? freshPrice
-      : (freshPrice && !isLong && freshPrice < entry) ? freshPrice
-      : entry;
+    const effEntry = (Number.isFinite(freshPrice) && freshPrice > 0 && isLong && freshPrice > numEntry) ? freshPrice
+      : (Number.isFinite(freshPrice) && freshPrice > 0 && !isLong && freshPrice < numEntry) ? freshPrice
+      : numEntry;
 
-    const unitRisk = isLong ? (effEntry - stopLoss) : (stopLoss - effEntry);
-    if (unitRisk <= 0) {
+    const unitRisk = isLong ? (effEntry - numStop) : (numStop - effEntry);
+    if (!Number.isFinite(unitRisk) || unitRisk <= 0) {
       return {
         valid: false,
+        qty: 0,
         reason: 'Stop loss must leave positive distance from entry'
       };
     }
 
-    const perUnitNotional = effEntry * spec.contractSize;
-    const riskPerLotOrShare = unitRisk * spec.contractSize;
+    const usdPerQuote = getQuoteToUsdRate(spec, effEntry, this.db);
+    const perUnitNotional = effEntry * spec.contractSize * usdPerQuote;
+    const riskPerLotOrShare = unitRisk * spec.contractSize * usdPerQuote;
 
-    // Cap 1: max loss
     const capLoss = cfg.max_loss_per_trade_usd / riskPerLotOrShare;
-    // Cap 2: position %
     const capPos = ((cfg.budget * (cfg.max_position_pct / 100)) / perUnitNotional) * spec.defaultLeverage;
-    // Cap 3: max order notional
     const capMaxOrder = (cfg.max_order_usd / perUnitNotional) * spec.defaultLeverage;
-    // Cap 4: available cash after reserve buffer
     const cashBuffer = cfg.budget * (cfg.cash_buffer_pct / 100);
     const spendableCash = Math.max(0, acct.cash - cashBuffer);
     const capCash = (spendableCash / perUnitNotional) * spec.defaultLeverage;
 
     const rawQty = Math.min(capLoss, capPos, capMaxOrder, capCash);
-    const qty = Math.floor(rawQty / spec.lotStep) * spec.lotStep;
-    const roundedQty = Number(qty.toFixed(4));
+    const qty = Math.floor((rawQty / spec.lotStep) + 1e-9) * spec.lotStep;
+    const roundedQty = Number(qty.toFixed(6));
 
-    if (roundedQty < spec.minLot) {
+    if (!Number.isFinite(roundedQty) || roundedQty < spec.minLot) {
       return {
         valid: false,
         qty: 0,
-        reason: `Computed size (${roundedQty}) below minimum lot (${spec.minLot}); risk distance $${unitRisk.toFixed(2)} exceeds max $${cfg.max_loss_per_trade_usd} loss or cash budget.`
+        reason: `Computed size (${roundedQty || 0}) below minimum lot (${spec.minLot}); risk per lot $${(spec.minLot * riskPerLotOrShare).toFixed(2)} exceeds cap.`
       };
     }
 
     const notional = Number((roundedQty * perUnitNotional).toFixed(2));
     const maxLossUsd = Number((roundedQty * riskPerLotOrShare).toFixed(2));
-    const rewardDist = takeProfit ? Math.abs(takeProfit - effEntry) : unitRisk * 2;
+    const rewardDist = Number.isFinite(numTp) && numTp > 0 ? Math.abs(numTp - effEntry) : unitRisk * 2;
     const rrr = Number((rewardDist / unitRisk).toFixed(2));
-    const targetProfitUsd = Number((roundedQty * rewardDist * spec.contractSize).toFixed(2));
+    const targetProfitUsd = Number((roundedQty * rewardDist * spec.contractSize * usdPerQuote).toFixed(2));
 
     let limitingFactor = 'MAX_LOSS_PER_TRADE';
     if (rawQty === capCash) limitingFactor = 'CASH_BUFFER';
@@ -111,8 +193,8 @@ export class RiskFirewallService {
       symbol: sym,
       side: isLong ? 'BUY' : 'SELL',
       entry: Number(effEntry.toFixed(spec.pricePrecision)),
-      stopLoss: Number(stopLoss.toFixed(spec.pricePrecision)),
-      takeProfit: takeProfit ? Number(takeProfit.toFixed(spec.pricePrecision)) : null,
+      stopLoss: Number(numStop.toFixed(spec.pricePrecision)),
+      takeProfit: Number.isFinite(numTp) && numTp > 0 ? Number(numTp.toFixed(spec.pricePrecision)) : null,
       qty: roundedQty,
       notional,
       maxLossUsd,
@@ -122,26 +204,31 @@ export class RiskFirewallService {
     };
   }
 
-  /**
-   * Evaluates an order against all pre-trade risk gates. Returns PASS or BLOCK with explicit reasons.
-   */
-  checkOrder(order) {
+  checkOrder(order = {}) {
+    this.db.rolloverPaperDayIfNeeded?.();
+
     const cfg = this.getConfig();
     const acct = this.db.paperAccount;
-    const spec = getSymbolSpec(order.symbol || '');
+    const sym = (order.symbol || '').toUpperCase().trim();
+    const spec = getSymbolSpec(sym);
     const reasons = [];
     const warnings = [];
 
-    const sym = (order.symbol || '').toUpperCase().trim();
     const side = (order.side || '').toUpperCase();
     const qty = Number(order.qty);
     const entry = Number(order.entryPrice || order.limitPrice);
-    const stopLoss = order.stopLoss != null ? Number(order.stopLoss) : null;
-    const takeProfit = order.takeProfit != null ? Number(order.takeProfit) : null;
+    const stopLoss = order.stopLoss != null && order.stopLoss !== '' ? Number(order.stopLoss) : null;
+    const takeProfit = order.takeProfit != null && order.takeProfit !== '' ? Number(order.takeProfit) : null;
 
-    // Gate 1: Format
-    if (!sym || !['BUY', 'SELL'].includes(side) || !(qty > 0) || !(entry > 0)) {
-      reasons.push('format: Missing valid symbol, side (BUY/SELL), positive qty, or positive entryPrice.');
+    // Gate 1: Strict Finite Format
+    if (!sym || !['BUY', 'SELL'].includes(side) || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(entry) || entry <= 0) {
+      reasons.push('format: Missing valid symbol, side (BUY/SELL), finite positive qty, or entryPrice.');
+    }
+
+    // Reject synthetic data feeds when checking live/real execution modes unless test explicitly passes synthetic
+    const latestTick = this.db.getLatestTick?.(sym);
+    if (latestTick?.isSynthetic && process.env.NODE_ENV === 'production') {
+      reasons.push(`data: ${sym} latest tick is SYNTHETIC and blocked from execution.`);
     }
 
     // Gate 2: Blocked Ticker List
@@ -155,17 +242,17 @@ export class RiskFirewallService {
       reasons.push('short: Short selling is disabled in risk config.');
     }
 
-    // Gate 4: Order Size Notional ($ min / $ max)
-    const notional = qty * entry * spec.contractSize;
+    // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer
+    const usdPerQuote = getQuoteToUsdRate(spec, entry, this.db);
+    const notional = Number.isFinite(qty * entry) ? qty * entry * spec.contractSize * usdPerQuote : 0;
     const marginNeeded = notional / spec.defaultLeverage;
-    if (notional < cfg.min_order_usd) {
+    if (notional > 0 && notional < cfg.min_order_usd) {
       reasons.push(`size: Order notional $${notional.toFixed(2)} below minimum $${cfg.min_order_usd}.`);
     }
     if (marginNeeded > cfg.max_order_usd) {
       reasons.push(`size: Capital deployed $${marginNeeded.toFixed(2)} exceeds max_order_usd ($${cfg.max_order_usd}).`);
     }
 
-    // Gate 5: Cash Reserve Buffer & Max Position %
     const cashBuffer = cfg.budget * (cfg.cash_buffer_pct / 100);
     if ((acct.cash - marginNeeded) < cashBuffer) {
       reasons.push(`cash: Order leaves cash below ${cfg.cash_buffer_pct}% reserve buffer ($${cashBuffer.toFixed(0)}).`);
@@ -175,7 +262,7 @@ export class RiskFirewallService {
       reasons.push(`position: Deployed value $${marginNeeded.toFixed(2)} exceeds max_position_pct (${cfg.max_position_pct}%).`);
     }
 
-    // Gate 6: Duplicate Position Guard
+    // Gate 6: Duplicate Position Guard (same side)
     const alreadyOpenSameSide = acct.positions.some(p => p.symbol === sym && p.side === side);
     if (alreadyOpenSameSide) {
       reasons.push(`duplicate: Open ${side} position already active on ${sym}.`);
@@ -191,7 +278,7 @@ export class RiskFirewallService {
 
     // Gate 9: Stop Loss Presence & Side Validity
     if (cfg.require_stop) {
-      if (!stopLoss || stopLoss <= 0) {
+      if (!Number.isFinite(stopLoss) || stopLoss <= 0) {
         reasons.push('stop: Mandatory stopLoss missing.');
       } else if (side === 'BUY' && stopLoss >= entry) {
         reasons.push(`stop: BUY stop (${stopLoss}) must be strictly below entry (${entry}).`);
@@ -202,9 +289,9 @@ export class RiskFirewallService {
 
     // Gate 10: Max Loss Per Trade USD & Daily Loss Lockout
     let riskUsd = 0;
-    if (stopLoss && entry > 0) {
+    if (Number.isFinite(stopLoss) && stopLoss > 0 && Number.isFinite(entry) && entry > 0 && Number.isFinite(qty)) {
       const stopDist = Math.abs(entry - stopLoss);
-      riskUsd = qty * stopDist * spec.contractSize;
+      riskUsd = qty * stopDist * spec.contractSize * usdPerQuote;
       if (riskUsd > cfg.max_loss_per_trade_usd) {
         reasons.push(`loss: Max stop loss $${riskUsd.toFixed(2)} exceeds max_loss_per_trade_usd ($${cfg.max_loss_per_trade_usd}).`);
       }
@@ -212,7 +299,8 @@ export class RiskFirewallService {
       const openPotentialLosses = acct.positions.reduce((acc, p) => {
         if (!p.stopLoss) return acc;
         const pSpec = getSymbolSpec(p.symbol);
-        return acc + (Math.abs(p.entryPrice - p.stopLoss) * p.qty * pSpec.contractSize);
+        const pQuote = getQuoteToUsdRate(pSpec, p.entryPrice, this.db);
+        return acc + (Math.abs(p.entryPrice - p.stopLoss) * p.qty * pSpec.contractSize * pQuote);
       }, 0);
       const realizedLossToday = acct.dailyRealizedPnl < 0 ? Math.abs(acct.dailyRealizedPnl) : 0;
       const projectedWorstDailyLoss = realizedLossToday + openPotentialLosses + riskUsd;
@@ -222,7 +310,7 @@ export class RiskFirewallService {
       }
 
       // Gate 11: Min Reward:Risk Ratio
-      if (takeProfit && stopDist > 0) {
+      if (Number.isFinite(takeProfit) && takeProfit > 0 && stopDist > 0) {
         const rewardDist = side === 'BUY' ? (takeProfit - entry) : (entry - takeProfit);
         const rrr = rewardDist / stopDist;
         if (rrr < cfg.min_reward_risk) {
@@ -231,13 +319,30 @@ export class RiskFirewallService {
       }
     }
 
-    // News Blackout Warning/Block
+    // Gate 12: Enforce US Equity Window & PDT Guard when toggled on
+    const isEquity = spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF';
+    if (isEquity && cfg.enforce_equity_window) {
+      const hhmm = getNewYorkHHMM();
+      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30')) {
+        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} ET; current ${hhmm} ET).`);
+      }
+    }
+    if (isEquity && cfg.pdt_guard && acct.cash < 25000 && acct.tradesToday >= 3) {
+      reasons.push('pdt_guard: Pattern Day Trader cap reached under $25,000 equity.');
+    }
+
+    // Gate 13: Economic Calendar RED Blackout Embargo (enforced as blocking reason, both base & quote currencies)
     if (this.calendarService && sym) {
-      const clean = sym.replace(/[^A-Z]/g, '');
-      const cur1 = clean.length >= 6 ? clean.slice(0, 3) : 'USD';
-      const embargo = this.calendarService.checkEmbargo(Date.now(), cur1);
-      if (embargo.active) {
-        warnings.push(`High-impact economic event blackout active (${embargo.event.event}).`);
+      const currencies = (spec.assetClass === 'FOREX' || spec.assetClass === 'COMMODITY_METALS')
+        ? [spec.baseCurrency || 'USD', spec.quoteCurrency || 'USD']
+        : ['USD'];
+      const now = Date.now();
+      for (const cur of currencies) {
+        const embargo = this.calendarService.checkEmbargo(now, cur);
+        if (embargo.active) {
+          reasons.push(`news_blackout: High-impact event embargo active (${embargo.event.event} • ${cur}).`);
+          break;
+        }
       }
     }
 
@@ -261,17 +366,28 @@ export class RiskFirewallService {
       riskUsd: Number(riskUsd.toFixed(2)),
       notional: Number(notional.toFixed(2)),
       marginRequired: Number(marginNeeded.toFixed(2)),
-      checkedAt: Date.now()
+      checkedAt: Date.now(),
+      expiresAt: Date.now() + 5 * 60 * 1000
     };
 
     if (passed) {
       this.verdicts.set(fp, record);
+      if (this.verdicts.size > 500) {
+        const oldest = this.verdicts.keys().next().value;
+        this.verdicts.delete(oldest);
+      }
     }
 
     return record;
   }
 
   getVerdictByFingerprint(fp) {
-    return this.verdicts.get(fp) || null;
+    const v = this.verdicts.get(fp);
+    if (!v) return null;
+    if (Date.now() > v.expiresAt) {
+      this.verdicts.delete(fp);
+      return null;
+    }
+    return v;
   }
 }

@@ -1,14 +1,8 @@
 /**
  * Volume Weighted Average Price (VWAP)
- * Computes anchored VWAP with standard deviation variance bands.
+ * Anchors cleanly on full YYYY-MM-DD UTC date string (not getUTCDate()) and avoids inventing fake volume.
  */
 
-/**
- * Calculates VWAP for a series of candles.
- * @param {Array<object>} candles
- * @param {boolean} [anchorDaily=true]
- * @returns {Array<{ vwap: number|null, upper1: number|null, lower1: number|null, upper2: number|null, lower2: number|null }>}
- */
 export function calculateVWAP(candles, anchorDaily = true) {
   if (!Array.isArray(candles) || candles.length === 0) return [];
 
@@ -16,30 +10,27 @@ export function calculateVWAP(candles, anchorDaily = true) {
   let cumTPV = 0;
   let cumVol = 0;
   let cumDevSq = 0;
-  let currentDay = -1;
+  let currentDayKey = '';
 
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
-    const date = new Date(c.timestamp);
-    const day = date.getUTCDate();
+    const dayKey = new Date(c.timestamp).toISOString().slice(0, 10);
 
-    // Reset accumulator on daily boundary
-    if (anchorDaily && day !== currentDay) {
+    if (anchorDaily && dayKey !== currentDayKey) {
       cumTPV = 0;
       cumVol = 0;
       cumDevSq = 0;
-      currentDay = day;
+      currentDayKey = dayKey;
     }
 
     const tp = (c.high + c.low + c.close) / 3;
-    const vol = c.volume > 0 ? c.volume : 1;
+    // If real volume is positive use it; otherwise fall back to unit weighting for equal-weight typical price average
+    const vol = Number(c.volume) > 0 ? Number(c.volume) : 1;
 
     cumTPV += tp * vol;
     cumVol += vol;
 
     const vwap = cumVol > 0 ? cumTPV / cumVol : tp;
-
-    // Variance
     const dev = tp - vwap;
     cumDevSq += dev * dev * vol;
     const stdDev = cumVol > 0 ? Math.sqrt(cumDevSq / cumVol) : 0;
@@ -58,31 +49,13 @@ export function calculateVWAP(candles, anchorDaily = true) {
 
 /**
  * High-level VWAP indicator with diagnostic metadata.
- * @param {Array<object>} candles
- * @returns {Array<object>}
  */
-export function vwapIndicator(candles, anchorDaily = true) {
-  if (!Array.isArray(candles)) return [];
-  const vwapSeries = calculateVWAP(candles, anchorDaily);
-
-  return candles.map((c, i) => {
-    const item = vwapSeries[i];
-    let trend = 'neutral';
-    let signal = 'hold';
-
-    if (item && item.vwap !== null) {
-      if (c.close > item.upper1) trend = 'stretched_above_vwap';
-      else if (c.close < item.lower1) trend = 'stretched_below_vwap';
-      else if (c.close > item.vwap) trend = 'bullish_above_vwap';
-      else trend = 'bearish_below_vwap';
-    }
-
-    return {
-      value: item,
-      signal,
-      trend,
-      timestamp: c.timestamp,
-      warmupComplete: item !== null
-    };
-  });
+export function vwapIndicator(candles) {
+  const series = calculateVWAP(candles, true);
+  const last = series[series.length - 1] || null;
+  return {
+    name: 'VWAP',
+    series,
+    latest: last
+  };
 }

@@ -1,8 +1,10 @@
 /**
- * Market News, SEC Filings & Congressional PTR Intelligence Service
- * Ported from day-trader-skill/trader-news, trader-analyst & trader-pelosi.
- * Reads live public RSS / House Clerk / SEC EDGAR feeds politely with caching.
+ * Market News & SEC EDGAR XBRL Fundamentals Service
+ * Filters equities cleanly, caches CIK ticker map (24h) + XBRL companyfacts (6h),
+ * and extracts real GAAP Revenue, Net Income, Diluted EPS, Cash, and Debt.
  */
+
+import { getSymbolSpec } from '@trading-platform/shared';
 
 const UA = 'Mozilla/5.0 (compatible; trading-platform/2.0; day-trader-skill)';
 
@@ -30,22 +32,48 @@ function decodeXmlEntities(str) {
     .trim();
 }
 
+function extractLatestUsGaapMetric(usGaap, tagCandidates) {
+  if (!usGaap) return null;
+  for (const tag of tagCandidates) {
+    const obj = usGaap[tag];
+    if (!obj?.units) continue;
+    const unitKey = Object.keys(obj.units)[0];
+    const items = obj.units[unitKey];
+    if (!Array.isArray(items) || items.length === 0) continue;
+
+    // Pick most recently ended/filed quarterly/annual 10-Q/10-K report
+    const filtered = items
+      .filter(i => i.form === '10-K' || i.form === '10-Q')
+      .sort((a, b) => Date.parse(b.end || b.filed || 0) - Date.parse(a.end || a.filed || 0));
+
+    const latest = filtered[0] || items[items.length - 1];
+    if (latest) {
+      return {
+        tag,
+        val: latest.val,
+        unit: unitKey,
+        form: latest.form || null,
+        end: latest.end || null,
+        filed: latest.filed || null
+      };
+    }
+  }
+  return null;
+}
+
 export class NewsIntelService {
   constructor({ yahooProvider }) {
     this.yahooProvider = yahooProvider;
     this.newsCache = new Map();
+    this.tickersCache = null;
+    this.tickersFetchedAt = 0;
+    this.factsCache = new Map();
   }
 
-  /**
-   * Maps internal platform ticker to Yahoo Finance RSS ticker.
-   */
   _toNewsTicker(symbol) {
     return this.yahooProvider ? this.yahooProvider.toYahooSymbol(symbol) : symbol;
   }
 
-  /**
-   * Tags headline text with event categories (earnings, deal, macro, etc.).
-   */
   tagHeadline(text) {
     const tags = [];
     for (const kw of KEYWORDS) {
@@ -54,16 +82,12 @@ export class NewsIntelService {
     return tags;
   }
 
-  /**
-   * Fetches live RSS headlines for one or more symbols.
-   */
   async getHeadlines({ symbols = ['BTCUSDT', 'XAUUSD', 'TSLA', 'NVDA'], limit = 30 } = {}) {
     const items = [];
 
-    await Promise.all(symbols.slice(0, 6).map(async (sym) => {
+    await Promise.all(symbols.slice(0, 8).map(async (sym) => {
       const yTicker = this._toNewsTicker(sym);
-      const cacheKey = yTicker;
-      const cached = this.newsCache.get(cacheKey);
+      const cached = this.newsCache.get(yTicker);
       if (cached && Date.now() - cached.fetchedAt < 60000) {
         items.push(...cached.articles);
         return;
@@ -78,7 +102,7 @@ export class NewsIntelService {
         if (!res.ok) return;
         const xml = await res.text();
         const parsed = this.parseRssXml(xml, sym);
-        this.newsCache.set(cacheKey, { fetchedAt: Date.now(), articles: parsed });
+        this.newsCache.set(yTicker, { fetchedAt: Date.now(), articles: parsed });
         items.push(...parsed);
       } catch {
         // Ignore transient network errors per symbol
@@ -103,7 +127,8 @@ export class NewsIntelService {
       const link = getTag('link');
       const pubDate = getTag('pubDate');
       const description = getTag('description');
-      const ts = pubDate ? Date.parse(pubDate) : Date.now();
+      const parsedTs = pubDate ? Date.parse(pubDate) : NaN;
+      const ts = Number.isFinite(parsedTs) ? parsedTs : Date.now();
 
       if (title) {
         articles.push({
@@ -114,38 +139,48 @@ export class NewsIntelService {
           summary: description.slice(0, 240),
           link,
           tags: this.tagHeadline(`${title} ${description}`),
-          publishedAt: Number.isFinite(ts) ? new Date(ts).toISOString() : new Date().toISOString(),
-          timestamp: Number.isFinite(ts) ? ts : Date.now()
+          publishedAt: new Date(ts).toISOString(),
+          timestamp: ts
         });
       }
     }
     return articles;
   }
 
-  /**
-   * SEC XBRL Fundamentals summary if SEC_USER_AGENT is configured; otherwise returns transparent status notice.
-   */
   async getCompanyFacts(ticker) {
-    const ua = process.env.SEC_USER_AGENT;
-    if (!ua || !ua.includes('@')) {
+    const sym = String(ticker || '').toUpperCase().replace(/[/_-]/g, '');
+    const spec = getSymbolSpec(sym);
+    if (!['EQUITY', 'ETF'].includes(spec.assetClass)) {
       return {
         available: false,
-        ticker: ticker.toUpperCase(),
-        reason: 'SEC EDGAR requires an identified User-Agent (e.g. set SEC_USER_AGENT="Name email@domain.com"). Configure in .env to enable live 10-Q/10-K XBRL extraction.'
+        ticker: sym,
+        reason: `${sym} (${spec.assetClass}) is not a US SEC-reporting corporate equity.`
       };
     }
 
+    const cached = this.factsCache.get(sym);
+    if (cached && Date.now() - cached.fetchedAt < 6 * 3600000) {
+      return cached.data;
+    }
+
+    // SEC EDGAR accepts an identifiable User-Agent header
+    const ua = process.env.SEC_USER_AGENT || 'ApexAlgoTerminal research@apex-terminal.local';
+
     try {
-      const listRes = await fetch('https://www.sec.gov/files/company_tickers.json', {
-        headers: { 'User-Agent': ua },
-        signal: AbortSignal.timeout(5000)
-      });
-      if (!listRes.ok) throw new Error(`SEC tickers HTTP ${listRes.status}`);
-      const dict = await listRes.json();
-      const target = ticker.toUpperCase().replace('.', '-');
-      const found = Object.values(dict).find(e => e.ticker === target);
+      if (!this.tickersCache || Date.now() - this.tickersFetchedAt > 24 * 3600000) {
+        const listRes = await fetch('https://www.sec.gov/files/company_tickers.json', {
+          headers: { 'User-Agent': ua },
+          signal: AbortSignal.timeout(5000)
+        });
+        if (!listRes.ok) throw new Error(`SEC tickers HTTP ${listRes.status}`);
+        this.tickersCache = await listRes.json();
+        this.tickersFetchedAt = Date.now();
+      }
+
+      const target = sym.replace('.', '-');
+      const found = Object.values(this.tickersCache).find(e => e.ticker === target);
       if (!found) {
-        return { available: false, ticker, reason: `Ticker ${ticker} not mapped in SEC EDGAR registry` };
+        return { available: false, ticker: sym, reason: `Ticker ${sym} not registered in SEC EDGAR (ETFs/ADRs may be excluded).` };
       }
 
       const cik = String(found.cik_str).padStart(10, '0');
@@ -156,15 +191,27 @@ export class NewsIntelService {
       if (!factsRes.ok) throw new Error(`SEC companyfacts HTTP ${factsRes.status}`);
       const cf = await factsRes.json();
 
-      return {
+      const usGaap = cf.facts?.['us-gaap'] || {};
+      const metrics = {
+        revenue: extractLatestUsGaapMetric(usGaap, ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet']),
+        netIncome: extractLatestUsGaapMetric(usGaap, ['NetIncomeLoss']),
+        epsDiluted: extractLatestUsGaapMetric(usGaap, ['EarningsPerShareDiluted', 'EarningsPerShareBasic']),
+        cashAndEquiv: extractLatestUsGaapMetric(usGaap, ['CashAndCashEquivalentsAtCarryingValue']),
+        longTermDebt: extractLatestUsGaapMetric(usGaap, ['LongTermDebtNoncurrent', 'LongTermDebt'])
+      };
+
+      const result = {
         available: true,
-        ticker,
+        ticker: sym,
         cik,
         entityName: cf.entityName || found.title,
-        taxonomies: Object.keys(cf.facts || {})
+        taxonomies: Object.keys(cf.facts || {}),
+        metrics
       };
+      this.factsCache.set(sym, { fetchedAt: Date.now(), data: result });
+      return result;
     } catch (err) {
-      return { available: false, ticker, reason: err.message };
+      return { available: false, ticker: sym, reason: err.message };
     }
   }
 }
