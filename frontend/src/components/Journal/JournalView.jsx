@@ -136,7 +136,7 @@ export function JournalView() {
       )}
 
       {/* 2x2 Quadrants */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+      <div className="responsive-4col">
         {[
           { key: 'DESERVED_WIN', title: 'Deserved Win', color: '#10b981', desc: 'Good Process + Profit' },
           { key: 'BAD_BEAT', title: 'Bad Beat', color: '#3b82f6', desc: 'Good Process + Loss' },

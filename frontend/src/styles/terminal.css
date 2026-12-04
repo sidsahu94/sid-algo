@@ -21,11 +21,12 @@
   padding: 0;
 }
 
-body {
+html, body, #root {
+  height: 100%;
+  width: 100%;
   background-color: var(--bg-primary);
   color: var(--text-main);
   font-family: var(--font-sans);
-  overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -44,16 +45,46 @@ body {
   background: #38466e;
 }
 
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
 .terminal-header {
-  background: rgba(15, 20, 31, 0.94);
+  background: rgba(15, 20, 31, 0.96);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-color);
-  padding: 10px 18px;
+  padding: 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 54px;
+  gap: 10px;
+  min-height: 52px;
+  flex-wrap: wrap;
+}
+
+.nav-scroll {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-pane-tabs {
+  display: none;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+  padding: 6px 10px;
+  gap: 6px;
 }
 
 .badge {
@@ -103,7 +134,7 @@ body {
 
 .terminal-layout {
   display: grid;
-  grid-template-columns: 270px 1fr 370px;
+  grid-template-columns: 265px 1fr 365px;
   height: 100%;
   min-height: 0;
   gap: 1px;
@@ -133,6 +164,7 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.12s ease;
+  white-space: nowrap;
 }
 .btn:hover {
   background: var(--bg-hover);
@@ -145,4 +177,65 @@ body {
 }
 .btn-primary:hover {
   background: #22d3ee;
+}
+
+.responsive-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.responsive-3col {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.responsive-4col {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.responsive-5col {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+}
+.responsive-6col {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+
+/* Tablet Layout */
+@media (max-width: 1180px) {
+  .terminal-layout {
+    grid-template-columns: 220px 1fr 310px;
+  }
+  .responsive-5col, .responsive-6col {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* Mobile & Portrait Tablet Layout */
+@media (max-width: 900px) {
+  .mobile-pane-tabs {
+    display: flex;
+  }
+  .terminal-layout {
+    display: block;
+    height: 100%;
+    position: relative;
+  }
+  .pane-mobile-hidden {
+    display: none !important;
+  }
+  .pane {
+    height: 100%;
+    width: 100%;
+  }
+  .responsive-2col, .responsive-3col, .responsive-4col, .responsive-5col, .responsive-6col {
+    grid-template-columns: 1fr !important;
+  }
+  .terminal-header {
+    padding: 8px 10px;
+  }
 }

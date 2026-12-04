@@ -56,7 +56,7 @@ export function MacroView() {
         <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{dashboard.macroRegime.description}</p>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+      <div className="responsive-3col">
         <div className="card">
           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>10Y US REAL YIELD (DFII10)</div>
           <div style={{ fontSize: '24px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>

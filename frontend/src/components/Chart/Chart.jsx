@@ -21,6 +21,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
   const visibleCandles = candles.slice(startIndex, startIndex + visibleCount);
 
+  // ResizeObserver so rotating mobile/tablet or resizing window crisp-redraws High-DPI canvas
+  const [sizeRev, setSizeRev] = useState(0);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSizeRev(v => v + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || visibleCandles.length === 0) return;
@@ -393,7 +403,30 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       }
       ctx.setLineDash([]);
     }
-  }, [candles, visibleCandles, overlays, analysis, hoverIdx, mousePos, startIndex, safeOffset, timeframe]);
+  }, [candles, visibleCandles, overlays, analysis, hoverIdx, mousePos, startIndex, safeOffset, timeframe, sizeRev]);
+
+  const handleTouchStart = (e) => {
+    if (e.touches && e.touches.length === 1) {
+      dragRef.current = { dragging: true, startX: e.touches[0].clientX, startOffset: safeOffset };
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !dragRef.current.dragging || !e.touches || e.touches.length !== 1) return;
+    const rect = canvas.getBoundingClientRect();
+    const chartW = rect.width - 72;
+    const dx = e.touches[0].clientX - dragRef.current.startX;
+    const barShift = Math.round(dx / Math.max(4, chartW / Math.max(1, visibleCandles.length)));
+    setViewState(prev => ({
+      ...prev,
+      offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
+    }));
+  };
+
+  const handleTouchEnd = () => {
+    dragRef.current.dragging = false;
+  };
 
   const handleWheel = (e) => {
     e.preventDefault();
@@ -485,8 +518,11 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             setHoverIdx(null);
           }}
           onMouseMove={handleMouseMove}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
           onDoubleClick={() => setViewState({ count: 90, offset: 0 })}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair' }}
+          style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
         />
       </div>
     </div>

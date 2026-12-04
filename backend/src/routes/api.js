@@ -4,6 +4,9 @@
  */
 
 import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
@@ -24,6 +27,19 @@ import {
 } from '../services/platformContainer.js';
 
 export const apiRouter = Router();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.md');
+
+// 0. Download Complete Codebase Markdown Bundle for AI Analysis
+apiRouter.get('/codebase.md', (req, res) => {
+  if (!fs.existsSync(codebaseMdPath)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'CODEBASE_FULL.md has not been generated yet. Run npm run export:md.' } });
+  }
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="CODEBASE_FULL.md"');
+  res.sendFile(codebaseMdPath);
+});
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {

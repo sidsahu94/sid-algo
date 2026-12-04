@@ -52,7 +52,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT' }) {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '18px', flex: 1, minHeight: 0 }}>
+      <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         {/* Live Headlines */}
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>

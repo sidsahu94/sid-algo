@@ -184,7 +184,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         </div>
 
         {/* Inputs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '10px' }}>
+        <div className="responsive-6col">
           <div>
             <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
             <input value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
@@ -221,7 +221,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         )}
 
         {tmResult && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '16px', marginTop: '4px' }}>
+          <div className="responsive-2col" style={{ marginTop: '4px' }}>
             {/* Fan Chart */}
             <div style={{ height: '240px', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
               <canvas ref={fanCanvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
@@ -260,7 +260,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       </div>
 
       {/* LOWER GRID: Concept Edge Lab & Sequence Monte Carlo */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px' }}>
+      <div className="responsive-2col">
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
             Concept Edge Lab (Statistical Event Studies)

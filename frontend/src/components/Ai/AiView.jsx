@@ -90,7 +90,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null }) {
         <span className="badge badge-health-high">NUMERIC VERIFICATION ACTIVE</span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', flex: 1, minHeight: 0 }}>
+      <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         {/* Left: Challenge */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>

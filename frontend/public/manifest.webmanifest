@@ -1,0 +1,18 @@
+{
+  "name": "Apex Algo Terminal",
+  "short_name": "ApexAlgo",
+  "description": "Multi-asset live market research, SMC & ORB algo signals, 10,000-run Time Machine, and Paper Broker.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070a10",
+  "theme_color": "#070a10",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

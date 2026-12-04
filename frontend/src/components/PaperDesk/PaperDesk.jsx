@@ -132,7 +132,7 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, onRefreshPortfo
 
       {/* Portfolio KPI Strip */}
       {portfolio && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '12px' }}>
+        <div className="responsive-5col">
           <div className="card">
             <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ACCOUNT EQUITY</div>
             <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>${portfolio.equity.toLocaleString()}</div>
@@ -163,7 +163,7 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, onRefreshPortfo
       )}
 
       {/* Main 2-Col: Ticket Builder & Open Positions */}
-      <div style={{ display: 'grid', gridTemplateColumns: '420px 1fr', gap: '18px' }}>
+      <div className="responsive-2col">
         {/* Left: Risk-Checked Order Ticket */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>

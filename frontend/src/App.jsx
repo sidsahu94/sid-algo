@@ -14,6 +14,7 @@ import './styles/terminal.css';
 
 export function App() {
   const [activeTab, setActiveTab] = useState('TERMINAL');
+  const [mobilePane, setMobilePane] = useState('CHART'); // CHART | MARKETS | SIGNAL
   const [tmPrefill, setTmPrefill] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
 
@@ -71,30 +72,39 @@ export function App() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)' }}>
+    <div className="app-shell">
       {/* Top Bar */}
       <header className="terminal-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div style={{ width: '10px', height: '10px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
-            <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase' }}>
-              Apex Algo Terminal
+            <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+              Apex Algo
             </h1>
           </div>
+          <a
+            href="/api/codebase.md"
+            download="CODEBASE_FULL.md"
+            className="btn"
+            style={{ fontSize: '10px', padding: '3px 7px', textDecoration: 'none', color: '#22d3ee', borderColor: 'rgba(6,182,212,0.4)' }}
+            title="Download complete repository Markdown for AI analysis"
+          >
+            ⬇ Codebase .md
+          </a>
         </div>
 
         {/* Workspace Navigation Tabs */}
-        <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+        <div className="nav-scroll">
           {[
-            { id: 'TERMINAL', label: 'Live Chart & Algo' },
-            { id: 'SCANNER', label: 'ORB & Market Scanner' },
-            { id: 'RESEARCH', label: 'Time Machine & Lab' },
+            { id: 'TERMINAL', label: 'Live Chart' },
+            { id: 'SCANNER', label: 'Scanner' },
+            { id: 'RESEARCH', label: 'Time Machine' },
             { id: 'PAPER', label: 'Paper Broker' },
-            { id: 'REPLAY', label: 'Bar Replay' },
+            { id: 'REPLAY', label: 'Replay' },
             { id: 'JOURNAL', label: 'Journal' },
-            { id: 'MACRO', label: 'Macro / XAU' },
-            { id: 'NEWS', label: 'News & Cal' },
-            { id: 'AI_OFFICER', label: 'Risk Officer AI' }
+            { id: 'MACRO', label: 'Macro' },
+            { id: 'NEWS', label: 'News' },
+            { id: 'AI_OFFICER', label: 'AI Officer' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -106,6 +116,7 @@ export function App() {
                 fontSize: '11px',
                 fontWeight: 700,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
                 background: activeTab === tab.id ? 'var(--accent-cyan)' : 'transparent',
                 color: activeTab === tab.id ? '#030712' : 'var(--text-muted)'
               }}
@@ -147,22 +158,54 @@ export function App() {
         </div>
       </header>
 
+      {/* Mobile Sub-Navigation inside Live Terminal */}
+      {activeTab === 'TERMINAL' && (
+        <div className="mobile-pane-tabs">
+          {[
+            { id: 'MARKETS', label: `Markets (${selectedSymbol})` },
+            { id: 'CHART', label: `Chart (${selectedTimeframe})` },
+            { id: 'SIGNAL', label: `Algo Signal (${sig?.score ?? 0})` }
+          ].map(p => (
+            <button
+              key={p.id}
+              onClick={() => setMobilePane(p.id)}
+              style={{
+                flex: 1,
+                padding: '6px 4px',
+                borderRadius: '4px',
+                border: 'none',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: mobilePane === p.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: mobilePane === p.id ? '#030712' : 'var(--text-muted)'
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Main Content */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {activeTab === 'TERMINAL' && (
           <div className="terminal-layout">
             {/* Left Pane: Multi-Asset Filterable Watchlist */}
-            <section className="pane">
+            <section className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}>
               <Watchlist
                 watchlist={watchlist}
                 selectedSymbol={selectedSymbol}
-                onSelectSymbol={setSelectedSymbol}
+                onSelectSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setMobilePane('CHART');
+                }}
                 onAddSymbol={addSymbol}
               />
             </section>
 
             {/* Center Pane: High-DPI Interactive Canvas Chart */}
-            <section className="pane" style={{ display: 'flex', flexDirection: 'column' }}>
+            <section className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                 <div style={{ display: 'flex', gap: '3px' }}>
                   {['1m', '5m', '15m', '30m', '1H', '4H', '1D'].map((tf) => (
@@ -228,7 +271,7 @@ export function App() {
             </section>
 
             {/* Right Pane: Live Algorithmic Signal & Quantitative Analysis Engine */}
-            <section className="pane" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <section className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`} style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {/* 1. Primary Algo Signal Verdict Card */}
               <div className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>

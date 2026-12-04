@@ -1,6 +1,6 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-04T09:58:47.308Z`
+Generated at: `2026-12-04T10:07:52.189Z`
 Total source/doc files included: **128**
 
 ## Repository File Tree
@@ -2072,6 +2072,9 @@ export class YahooProvider extends MarketDataProvider {
  */
 
 import { Router } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
@@ -2092,6 +2095,19 @@ import {
 } from '../services/platformContainer.js';
 
 export const apiRouter = Router();
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.md');
+
+// 0. Download Complete Codebase Markdown Bundle for AI Analysis
+apiRouter.get('/codebase.md', (req, res) => {
+  if (!fs.existsSync(codebaseMdPath)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'CODEBASE_FULL.md has not been generated yet. Run npm run export:md.' } });
+  }
+  res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="CODEBASE_FULL.md"');
+  res.sendFile(codebaseMdPath);
+});
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {
@@ -2700,10 +2716,14 @@ apiRouter.post('/ai/chat', (req, res) => {
 /**
  * Master Backend Server
  * Initializes Express, WebSocket Gateway, Live Bybit + Yahoo Providers,
- * Live Algorithmic Analyst, and Paper Position Monitor.
+ * Live Algorithmic Analyst, Paper Position Monitor, and Static Frontend Serving for Multi-Device Access.
  */
 
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { apiRouter } from './routes/api.js';
@@ -2713,8 +2733,13 @@ import { providerRegistry } from './providers/ProviderRegistry.js';
 import { db } from './database/db.js';
 import { liveAnalyst, paperBroker, setBroadcastHandler } from './services/platformContainer.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
+
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+const HOST = process.env.HOST || '0.0.0.0';
 
 app.use(cors());
 app.use(express.json());
@@ -2722,15 +2747,27 @@ app.use(express.json());
 // Attach API Routes
 app.use('/api', apiRouter);
 
-// Root health banner
-app.get('/', (req, res) => {
-  res.json({
-    name: 'Trading Platform Engine & Gateway',
-    version: '2.0.0',
-    status: 'online',
-    timestamp: Date.now()
+// Serve built responsive PWA frontend directly on port 5000 for instant unified desktop/tablet/mobile access
+if (fs.existsSync(frontendDistDir)) {
+  app.use(express.static(frontendDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+    const accept = req.headers.accept || '';
+    if (!accept.includes('text/html') && accept.includes('application/json') && req.path === '/') {
+      return res.json({ name: 'Apex Algo Terminal & Gateway', version: '2.0.0', status: 'online', timestamp: Date.now() });
+    }
+    res.sendFile(path.join(frontendDistDir, 'index.html'));
   });
-});
+} else {
+  app.get('/', (req, res) => {
+    res.json({
+      name: 'Trading Platform Engine & Gateway',
+      version: '2.0.0',
+      status: 'online',
+      timestamp: Date.now()
+    });
+  });
+}
 
 const server = http.createServer(app);
 
@@ -2813,10 +2850,28 @@ async function prefillInitialData() {
   console.log('[Ingestion] Parallel pre-fill & initial algo analysis complete.');
 }
 
-server.listen(PORT, async () => {
+function getLanAddresses() {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        ips.push(net.address);
+      }
+    }
+  }
+  return ips;
+}
+
+server.listen(PORT, HOST, async () => {
+  const lanIps = getLanAddresses();
   console.log(`====================================================`);
-  console.log(`🚀 Trading Platform API & Gateway listening on port ${PORT}`);
-  console.log(`📡 WebSocket endpoint: ws://localhost:${PORT}/ws`);
+  console.log(`🚀 Apex Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
+  console.log(`🏠 Local URL:   http://localhost:${PORT}`);
+  for (const ip of lanIps) {
+    console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+  }
+  console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
   console.log(`====================================================`);
   await prefillInitialData();
 });
@@ -6913,11 +6968,18 @@ Command: `node scripts/verify.js`
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Antigravity Terminal — Research-Grade Trading Analysis</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#070a10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ApexAlgo" />
+    <title>Apex Algo Terminal — Multi-Device Research & Live Signals</title>
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body class="bg-terminal text-slate-100 antialiased">
     <div id="root"></div>
@@ -6968,6 +7030,7 @@ import './styles/terminal.css';
 
 export function App() {
   const [activeTab, setActiveTab] = useState('TERMINAL');
+  const [mobilePane, setMobilePane] = useState('CHART'); // CHART | MARKETS | SIGNAL
   const [tmPrefill, setTmPrefill] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
 
@@ -7025,30 +7088,39 @@ export function App() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: 'var(--bg-primary)' }}>
+    <div className="app-shell">
       {/* Top Bar */}
       <header className="terminal-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div style={{ width: '10px', height: '10px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
-            <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase' }}>
-              Apex Algo Terminal
+            <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+              Apex Algo
             </h1>
           </div>
+          <a
+            href="/api/codebase.md"
+            download="CODEBASE_FULL.md"
+            className="btn"
+            style={{ fontSize: '10px', padding: '3px 7px', textDecoration: 'none', color: '#22d3ee', borderColor: 'rgba(6,182,212,0.4)' }}
+            title="Download complete repository Markdown for AI analysis"
+          >
+            ⬇ Codebase .md
+          </a>
         </div>
 
         {/* Workspace Navigation Tabs */}
-        <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+        <div className="nav-scroll">
           {[
-            { id: 'TERMINAL', label: 'Live Chart & Algo' },
-            { id: 'SCANNER', label: 'ORB & Market Scanner' },
-            { id: 'RESEARCH', label: 'Time Machine & Lab' },
+            { id: 'TERMINAL', label: 'Live Chart' },
+            { id: 'SCANNER', label: 'Scanner' },
+            { id: 'RESEARCH', label: 'Time Machine' },
             { id: 'PAPER', label: 'Paper Broker' },
-            { id: 'REPLAY', label: 'Bar Replay' },
+            { id: 'REPLAY', label: 'Replay' },
             { id: 'JOURNAL', label: 'Journal' },
-            { id: 'MACRO', label: 'Macro / XAU' },
-            { id: 'NEWS', label: 'News & Cal' },
-            { id: 'AI_OFFICER', label: 'Risk Officer AI' }
+            { id: 'MACRO', label: 'Macro' },
+            { id: 'NEWS', label: 'News' },
+            { id: 'AI_OFFICER', label: 'AI Officer' }
           ].map(tab => (
             <button
               key={tab.id}
@@ -7060,6 +7132,7 @@ export function App() {
                 fontSize: '11px',
                 fontWeight: 700,
                 cursor: 'pointer',
+                whiteSpace: 'nowrap',
                 background: activeTab === tab.id ? 'var(--accent-cyan)' : 'transparent',
                 color: activeTab === tab.id ? '#030712' : 'var(--text-muted)'
               }}
@@ -7101,22 +7174,54 @@ export function App() {
         </div>
       </header>
 
+      {/* Mobile Sub-Navigation inside Live Terminal */}
+      {activeTab === 'TERMINAL' && (
+        <div className="mobile-pane-tabs">
+          {[
+            { id: 'MARKETS', label: `Markets (${selectedSymbol})` },
+            { id: 'CHART', label: `Chart (${selectedTimeframe})` },
+            { id: 'SIGNAL', label: `Algo Signal (${sig?.score ?? 0})` }
+          ].map(p => (
+            <button
+              key={p.id}
+              onClick={() => setMobilePane(p.id)}
+              style={{
+                flex: 1,
+                padding: '6px 4px',
+                borderRadius: '4px',
+                border: 'none',
+                fontSize: '11px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: mobilePane === p.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: mobilePane === p.id ? '#030712' : 'var(--text-muted)'
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Main Content */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         {activeTab === 'TERMINAL' && (
           <div className="terminal-layout">
             {/* Left Pane: Multi-Asset Filterable Watchlist */}
-            <section className="pane">
+            <section className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}>
               <Watchlist
                 watchlist={watchlist}
                 selectedSymbol={selectedSymbol}
-                onSelectSymbol={setSelectedSymbol}
+                onSelectSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setMobilePane('CHART');
+                }}
                 onAddSymbol={addSymbol}
               />
             </section>
 
             {/* Center Pane: High-DPI Interactive Canvas Chart */}
-            <section className="pane" style={{ display: 'flex', flexDirection: 'column' }}>
+            <section className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
               <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
                 <div style={{ display: 'flex', gap: '3px' }}>
                   {['1m', '5m', '15m', '30m', '1H', '4H', '1D'].map((tf) => (
@@ -7182,7 +7287,7 @@ export function App() {
             </section>
 
             {/* Right Pane: Live Algorithmic Signal & Quantitative Analysis Engine */}
-            <section className="pane" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <section className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`} style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
               {/* 1. Primary Algo Signal Verdict Card */}
               <div className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -7501,7 +7606,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null }) {
         <span className="badge badge-health-high">NUMERIC VERIFICATION ACTIVE</span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', flex: 1, minHeight: 0 }}>
+      <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         {/* Left: Challenge */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
@@ -7623,6 +7728,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
   const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
   const visibleCandles = candles.slice(startIndex, startIndex + visibleCount);
+
+  // ResizeObserver so rotating mobile/tablet or resizing window crisp-redraws High-DPI canvas
+  const [sizeRev, setSizeRev] = useState(0);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSizeRev(v => v + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -7996,7 +8111,30 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       }
       ctx.setLineDash([]);
     }
-  }, [candles, visibleCandles, overlays, analysis, hoverIdx, mousePos, startIndex, safeOffset, timeframe]);
+  }, [candles, visibleCandles, overlays, analysis, hoverIdx, mousePos, startIndex, safeOffset, timeframe, sizeRev]);
+
+  const handleTouchStart = (e) => {
+    if (e.touches && e.touches.length === 1) {
+      dragRef.current = { dragging: true, startX: e.touches[0].clientX, startOffset: safeOffset };
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    const canvas = canvasRef.current;
+    if (!canvas || !dragRef.current.dragging || !e.touches || e.touches.length !== 1) return;
+    const rect = canvas.getBoundingClientRect();
+    const chartW = rect.width - 72;
+    const dx = e.touches[0].clientX - dragRef.current.startX;
+    const barShift = Math.round(dx / Math.max(4, chartW / Math.max(1, visibleCandles.length)));
+    setViewState(prev => ({
+      ...prev,
+      offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
+    }));
+  };
+
+  const handleTouchEnd = () => {
+    dragRef.current.dragging = false;
+  };
 
   const handleWheel = (e) => {
     e.preventDefault();
@@ -8088,8 +8226,11 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             setHoverIdx(null);
           }}
           onMouseMove={handleMouseMove}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
           onDoubleClick={() => setViewState({ count: 90, offset: 0 })}
-          style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair' }}
+          style={{ width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
         />
       </div>
     </div>
@@ -8237,7 +8378,7 @@ export function JournalView() {
       )}
 
       {/* 2x2 Quadrants */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '12px' }}>
+      <div className="responsive-4col">
         {[
           { key: 'DESERVED_WIN', title: 'Deserved Win', color: '#10b981', desc: 'Good Process + Profit' },
           { key: 'BAD_BEAT', title: 'Bad Beat', color: '#3b82f6', desc: 'Good Process + Loss' },
@@ -8364,7 +8505,7 @@ export function MacroView() {
         <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{dashboard.macroRegime.description}</p>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px' }}>
+      <div className="responsive-3col">
         <div className="card">
           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>10Y US REAL YIELD (DFII10)</div>
           <div style={{ fontSize: '24px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
@@ -8487,7 +8628,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT' }) {
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '18px', flex: 1, minHeight: 0 }}>
+      <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         {/* Live Headlines */}
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
@@ -8682,7 +8823,7 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, onRefreshPortfo
 
       {/* Portfolio KPI Strip */}
       {portfolio && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '12px' }}>
+        <div className="responsive-5col">
           <div className="card">
             <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ACCOUNT EQUITY</div>
             <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>${portfolio.equity.toLocaleString()}</div>
@@ -8713,7 +8854,7 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, onRefreshPortfo
       )}
 
       {/* Main 2-Col: Ticket Builder & Open Positions */}
-      <div style={{ display: 'grid', gridTemplateColumns: '420px 1fr', gap: '18px' }}>
+      <div className="responsive-2col">
         {/* Left: Risk-Checked Order Ticket */}
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
@@ -9295,7 +9436,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         </div>
 
         {/* Inputs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '10px' }}>
+        <div className="responsive-6col">
           <div>
             <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
             <input value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
@@ -9332,7 +9473,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         )}
 
         {tmResult && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr', gap: '16px', marginTop: '4px' }}>
+          <div className="responsive-2col" style={{ marginTop: '4px' }}>
             {/* Fan Chart */}
             <div style={{ height: '240px', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
               <canvas ref={fanCanvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
@@ -9371,7 +9512,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       </div>
 
       {/* LOWER GRID: Concept Edge Lab & Sequence Monte Carlo */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px' }}>
+      <div className="responsive-2col">
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
             Concept Edge Lab (Statistical Event Studies)
@@ -10082,11 +10223,12 @@ export function useMarketStore() {
   padding: 0;
 }
 
-body {
+html, body, #root {
+  height: 100%;
+  width: 100%;
   background-color: var(--bg-primary);
   color: var(--text-main);
   font-family: var(--font-sans);
-  overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -10105,16 +10247,46 @@ body {
   background: #38466e;
 }
 
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  width: 100%;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
 .terminal-header {
-  background: rgba(15, 20, 31, 0.94);
+  background: rgba(15, 20, 31, 0.96);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border-color);
-  padding: 10px 18px;
+  padding: 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 54px;
+  gap: 10px;
+  min-height: 52px;
+  flex-wrap: wrap;
+}
+
+.nav-scroll {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  max-width: 100%;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+.nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.mobile-pane-tabs {
+  display: none;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+  padding: 6px 10px;
+  gap: 6px;
 }
 
 .badge {
@@ -10164,7 +10336,7 @@ body {
 
 .terminal-layout {
   display: grid;
-  grid-template-columns: 270px 1fr 370px;
+  grid-template-columns: 265px 1fr 365px;
   height: 100%;
   min-height: 0;
   gap: 1px;
@@ -10194,6 +10366,7 @@ body {
   font-weight: 600;
   cursor: pointer;
   transition: all 0.12s ease;
+  white-space: nowrap;
 }
 .btn:hover {
   background: var(--bg-hover);
@@ -10207,6 +10380,67 @@ body {
 .btn-primary:hover {
   background: #22d3ee;
 }
+
+.responsive-2col {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+.responsive-3col {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+}
+.responsive-4col {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.responsive-5col {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+}
+.responsive-6col {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 10px;
+}
+
+/* Tablet Layout */
+@media (max-width: 1180px) {
+  .terminal-layout {
+    grid-template-columns: 220px 1fr 310px;
+  }
+  .responsive-5col, .responsive-6col {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+/* Mobile & Portrait Tablet Layout */
+@media (max-width: 900px) {
+  .mobile-pane-tabs {
+    display: flex;
+  }
+  .terminal-layout {
+    display: block;
+    height: 100%;
+    position: relative;
+  }
+  .pane-mobile-hidden {
+    display: none !important;
+  }
+  .pane {
+    height: 100%;
+    width: 100%;
+  }
+  .responsive-2col, .responsive-3col, .responsive-4col, .responsive-5col, .responsive-6col {
+    grid-template-columns: 1fr !important;
+  }
+  .terminal-header {
+    padding: 8px 10px;
+  }
+}
 ```
 
 ## File: `frontend/vite.config.js`
@@ -10217,10 +10451,11 @@ import react from '@vitejs/plugin-react';
 export default defineConfig({
   plugins: [react()],
   server: {
+    host: true,
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:5000',
+        target: 'http://127.0.0.1:5000',
         changeOrigin: true
       }
     }

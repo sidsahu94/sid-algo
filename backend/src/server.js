@@ -1,10 +1,14 @@
 /**
  * Master Backend Server
  * Initializes Express, WebSocket Gateway, Live Bybit + Yahoo Providers,
- * Live Algorithmic Analyst, and Paper Position Monitor.
+ * Live Algorithmic Analyst, Paper Position Monitor, and Static Frontend Serving for Multi-Device Access.
  */
 
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { apiRouter } from './routes/api.js';
@@ -14,8 +18,13 @@ import { providerRegistry } from './providers/ProviderRegistry.js';
 import { db } from './database/db.js';
 import { liveAnalyst, paperBroker, setBroadcastHandler } from './services/platformContainer.js';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
+
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+const HOST = process.env.HOST || '0.0.0.0';
 
 app.use(cors());
 app.use(express.json());
@@ -23,15 +32,27 @@ app.use(express.json());
 // Attach API Routes
 app.use('/api', apiRouter);
 
-// Root health banner
-app.get('/', (req, res) => {
-  res.json({
-    name: 'Trading Platform Engine & Gateway',
-    version: '2.0.0',
-    status: 'online',
-    timestamp: Date.now()
+// Serve built responsive PWA frontend directly on port 5000 for instant unified desktop/tablet/mobile access
+if (fs.existsSync(frontendDistDir)) {
+  app.use(express.static(frontendDistDir));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+    const accept = req.headers.accept || '';
+    if (!accept.includes('text/html') && accept.includes('application/json') && req.path === '/') {
+      return res.json({ name: 'Apex Algo Terminal & Gateway', version: '2.0.0', status: 'online', timestamp: Date.now() });
+    }
+    res.sendFile(path.join(frontendDistDir, 'index.html'));
   });
-});
+} else {
+  app.get('/', (req, res) => {
+    res.json({
+      name: 'Trading Platform Engine & Gateway',
+      version: '2.0.0',
+      status: 'online',
+      timestamp: Date.now()
+    });
+  });
+}
 
 const server = http.createServer(app);
 
@@ -114,10 +135,28 @@ async function prefillInitialData() {
   console.log('[Ingestion] Parallel pre-fill & initial algo analysis complete.');
 }
 
-server.listen(PORT, async () => {
+function getLanAddresses() {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) {
+        ips.push(net.address);
+      }
+    }
+  }
+  return ips;
+}
+
+server.listen(PORT, HOST, async () => {
+  const lanIps = getLanAddresses();
   console.log(`====================================================`);
-  console.log(`🚀 Trading Platform API & Gateway listening on port ${PORT}`);
-  console.log(`📡 WebSocket endpoint: ws://localhost:${PORT}/ws`);
+  console.log(`🚀 Apex Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
+  console.log(`🏠 Local URL:   http://localhost:${PORT}`);
+  for (const ip of lanIps) {
+    console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+  }
+  console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
   console.log(`====================================================`);
   await prefillInitialData();
 });
