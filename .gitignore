@@ -18,6 +18,10 @@ build/
 .env.test.local
 .env.production.local
 
+# Ephemeral runtime snapshots
+database/runtime-snapshot.json
+database/runtime-snapshot.json.tmp
+
 # Logs
 npm-debug.log*
 yarn-debug.log*
