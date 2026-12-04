@@ -1,54 +1,152 @@
-import React from 'react';
+import React, { useState } from 'react';
 
-export function Watchlist({ watchlist, selectedSymbol, onSelectSymbol }) {
+export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAddSymbol }) {
+  const [filterClass, setFilterClass] = useState('ALL');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [newTicker, setNewTicker] = useState('');
+
+  const filtered = watchlist.filter(item => {
+    const ac = item.assetClass || '';
+    if (filterClass === 'CRYPTO' && ac !== 'CRYPTO') return false;
+    if (filterClass === 'EQUITY' && ac !== 'EQUITY' && ac !== 'ETF') return false;
+    if (filterClass === 'FX' && ac !== 'FOREX' && ac !== 'COMMODITY_METALS') return false;
+    if (searchTerm && !item.symbol.toLowerCase().includes(searchTerm.toLowerCase())) return false;
+    return true;
+  });
+
+  const handleAdd = (e) => {
+    e.preventDefault();
+    if (!newTicker.trim()) return;
+    if (onAddSymbol) onAddSymbol(newTicker.trim().toUpperCase());
+    setNewTicker('');
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', borderRight: '1px solid var(--border-color)' }}>
-      <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
-          Market Watchlist
-        </h3>
-        <span style={{ fontSize: '11px', background: 'var(--bg-card)', padding: '2px 6px', borderRadius: '4px', color: 'var(--text-muted)' }}>
-          {watchlist.length} symbols
-        </span>
+      {/* Title & Add Form */}
+      <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+            Markets ({filtered.length})
+          </h3>
+          <form onSubmit={handleAdd} style={{ display: 'flex', gap: '4px' }}>
+            <input
+              value={newTicker}
+              onChange={(e) => setNewTicker(e.target.value)}
+              placeholder="+ Ticker"
+              style={{
+                width: '78px',
+                padding: '3px 6px',
+                fontSize: '11px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                color: '#fff',
+                borderRadius: '3px'
+              }}
+            />
+            <button type="submit" className="btn btn-primary" style={{ padding: '2px 7px', fontSize: '11px' }}>
+              Add
+            </button>
+          </form>
+        </div>
+
+        {/* Search & Asset Class Tabs */}
+        <input
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          placeholder="Filter ticker..."
+          style={{
+            width: '100%',
+            padding: '5px 8px',
+            fontSize: '11px',
+            background: 'var(--bg-secondary)',
+            border: '1px solid var(--border-color)',
+            color: '#fff',
+            borderRadius: '4px'
+          }}
+        />
+
+        <div style={{ display: 'flex', gap: '3px' }}>
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'CRYPTO', label: 'Crypto' },
+            { id: 'EQUITY', label: 'Stocks' },
+            { id: 'FX', label: 'FX/Gold' }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setFilterClass(tab.id)}
+              style={{
+                flex: 1,
+                padding: '4px 0',
+                fontSize: '10px',
+                fontWeight: 700,
+                border: 'none',
+                borderRadius: '3px',
+                cursor: 'pointer',
+                background: filterClass === tab.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: filterClass === tab.id ? '#000' : 'var(--text-muted)'
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </div>
 
+      {/* Watchlist Items */}
       <div style={{ flex: 1, overflowY: 'auto' }}>
-        {watchlist.map((item) => {
+        {filtered.map((item) => {
           const isSelected = item.symbol === selectedSymbol;
           const isLive = item.dataMode === 'LIVE';
+          const pct = item.changePct;
+          const sigState = item.signalState || 'NO_TRADE';
+
+          let sigColor = 'var(--text-muted)';
+          if (sigState === 'CONFIRMED') sigColor = item.direction === 'bear' ? '#ef4444' : '#10b981';
+          else if (sigState === 'POTENTIAL') sigColor = '#06b6d4';
+          else if (sigState === 'WATCH') sigColor = '#f59e0b';
 
           return (
             <div
               key={item.symbol}
               onClick={() => onSelectSymbol(item.symbol)}
               style={{
-                padding: '12px 16px',
-                borderBottom: '1px solid rgba(255, 255, 255, 0.03)',
+                padding: '9px 12px',
+                borderBottom: '1px solid rgba(255, 255, 255, 0.04)',
                 cursor: 'pointer',
                 background: isSelected ? 'var(--bg-hover)' : 'transparent',
                 borderLeft: isSelected ? '3px solid var(--accent-cyan)' : '3px solid transparent',
-                transition: 'background 0.15s ease'
+                transition: 'background 0.12s ease'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                <span style={{ fontWeight: 600, fontSize: '14px', letterSpacing: '0.3px' }}>
-                  {item.symbol}
-                </span>
-                <span
-                  className={isLive ? 'badge badge-live' : 'badge badge-synthetic'}
-                  style={{ fontSize: '9px', padding: '1px 5px' }}
-                >
-                  {item.dataMode || 'SYNTHETIC'}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ fontWeight: 700, fontSize: '13px' }}>{item.symbol}</span>
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '50%',
+                      background: isLive ? '#10b981' : '#f59e0b'
+                    }}
+                    title={item.dataMode}
+                  />
+                </div>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 600 }}>
+                  {item.price != null ? item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 5 }) : '---'}
                 </span>
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {item.name || item.assetClass}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px' }}>
+                <span style={{ color: sigColor, fontWeight: 700 }}>
+                  {sigState} ({Math.round(item.confluenceScore || 0)})
                 </span>
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 500 }}>
-                  {item.price ? item.price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 5 }) : '---'}
-                </span>
+                {pct != null && (
+                  <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, color: pct >= 0 ? '#10b981' : '#ef4444' }}>
+                    {pct >= 0 ? `+${pct}%` : `${pct}%`}
+                  </span>
+                )}
               </div>
             </div>
           );

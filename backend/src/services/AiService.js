@@ -261,9 +261,31 @@ export class AiService {
 
     const state = this.getMarketState(symbol);
     const journal = this.getTradeJournal(symbol);
-    const groundTruth = [state.price, journal.winRate, journal.totalTrades];
+    const liveAnalysis = this.db?.getAnalysis(symbol, '5m') || this.db?.getAnalysis(symbol, '1m') || null;
+    const score = liveAnalysis?.signal?.score ?? 0;
+    const rsi = liveAnalysis?.indicators?.rsi14 ?? 50;
+    const atr = liveAnalysis?.indicators?.atr14 ?? 0;
+    const trend = liveAnalysis?.structure?.trend || 'RANGING';
+    const sigState = liveAnalysis?.signal?.state || 'NO_TRADE';
+    const plan = liveAnalysis?.signal?.tradePlan;
 
-    const reply = `Analysis context for ${symbol}: current price is ${state.price}. Historical journal reflects ${journal.totalTrades} recorded trades with a win rate of ${journal.winRate}%. NO TRADE remains the default institutional posture until high-confluence criteria are met.`;
+    const groundTruth = [
+      state.price,
+      journal.winRate,
+      journal.totalTrades,
+      score,
+      rsi,
+      atr
+    ];
+    if (plan) {
+      groundTruth.push(plan.entry, plan.stopLoss, plan.takeProfit, plan.targetR);
+    }
+
+    const planSummary = plan
+      ? ` Plan benchmarks (${plan.side}): entry ${plan.entry}, SL ${plan.stopLoss}, TP ${plan.takeProfit} (${plan.targetR}R).`
+      : '';
+
+    const reply = `Analysis context for ${symbol}: current price is ${state.price}, trend ${trend}, RSI ${rsi}, ATR ${atr}, signal state ${sigState} (confluence score ${score}).${planSummary} Historical journal reflects ${journal.totalTrades} recorded trades with a win rate of ${journal.winRate}%. NO TRADE remains default whenever hard vetoes or weak confluence persist.`;
 
     assertNoBannedWording(reply);
     const verification = this.verifyNumericGrounding(reply, groundTruth);

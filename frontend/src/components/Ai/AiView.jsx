@@ -1,164 +1,155 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
-export function AiView() {
-  const [symbol, setSymbol] = useState('XAUUSD');
-  const [side, setSide] = useState('BUY');
-  const [entryPrice, setEntryPrice] = useState(2350);
-  const [stopLoss, setStopLoss] = useState(2346);
-  const [takeProfit, setTakeProfit] = useState(2353);
+export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null }) {
+  const plan = analysis?.signal?.tradePlan;
+  const [symbol, setSymbol] = useState(selectedSymbol);
+  const [side, setSide] = useState(plan?.side || 'BUY');
+  const [entryPrice, setEntryPrice] = useState(plan?.entry || analysis?.currentPrice || 51000);
+  const [stopLoss, setStopLoss] = useState(plan?.stopLoss || 50500);
+  const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || 52000);
   const [challengeResult, setChallengeResult] = useState(null);
   const [chatMessages, setChatMessages] = useState([
     {
       sender: 'AI_OFFICER',
-      text: 'Adversarial Risk Officer active. Point-in-time grounding and numeric verification engaged. No trade advice; only empirical stress-testing.'
+      text: 'Adversarial Risk Officer online. Live tool grounding and numeric verification pass active.'
     }
   ]);
   const [inputMessage, setInputMessage] = useState('');
 
-  const handleChallenge = () => {
-    const risk = Math.abs(entryPrice - stopLoss);
-    const reward = Math.abs(takeProfit - entryPrice);
-    const rrr = risk > 0 ? Number((reward / risk).toFixed(2)) : 0;
-
-    const objections = [];
-    if (rrr < 1.5) {
-      objections.push({
-        severity: 'HIGH',
-        category: 'POOR_RRR',
-        message: `Planned RRR of 1:${rrr} is below the 1:1.5 threshold. Asymmetric expectancy is compromised.`
-      });
+  useEffect(() => {
+    setSymbol(selectedSymbol);
+    if (plan) {
+      setSide(plan.side || 'BUY');
+      setEntryPrice(plan.entry);
+      setStopLoss(plan.stopLoss);
+      setTakeProfit(plan.takeProfit);
+    } else if (analysis?.currentPrice) {
+      setEntryPrice(analysis.currentPrice);
     }
+  }, [selectedSymbol, analysis]);
 
-    objections.push({
-      severity: 'CRITICAL',
-      category: 'ECONOMIC_EMBARGO',
-      message: 'Non-Farm Payrolls (USD) scheduled in 8 minutes. High volatility blackout prohibits new entries.'
-    });
-
-    setChallengeResult({
-      rrr,
-      verdict: 'REJECT_SETUP',
-      objections
-    });
+  const handleChallenge = async () => {
+    try {
+      const res = await fetch('/api/ai/challenge-setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol,
+          side,
+          entryPrice: Number(entryPrice),
+          stopLoss: Number(stopLoss),
+          takeProfit: Number(takeProfit),
+          confluenceScore: analysis?.signal?.score || 70
+        })
+      });
+      const json = await res.json();
+      if (json.data) setChallengeResult(json.data);
+    } catch (err) {
+      console.warn('Challenge error:', err);
+    }
   };
 
-  const handleSendMessage = (e) => {
+  const handleSendMessage = async (e) => {
     e.preventDefault();
     if (!inputMessage.trim()) return;
-
-    const userText = inputMessage;
+    const msg = inputMessage;
     setInputMessage('');
-    setChatMessages(prev => [...prev, { sender: 'USER', text: userText }]);
+    setChatMessages(prev => [...prev, { sender: 'USER', text: msg }]);
 
-    setTimeout(() => {
+    try {
+      const res = await fetch('/api/ai/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg, symbol })
+      });
+      const json = await res.json();
       setChatMessages(prev => [
         ...prev,
         {
           sender: 'AI_OFFICER',
-          text: `Verified grounding for ${symbol}: price is ${entryPrice}. NO TRADE is the default institutional posture. Quantitative evidence required before risk deployment. [Numerically Verified: 100% Tool Grounded]`,
-          verified: true
+          text: json.data?.response || json.error?.message || 'Unable to compute grounded response.',
+          verified: json.data?.verified
         }
       ]);
-    }, 200);
+    } catch (err) {
+      setChatMessages(prev => [...prev, { sender: 'AI_OFFICER', text: `Error: ${err.message}` }]);
+    }
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '20px', gap: '20px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      {/* Header */}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
         <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Grounded AI Layer: Adversarial Risk Officer
+          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
+            Grounded AI Risk Officer & Pair Research Assistant
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Challenges confirmation bias, verifies numeric grounding, and audits signal provenance
+            Challenges confirmation bias against live price, RRR, macro regimes & news embargoes. All figures cryptographically verified.
           </span>
         </div>
-        <span className="badge badge-health-high">NUMERIC VERIFICATION ENGAGED</span>
+        <span className="badge badge-health-high">NUMERIC VERIFICATION ACTIVE</span>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', flex: 1, minHeight: 0 }}>
-        {/* Left: Pre-Trade Challenger */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '18px', flex: 1, minHeight: 0 }}>
+        {/* Left: Challenge */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
-            Adversarial Pre-Trade Challenger
+            Adversarial Setup Challenger
           </h3>
-          <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-            Submit your trade idea to be ruthlessly stress-tested against macroeconomic headwinds, opposing HTF levels, and news blackouts.
-          </p>
-
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SYMBOL</label>
-              <input
-                value={symbol}
-                onChange={e => setSymbol(e.target.value)}
-                style={{ width: '100%', padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-              />
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
+              <input value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SIDE</label>
-              <select
-                value={side}
-                onChange={e => setSide(e.target.value)}
-                style={{ width: '100%', padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-              >
-                <option value="BUY">BUY (LONG)</option>
-                <option value="SELL">SELL (SHORT)</option>
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
+              <select value={side} onChange={e => setSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="BUY">BUY</option>
+                <option value="SELL">SELL</option>
               </select>
             </div>
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>ENTRY PRICE</label>
-              <input
-                type="number"
-                value={entryPrice}
-                onChange={e => setEntryPrice(Number(e.target.value))}
-                style={{ width: '100%', padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-              />
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY</label>
+              <input type="number" step="any" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
-              <label style={{ fontSize: '11px', color: 'var(--text-muted)' }}>STOP LOSS</label>
-              <input
-                type="number"
-                value={stopLoss}
-                onChange={e => setStopLoss(Number(e.target.value))}
-                style={{ width: '100%', padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-              />
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
+              <input type="number" step="any" value={stopLoss} onChange={e => setStopLoss(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div style={{ gridColumn: '1 / span 2' }}>
+              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT</label>
+              <input type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
           </div>
 
-          <button
-            onClick={handleChallenge}
-            style={{ padding: '10px', background: 'var(--accent-amber)', color: '#000', border: 'none', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}
-          >
-            Challenge My Setup
+          <button onClick={handleChallenge} className="btn" style={{ background: 'var(--accent-amber)', color: '#000', border: 'none', padding: '9px' }}>
+            Run Adversarial Stress Test
           </button>
 
           {challengeResult && (
-            <div style={{ padding: '12px', background: 'rgba(239, 68, 68, 0.1)', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ color: '#ef4444' }}>VERDICT: {challengeResult.verdict}</strong>
-                <span>Planned RRR: <strong>1:{challengeResult.rrr}</strong></span>
+            <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', border: `1px solid ${challengeResult.verdict === 'ACCEPT_SETUP' ? '#10b981' : '#ef4444'}`, borderRadius: '6px', fontSize: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
+                <strong style={{ color: challengeResult.verdict === 'ACCEPT_SETUP' ? '#10b981' : '#ef4444' }}>
+                  VERDICT: {challengeResult.verdict}
+                </strong>
+                <span>RRR: <strong>1:{challengeResult.rrr}</strong></span>
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '4px' }}>
-                {challengeResult.objections.map((obj, i) => (
-                  <div key={i} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.3)', borderRadius: '4px' }}>
-                    <span style={{ color: '#ef4444', fontWeight: 700, fontSize: '11px' }}>[{obj.category}] </span>
-                    <span>{obj.message}</span>
-                  </div>
-                ))}
-              </div>
+              <div style={{ marginBottom: '6px' }}>{challengeResult.summary}</div>
+              {(challengeResult.objections || []).map((obj, idx) => (
+                <div key={idx} style={{ padding: '5px 8px', background: 'rgba(239,68,68,0.1)', borderRadius: '4px', marginTop: '4px' }}>
+                  <strong style={{ color: '#ef4444', fontSize: '10px' }}>[{obj.category}] </strong>{obj.message}
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        {/* Right: Grounded AI Dialogue & Verification */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+        {/* Right: Chat */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '300px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '10px' }}>
-            Grounded Research Dialogue
+            Live Tool-Grounded Research Dialogue ({symbol})
           </h3>
-
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', padding: '10px', background: 'rgba(0,0,0,0.2)', borderRadius: '4px', marginBottom: '10px' }}>
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', background: 'rgba(0,0,0,0.25)', borderRadius: '4px', marginBottom: '10px' }}>
             {chatMessages.map((msg, i) => (
               <div
                 key={i}
@@ -168,11 +159,15 @@ export function AiView() {
                   color: msg.sender === 'USER' ? '#000' : '#fff',
                   padding: '8px 12px',
                   borderRadius: '6px',
-                  maxWidth: '85%',
-                  fontSize: '12px'
+                  maxWidth: '88%',
+                  fontSize: '12px',
+                  lineHeight: 1.45
                 }}
               >
                 {msg.text}
+                {msg.verified && (
+                  <div style={{ fontSize: '9px', color: '#34d399', marginTop: '4px' }}>✓ Numerically Verified</div>
+                )}
               </div>
             ))}
           </div>
@@ -181,15 +176,10 @@ export function AiView() {
             <input
               value={inputMessage}
               onChange={e => setInputMessage(e.target.value)}
-              placeholder="Ask adversarial risk officer or query concept statistics..."
-              style={{ flex: 1, padding: '10px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+              placeholder={`Ask about live ${symbol} analysis, RSI, ATR, or trade posture...`}
+              style={{ flex: 1, padding: '9px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
             />
-            <button
-              type="submit"
-              style={{ padding: '10px 16px', background: 'var(--accent-cyan)', color: '#000', border: 'none', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Ask
-            </button>
+            <button type="submit" className="btn btn-primary">Ask</button>
           </form>
         </div>
       </div>

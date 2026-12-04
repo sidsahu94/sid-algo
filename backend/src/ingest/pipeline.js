@@ -1,6 +1,6 @@
 /**
  * Ingestion Pipeline Orchestrator
- * Connects Providers -> Normalizer -> Validator -> Sequencer -> CandleBuilder -> Store -> Gateway
+ * Connects Providers -> Normalizer -> Validator -> Sequencer -> CandleBuilder -> Store -> Analyst/Broker -> Gateway
  */
 
 import { normalizeTick, normalizeCandle } from './Normalizer.js';
@@ -11,8 +11,10 @@ import { dataHealthTracker } from './DataHealthTracker.js';
 import { db } from '../database/db.js';
 
 export class IngestionPipeline {
-  constructor(publishCallback) {
+  constructor(publishCallback, listeners = {}) {
     this.publish = publishCallback || (() => {});
+    this.onTickHook = listeners.onTick || null;
+    this.onCandleHook = listeners.onCandle || null;
 
     this.candleBuilder = new CandleBuilder(
       (closedCandle) => this.handleCandleClosed(closedCandle),
@@ -46,6 +48,10 @@ export class IngestionPipeline {
       data: tick
     });
 
+    if (this.onTickHook) {
+      this.onTickHook(tick);
+    }
+
     // Advance CandleBuilder
     this.candleBuilder.processTick(tick);
   }
@@ -67,6 +73,9 @@ export class IngestionPipeline {
   }
 
   handleCandleForming(formingCandle) {
+    // Also persist forming bar so on-demand analysis sees the current candle state
+    db.saveCandle(formingCandle);
+
     this.publish({
       type: 'candle.forming',
       channel: 'candle.forming',
@@ -82,5 +91,9 @@ export class IngestionPipeline {
       channel: 'candle.closed',
       data: closedCandle
     });
+
+    if (this.onCandleHook) {
+      this.onCandleHook(closedCandle);
+    }
   }
 }

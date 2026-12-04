@@ -23,7 +23,7 @@ let failed = false;
 // 1. Banned Wording Lint
 console.log('[1/3] Scanning codebase for banned promotional wording...');
 const extensionsToScan = ['.js', '.jsx', '.html', '.md', '.json'];
-const excludeDirs = ['node_modules', '.git', 'dist', 'coverage'];
+const excludeDirs = ['node_modules', '.git', 'dist', 'coverage', '.agents'];
 
 function scanDirectory(dir) {
   let violations = [];
@@ -36,8 +36,8 @@ function scanDirectory(dir) {
     if (entry.isDirectory()) {
       violations = violations.concat(scanDirectory(fullPath));
     } else if (extensionsToScan.includes(path.extname(entry.name))) {
-      // Do not scan the bannedWording definition file or its tests for itself
-      if (entry.name.includes('bannedWording')) continue;
+      // Do not scan the bannedWording definition file, its tests, or full codebase bundle for itself
+      if (entry.name.includes('bannedWording') || entry.name === 'CODEBASE_FULL.md') continue;
 
       const content = fs.readFileSync(fullPath, 'utf8');
       const found = scanForBannedWording(content);

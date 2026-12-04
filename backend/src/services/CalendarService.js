@@ -32,7 +32,7 @@ export class CalendarService {
         country: 'US',
         currency: 'USD',
         impact: 'RED',
-        scheduledTime: baseTime + (10 * minMs), // Upcoming in 10 minutes
+        scheduledTime: baseTime + (180 * minMs), // Upcoming in 3 hours (outside immediate 15m blackout)
         forecast: '185K',
         previous: '220K',
         actual: null
@@ -43,7 +43,7 @@ export class CalendarService {
         country: 'US',
         currency: 'USD',
         impact: 'RED',
-        scheduledTime: baseTime + (10 * minMs),
+        scheduledTime: baseTime + (180 * minMs),
         forecast: '3.9%',
         previous: '3.8%',
         actual: null

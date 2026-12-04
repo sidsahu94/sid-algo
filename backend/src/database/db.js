@@ -11,9 +11,57 @@ class MemoryStore {
     this.quarantine = [];
     this.signalEvents = [];
     this.trades = [];
-    this.watchlists = ['BTCUSDT', 'ETHUSDT', 'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'];
+    this.watchlists = [
+      'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
+      'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
+      'TSLA', 'NVDA', 'AAPL', 'MSFT', 'SPY', 'QQQ', 'AMD'
+    ];
     this.alerts = [];
     this.auditLog = [];
+    this.analyses = new Map(); // key: `${symbol}:${timeframe}` -> latest analysis snapshot
+    this.paperAccount = {
+      startingBalance: 25000,
+      cash: 25000,
+      positions: [],
+      orders: [],
+      dailyRealizedPnl: 0,
+      tradesToday: 0,
+      ordersToday: 0
+    };
+    this.riskConfig = {
+      budget: 25000,
+      cash_buffer_pct: 10,
+      max_position_pct: 75,
+      max_order_usd: 15000,
+      min_order_usd: 5,
+      max_loss_per_trade_usd: 250,
+      max_daily_loss_usd: 750,
+      max_trades_per_day: 6,
+      max_orders_per_day: 20,
+      min_reward_risk: 1.5,
+      require_stop: true,
+      no_entries_before: '09:45',
+      no_entries_after: '15:30',
+      flat_by: '15:55',
+      paper: true,
+      allow_short: true,
+      enforce_equity_window: false, // Toggleable strictly for US Equities RTH
+      pdt_guard: false,
+      blocked: []
+    };
+  }
+
+  saveAnalysis(symbol, timeframe, analysis) {
+    this.analyses.set(`${symbol}:${timeframe}`, analysis);
+    return analysis;
+  }
+
+  getAnalysis(symbol, timeframe = '1m') {
+    return this.analyses.get(`${symbol}:${timeframe}`) || null;
+  }
+
+  getAllAnalyses() {
+    return Array.from(this.analyses.values());
   }
 
   saveCandle(candle) {

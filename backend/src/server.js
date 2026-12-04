@@ -1,6 +1,7 @@
 /**
  * Master Backend Server
- * Initializes Express, WebSocket Gateway, Ingestion Pipeline, and Market Data Providers.
+ * Initializes Express, WebSocket Gateway, Live Bybit + Yahoo Providers,
+ * Live Algorithmic Analyst, and Paper Position Monitor.
  */
 
 import http from 'node:http';
@@ -11,6 +12,7 @@ import { WebSocketGateway } from './websocket/gateway.js';
 import { IngestionPipeline } from './ingest/pipeline.js';
 import { providerRegistry } from './providers/ProviderRegistry.js';
 import { db } from './database/db.js';
+import { liveAnalyst, paperBroker, setBroadcastHandler } from './services/platformContainer.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -33,53 +35,83 @@ app.get('/', (req, res) => {
 
 const server = http.createServer(app);
 
-// Initialize WebSocket Gateway
+// Initialize WebSocket Gateway & wire broadcast to shared platform container
 const wsGateway = new WebSocketGateway(server);
+setBroadcastHandler((event) => wsGateway.broadcast(event));
 
-// Initialize Ingestion Pipeline
-const pipeline = new IngestionPipeline((event) => {
-  wsGateway.broadcast(event);
-});
+// Initialize Ingestion Pipeline wired directly into LiveAnalyst + PaperBroker
+const pipeline = new IngestionPipeline(
+  (event) => wsGateway.broadcast(event),
+  {
+    onTick: (tick) => {
+      paperBroker.onTick(tick);
+      liveAnalyst.onMarketEvent({ ...tick, type: 'tick', timeframe: '1m' });
+    },
+    onCandle: (candle) => {
+      liveAnalyst.onMarketEvent({ ...candle, type: 'candle' });
+    }
+  }
+);
 
-// Start Ingestion from Providers
-console.log('[Ingestion] Attaching market data providers...');
+// Start Live Market Data Ingestion
+console.log('[Ingestion] Attaching live market data providers...');
 
-// 1. Binance Live Crypto Streams
-const binance = providerRegistry.get('binance-spot');
-if (binance) {
-  binance.subscribe({
-    symbols: ['BTCUSDT', 'ETHUSDT'],
-    onData: (event) => pipeline.processRawEvent(event, 'binance-spot'),
-    onError: (err) => console.warn('[Ingestion] Binance error:', err.message)
+const watchlist = db.getWatchlist();
+const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('USDC'));
+const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
+
+// 1. Live Bybit Crypto Spot WebSocket (ticks + 1m klines)
+const bybit = providerRegistry.get('bybit-spot');
+if (bybit && cryptoSymbols.length > 0) {
+  bybit.subscribe({
+    symbols: cryptoSymbols,
+    onData: (event) => pipeline.processRawEvent(event, 'bybit-spot'),
+    onError: (err) => console.warn('[Ingestion] Bybit notice:', err.message)
   });
 }
 
-// 2. Deterministic Synthetic Feed for FX & Spot Gold
-const synthetic = providerRegistry.get('synthetic-demo');
-if (synthetic) {
-  synthetic.subscribe({
-    symbols: ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'],
-    onData: (event) => pipeline.processRawEvent(event, 'synthetic-demo')
+// 2. Live Yahoo Finance Quotes for US Equities, ETFs, FX & COMEX Gold (GC=F)
+const yahoo = providerRegistry.get('yahoo-finance');
+if (yahoo && yahooSymbols.length > 0) {
+  yahoo.subscribe({
+    symbols: yahooSymbols,
+    pollIntervalMs: 8000,
+    onData: (event) => pipeline.processRawEvent(event, 'yahoo-finance')
   });
 }
 
-// Pre-load initial candles for fast chart initialization
+// Pre-fill initial multi-asset candles & run initial algo analysis in parallel
 async function prefillInitialData() {
-  const watchlist = db.getWatchlist();
-  console.log(`[Ingestion] Pre-filling historical candles for ${watchlist.length} symbols...`);
+  console.log(`[Ingestion] Parallel pre-fill & initial algorithmic scan across ${watchlist.length} symbols...`);
 
-  for (const sym of watchlist) {
+  await Promise.all(watchlist.map(async (sym) => {
     try {
-      const provider = providerRegistry.resolveProvider(sym);
-      const bars = await provider.getHistoricalCandles({ symbol: sym, timeframe: '1m', limit: 100 });
+      const bars = await providerRegistry.fetchHistoricalWithFailover({
+        symbol: sym,
+        timeframe: '5m',
+        limit: 150
+      });
       for (const bar of bars) {
         db.saveCandle(bar);
       }
+      if (bars.length > 0) {
+        const last = bars[bars.length - 1];
+        db.saveTick({
+          symbol: sym,
+          price: last.close,
+          timestamp: last.timestamp,
+          feed: last.feed,
+          isSynthetic: Boolean(last.isSynthetic),
+          dataMode: last.isSynthetic ? 'SYNTHETIC' : 'LIVE'
+        });
+      }
+      await liveAnalyst.analyzeSymbol(sym, '5m', { recordAll: false });
     } catch (err) {
       console.warn(`[Ingestion] Pre-fill notice for ${sym}:`, err.message);
     }
-  }
-  console.log('[Ingestion] Pre-fill complete.');
+  }));
+
+  console.log('[Ingestion] Parallel pre-fill & initial algo analysis complete.');
 }
 
 server.listen(PORT, async () => {
@@ -90,7 +122,6 @@ server.listen(PORT, async () => {
   await prefillInitialData();
 });
 
-// Graceful Shutdown
 function handleShutdown() {
   console.log('\n[Server] Shutting down gracefully...');
   wsGateway.close();

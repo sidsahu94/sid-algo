@@ -16,9 +16,13 @@ export function normalizeTick(rawTick, feedId) {
     price,
     bid: rawTick.bid !== undefined ? Number(Number(rawTick.bid).toFixed(spec.pricePrecision)) : undefined,
     ask: rawTick.ask !== undefined ? Number(Number(rawTick.ask).toFixed(spec.pricePrecision)) : undefined,
+    prevClose: rawTick.prevClose !== undefined && rawTick.prevClose !== null ? Number(rawTick.prevClose) : undefined,
+    changePct: rawTick.changePct !== undefined && rawTick.changePct !== null ? Number(rawTick.changePct) : undefined,
+    volume: rawTick.volume24h ?? rawTick.volume ?? undefined,
     size: rawTick.size ? Number(rawTick.size) : 0,
     timestamp: typeof rawTick.timestamp === 'number' ? rawTick.timestamp : Date.now(),
     priceSide: rawTick.priceSide || (rawTick.bid && rawTick.ask ? 'bid_ask' : 'mid'),
+    dataMode: rawTick.dataMode || (rawTick.isSynthetic ? 'SYNTHETIC' : 'LIVE'),
     isSynthetic: Boolean(rawTick.isSynthetic)
   };
 }

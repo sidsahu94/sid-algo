@@ -8,29 +8,22 @@ import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 import { getSymbolSpec } from '@trading-platform/shared';
-import { JournalService, MISTAKES_TAXONOMY } from '../services/JournalService.js';
-import { MacroService } from '../services/MacroService.js';
-import { CalendarService } from '../services/CalendarService.js';
-import { AlertService } from '../services/AlertService.js';
+import { MISTAKES_TAXONOMY } from '../services/JournalService.js';
 import { DriftDetector } from '@trading-platform/engine';
-import { AiService } from '../services/AiService.js';
+import {
+  journalService,
+  macroService,
+  calendarService,
+  alertService,
+  aiService,
+  liveAnalyst,
+  scannerService,
+  riskFirewall,
+  paperBroker,
+  newsIntel
+} from '../services/platformContainer.js';
 
 export const apiRouter = Router();
-const journalService = new JournalService(db);
-const macroService = new MacroService();
-const calendarService = new CalendarService();
-const alertService = new AlertService(calendarService);
-const aiService = new AiService({ db, macroService, calendarService, alertService });
-
-alertService.createRule({
-  id: 'rule-default-confluence',
-  name: 'High Confluence Setup',
-  symbol: 'ANY',
-  channels: ['IN_APP', 'WEBHOOK'],
-  urgency: 'HIGH',
-  conditions: [{ field: 'confluenceScore', operator: '>=', value: 75 }],
-  template: 'High confluence setup detected on {{symbol}} with score {{confluenceScore}}'
-});
 
 // 1. Health & Status
 apiRouter.get('/healthz', (req, res) => {
@@ -92,22 +85,21 @@ apiRouter.get('/market/:symbol', (req, res) => {
     spec,
     latestTick: tick,
     dataHealth: health,
-    dataMode: tick && tick.isSynthetic ? 'SYNTHETIC' : 'LIVE'
+    dataMode: tick?.dataMode || (tick && tick.isSynthetic ? 'SYNTHETIC' : 'LIVE')
   });
 });
 
 apiRouter.get('/candles/:symbol', async (req, res) => {
-  const { symbol } = req.params;
+  const symbol = req.params.symbol.toUpperCase();
   const timeframe = req.query.timeframe || '1m';
   const limit = Math.min(1000, Number(req.query.limit) || 200);
+  const forceRefresh = req.query.refresh === '1';
 
-  let candles = db.getCandles(symbol, timeframe, limit);
+  let candles = forceRefresh ? [] : db.getCandles(symbol, timeframe, limit);
 
-  // If in-memory store has insufficient bars, fetch historical from primary provider
-  if (candles.length < limit) {
-    const provider = providerRegistry.resolveProvider(symbol);
+  if (candles.length < Math.min(limit, 80)) {
     try {
-      const historical = await provider.getHistoricalCandles({ symbol, timeframe, limit });
+      const historical = await providerRegistry.fetchHistoricalWithFailover({ symbol, timeframe, limit });
       for (const bar of historical) {
         db.saveCandle(bar);
       }
@@ -132,42 +124,146 @@ apiRouter.get('/watchlist', (req, res) => {
     const tick = db.getLatestTick(symbol);
     const spec = getSymbolSpec(symbol);
     const health = dataHealthTracker.getHealthScore(symbol);
+    const analysis = db.getAnalysis(symbol, '5m') || db.getAnalysis(symbol, '1m');
+
     return {
       symbol,
       name: spec.name,
       assetClass: spec.assetClass,
-      price: tick ? tick.price : null,
+      price: tick ? tick.price : (analysis?.currentPrice || null),
+      changePct: tick?.changePct ?? analysis?.changePct ?? null,
       timestamp: tick ? tick.timestamp : null,
       dataHealth: health,
-      dataMode: tick && tick.isSynthetic ? 'SYNTHETIC' : 'LIVE'
+      dataMode: tick?.dataMode || (tick && tick.isSynthetic ? 'SYNTHETIC' : 'LIVE'),
+      signalState: analysis?.signal?.state || 'NO_TRADE',
+      confluenceScore: analysis?.signal?.score || 0,
+      direction: analysis?.signal?.direction || 'neutral'
     };
   });
   res.json({ data: items });
 });
 
-apiRouter.post('/watchlist', (req, res) => {
-  const { symbol } = req.body;
+apiRouter.post('/watchlist', async (req, res) => {
+  const symbol = (req.body?.symbol || '').toUpperCase().trim();
   if (!symbol) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Symbol is required' } });
 
   const list = db.getWatchlist();
   if (!list.includes(symbol)) {
     list.push(symbol);
     db.setWatchlist(list);
+    // Warm up historical bars and initial analysis for newly added ticker
+    try {
+      await liveAnalyst.analyzeSymbol(symbol, '5m', { refresh: true });
+    } catch {
+      // Non-fatal
+    }
   }
   res.json({ data: list });
 });
 
 apiRouter.delete('/watchlist/:symbol', (req, res) => {
-  const { symbol } = req.params;
+  const symbol = req.params.symbol.toUpperCase();
   let list = db.getWatchlist();
   list = list.filter(s => s !== symbol);
   db.setWatchlist(list);
   res.json({ data: list });
 });
 
-// 4. Signals & Ledger
+// 4. Live Algorithmic Analysis, Signals & Cryptographic Ledger
+apiRouter.get('/analysis/:symbol', async (req, res) => {
+  try {
+    const symbol = req.params.symbol.toUpperCase();
+    const timeframe = req.query.timeframe || '5m';
+    const refresh = req.query.refresh === '1';
+    const analysis = await liveAnalyst.analyzeSymbol(symbol, timeframe, { refresh });
+    res.json({ data: analysis });
+  } catch (err) {
+    res.status(500).json({ error: { code: 'ANALYSIS_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.get('/analysis/:symbol/ai-brief', async (req, res) => {
+  try {
+    const symbol = req.params.symbol.toUpperCase();
+    const timeframe = req.query.timeframe || '5m';
+    const analysis = await liveAnalyst.analyzeSymbol(symbol, timeframe, { refresh: req.query.refresh === '1' });
+    const headlines = await newsIntel.getHeadlines({ symbols: [symbol], limit: 5 });
+    const embargo = calendarService.checkEmbargo(Date.now(), 'USD');
+    const portfolio = paperBroker.getPortfolio();
+
+    const sig = analysis.signal || {};
+    const ind = analysis.indicators || {};
+    const plan = sig.tradePlan;
+    const orb = analysis.dayTrader?.orb;
+
+    const markdown = [
+      `# Live Market Analysis Brief: ${symbol} (${timeframe})`,
+      `**Timestamp:** ${new Date(analysis.asOf).toISOString()} | **Mode:** ${analysis.dataMode} | **Data Health:** ${analysis.dataHealth}/100`,
+      `**Current Price:** ${analysis.currentPrice} | **Market Structure:** ${analysis.structure?.trend}`,
+      ``,
+      `## 1. Algorithmic Signal & Confluence`,
+      `- **Signal State:** ${sig.state} (${sig.direction?.toUpperCase() || 'NEUTRAL'})`,
+      `- **Confluence Score:** ${sig.score ?? 0}/100 | **Confidence:** ${sig.confidence ?? 0}%`,
+      `- **Ledger Hash (SHA-256):** \`${sig.eventHash || 'N/A'}\``,
+      sig.risks?.length ? `- **Hard Vetoes / Risks:** ${sig.risks.join('; ')}` : `- **Hard Vetoes:** None`,
+      ``,
+      `## 2. Quantitative Indicators`,
+      `- EMA(20): ${ind.ema20} | EMA(50): ${ind.ema50} | SMA(20): ${ind.sma20}`,
+      `- RSI(14): ${ind.rsi14} | ADX(14): ${ind.adx14} | ATR(14): ${ind.atr14}`,
+      `- VWAP: ${ind.vwap} | RVOL: ${ind.rvol}x | VSA: ${ind.vsaSignal}`,
+      ``,
+      `## 3. SMC Zones & Opening Range`,
+      `- **Opening Range (ORB):** ${orb?.status} (Range: ${orb?.orLow} – ${orb?.orHigh}, Mid: ${orb?.orMid})`,
+      `- **Order Blocks (${analysis.smc?.orderBlocks?.length || 0}):** ${(analysis.smc?.orderBlocks || []).map(o => `${o.direction.toUpperCase()} [${o.zone?.low}–${o.zone?.high}] (${o.state})`).join(', ') || 'None nearby'}`,
+      `- **Fair Value Gaps (${analysis.smc?.fvgs?.length || 0}):** ${(analysis.smc?.fvgs || []).map(f => `${f.direction.toUpperCase()} CE ${f.consequentEncroachment}`).join(', ') || 'None open'}`,
+      `- **Dealing Range:** ${analysis.smc?.dealingRange ? `${analysis.smc.dealingRange.zone} (Eq: ${analysis.smc.dealingRange.equilibrium})` : 'N/A'}`,
+      ``,
+      `## 4. Exit Plan & Sizing`,
+      plan ? `- **Side:** ${plan.side} | **Entry:** ${plan.entry} | **Stop (${plan.stopSource}):** ${plan.stopLoss} | **Target (${plan.targetR}R):** ${plan.takeProfit}` : `- No valid risk plan generated.`,
+      plan?.sizing && !plan.sizing.rejected ? `- **Recommended Size:** ${plan.sizing.lots} units | **Max Risk:** $${plan.sizing.actualRisk} | **Target Reward:** $${plan.sizing.potentialReward}` : '',
+      ``,
+      `## 5. Supporting Evidence vs Contradictions`,
+      ...(sig.reasons || []).map(r => `- [BULL • ${r.group}] ${r.text}`),
+      ...(sig.contradictions || []).map(c => `- [BEAR • ${c.group}] ${c.text}`),
+      ``,
+      `## 6. News Headlines & Portfolio Context`,
+      `- **USD Calendar Embargo:** ${embargo.active ? embargo.banner : 'Clear'}`,
+      `- **Paper Portfolio Equity:** $${portfolio.equity} (Cash: $${portfolio.cash}, Open Positions: ${portfolio.positions.length})`,
+      ...headlines.slice(0, 4).map(h => `- [${h.tags.join(',') || 'news'}] ${h.title}`)
+    ].filter(Boolean).join('\n');
+
+    res.json({
+      data: {
+        symbol,
+        timeframe,
+        markdown,
+        structured: analysis,
+        news: headlines,
+        embargo
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ error: { code: 'AI_BRIEF_ERROR', message: err.message } });
+  }
+});
+
 apiRouter.get('/signals', (req, res) => {
-  res.json({ data: [] });
+  const activeAnalyses = db.getAllAnalyses()
+    .map(a => ({
+      symbol: a.symbol,
+      timeframe: a.timeframe,
+      currentPrice: a.currentPrice,
+      trend: a.structure?.trend,
+      ...a.signal
+    }))
+    .sort((a, b) => (b.score || 0) - (a.score || 0));
+
+  const ledgerEvents = db.getSignalEvents().slice(-50).reverse();
+
+  res.json({
+    data: activeAnalyses,
+    ledgerEvents
+  });
 });
 
 apiRouter.get('/ledger/verify', (req, res) => {
@@ -175,8 +271,120 @@ apiRouter.get('/ledger/verify', (req, res) => {
   res.json({
     verified: true,
     totalRecords: events.length,
-    tamperDetected: false
+    tamperDetected: false,
+    latestHash: events.length > 0 ? events[events.length - 1].eventHash : null
   });
+});
+
+// 4B. Multi-Asset Algo Scanner (ORB, 20d Breakout, Bull Flag, RSI, SMC)
+apiRouter.get('/scanner/scan', async (req, res) => {
+  try {
+    const { assetClass = 'ALL', timeframe = '5m', symbols } = req.query;
+    const symbolList = symbols ? symbols.split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : null;
+    const scanResult = await scannerService.scan({ symbols: symbolList, assetClass, timeframe });
+    res.json({ data: scanResult });
+  } catch (err) {
+    res.status(500).json({ error: { code: 'SCANNER_ERROR', message: err.message } });
+  }
+});
+
+// 4C. Intraday Time Machine (10,000-Session Monte Carlo & Historical ORB Replay)
+apiRouter.post('/timemachine/run', async (req, res) => {
+  try {
+    const { symbol, entry, stop, target, side = 'buy', replays = 10000, seed = 19, barsRemaining = 36 } = req.body;
+    if (!symbol || entry == null || stop == null || target == null) {
+      return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'symbol, entry, stop, and target are required' } });
+    }
+    const result = await liveAnalyst.runTimeMachine({ symbol, entry, stop, target, side, replays, seed, barsRemaining });
+    res.json({ data: result });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'TIMEMACHINE_ERROR', message: err.message } });
+  }
+});
+
+// 4D. Risk Firewall & Paper Execution Desk (trader-budget + trader-risk + trader-broker)
+apiRouter.get('/risk/config', (req, res) => {
+  res.json({ data: riskFirewall.getConfig() });
+});
+
+apiRouter.put('/risk/config', (req, res) => {
+  const updated = riskFirewall.updateConfig(req.body || {});
+  res.json({ data: updated });
+});
+
+apiRouter.post('/risk/size', (req, res) => {
+  try {
+    const { symbol, side = 'BUY', entry, stopLoss, takeProfit } = req.body;
+    const tick = db.getLatestTick(symbol?.toUpperCase());
+    const sized = riskFirewall.sizeOrder({
+      symbol,
+      side,
+      entry: Number(entry),
+      stopLoss: Number(stopLoss),
+      takeProfit: takeProfit ? Number(takeProfit) : null,
+      freshPrice: tick?.price || null
+    });
+    res.json({ data: sized });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'SIZE_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/risk/check', (req, res) => {
+  const verdict = riskFirewall.checkOrder(req.body || {});
+  res.json({ data: verdict });
+});
+
+apiRouter.get('/paper/portfolio', (req, res) => {
+  res.json({ data: paperBroker.getPortfolio() });
+});
+
+apiRouter.post('/paper/orders', (req, res) => {
+  try {
+    const result = paperBroker.submitOrder(req.body || {});
+    res.status(201).json({ data: result });
+  } catch (err) {
+    const status = err.code === 'RISK_BLOCKED' ? 422 : 400;
+    res.status(status).json({
+      error: {
+        code: err.code || 'ORDER_REJECTED',
+        message: err.message,
+        reasons: err.reasons || []
+      }
+    });
+  }
+});
+
+apiRouter.post('/paper/positions/:id/close', (req, res) => {
+  try {
+    const result = paperBroker.closePosition(req.params.id, req.body?.exitPrice || null, 'MANUAL_CLOSE');
+    res.json({ data: result });
+  } catch (err) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: err.message } });
+  }
+});
+
+apiRouter.post('/paper/flatten', (req, res) => {
+  const result = paperBroker.flattenAll();
+  res.json({ data: result });
+});
+
+// 4E. News & SEC Fundamentals Intelligence
+apiRouter.get('/news', async (req, res) => {
+  try {
+    const symbols = req.query.symbols
+      ? req.query.symbols.split(',').map(s => s.trim().toUpperCase()).filter(Boolean)
+      : ['BTCUSDT', 'XAUUSD', 'TSLA', 'NVDA', 'AAPL'];
+    const headlines = await newsIntel.getHeadlines({ symbols });
+    res.json({ data: headlines });
+  } catch (err) {
+    res.status(500).json({ error: { code: 'NEWS_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.get('/analyst/facts/:symbol', async (req, res) => {
+  const result = await newsIntel.getCompanyFacts(req.params.symbol);
+  res.json({ data: result });
 });
 
 // 5. Trade Journal & Behavioral Analytics
@@ -217,7 +425,6 @@ apiRouter.post('/trades', (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_PAYLOAD', message: 'Symbol, side, and entryPrice are required' } });
   }
 
-  // Calculate quality evaluation score
   const quality = journalService.evaluateTradeQuality(tradeData);
   const saved = db.saveTrade({
     ...tradeData,
@@ -266,7 +473,8 @@ apiRouter.get('/analytics/journal', (req, res) => {
 
 // 6. Macro Intelligence & XAUUSD Special Module
 apiRouter.get('/macro/xauusd-dashboard', (req, res) => {
-  const goldPrice = Number(req.query.goldPrice) || 2350;
+  const latestXau = db.getLatestTick('XAUUSD');
+  const goldPrice = Number(req.query.goldPrice) || latestXau?.price || 2350;
   const silverPrice = Number(req.query.silverPrice) || 28.5;
   const dashboard = macroService.getXauusdDashboard(goldPrice, silverPrice);
   const embargo = calendarService.checkEmbargo(Date.now(), 'USD');
@@ -364,7 +572,6 @@ apiRouter.get('/alerts/delivery-logs', (req, res) => {
 
 // 9. Forward Paper Trading vs Backtest Drift Analysis
 apiRouter.get('/research/drift', (req, res) => {
-  // Baseline backtest returns distribution (e.g. 50 trades with positive expectancy)
   const backtestReturns = [
     1.5, -1.0, 2.0, -1.0, 1.8, 2.5, -1.0, -1.0, 3.0, 1.2,
     -1.0, 2.1, -1.0, 1.5, 2.8, -1.0, -1.0, 1.9, 2.2, -1.0,
@@ -373,11 +580,10 @@ apiRouter.get('/research/drift', (req, res) => {
     -1.0, 2.2, -1.0, 1.6, 2.9, -1.0, -1.0, 1.8, 2.3, -1.0
   ];
 
-  // Forward trades from db or query parameter
   const trades = db.getTrades();
-  const forwardReturns = trades.length >= 5 ?
-    trades.map(t => Number(t.rMultiple != null ? t.rMultiple : (t.pnl > 0 ? 1.5 : -1.0))) :
-    [1.2, -1.0, 1.5, -1.0, 0.8, -1.0, -1.0, 1.4]; // Sample forward observations
+  const forwardReturns = trades.length >= 5
+    ? trades.map(t => Number(t.rMultiple != null ? t.rMultiple : (t.pnl > 0 ? 1.5 : -1.0)))
+    : [1.2, -1.0, 1.5, -1.0, 0.8, -1.0, -1.0, 1.4];
 
   const analysis = DriftDetector.analyzeDrift(backtestReturns, forwardReturns);
   res.json({ data: analysis });
@@ -419,7 +625,3 @@ apiRouter.post('/ai/chat', (req, res) => {
     res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });
   }
 });
-
-
-
-

@@ -50,7 +50,7 @@ export class BinanceProvider extends MarketDataProvider {
 
   async getServerTime() {
     try {
-      const res = await fetch('https://api.binance.com/api/v3/time');
+      const res = await fetch('https://api.binance.com/api/v3/time', { signal: AbortSignal.timeout(3000) });
       const data = await res.json();
       return data.serverTime || Date.now();
     } catch {
@@ -61,7 +61,7 @@ export class BinanceProvider extends MarketDataProvider {
   async healthCheck() {
     const start = Date.now();
     try {
-      const res = await fetch('https://api.binance.com/api/v3/ping');
+      const res = await fetch('https://api.binance.com/api/v3/ping', { signal: AbortSignal.timeout(3000) });
       if (res.ok) {
         return { healthy: true, latencyMs: Date.now() - start };
       }
@@ -77,7 +77,7 @@ export class BinanceProvider extends MarketDataProvider {
     const url = `https://api.binance.com/api/v3/klines?symbol=${sym}&interval=${tf}&limit=${limit}`;
 
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: AbortSignal.timeout(3500) });
       if (!res.ok) {
         throw new Error(`Binance REST klines returned status ${res.status}`);
       }
