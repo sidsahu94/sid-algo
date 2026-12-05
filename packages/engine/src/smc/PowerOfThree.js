@@ -12,11 +12,11 @@ export function detectPowerOfThree(candles) {
   let asiaLow = Infinity;
   let hasAsiaBars = false;
 
-  const currentDay = new Date(candles[candles.length - 1].timestamp).getUTCDate();
+  const currentDay = new Date(candles[candles.length - 1].timestamp).toISOString().slice(0, 10);
 
   for (const c of candles) {
     const d = new Date(c.timestamp);
-    if (d.getUTCDate() !== currentDay) continue;
+    if (d.toISOString().slice(0, 10) !== currentDay) continue;
 
     const hour = d.getUTCHours();
     if (hour >= 0 && hour < 7) {
@@ -32,7 +32,7 @@ export function detectPowerOfThree(candles) {
   let judasSwing = null;
   for (const c of candles) {
     const d = new Date(c.timestamp);
-    if (d.getUTCDate() !== currentDay) continue;
+    if (d.toISOString().slice(0, 10) !== currentDay) continue;
     const hour = d.getUTCHours();
 
     if (hour >= 7 && hour < 10) {

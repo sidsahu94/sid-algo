@@ -17,6 +17,7 @@ import { PaperBrokerService } from './PaperBrokerService.js';
 import { NewsIntelService } from './NewsIntelService.js';
 import { AutoTraderService } from './AutoTraderService.js';
 import { StrategyService } from './StrategyService.js';
+import { ExecutionController } from './ExecutionController.js';
 
 let broadcastFn = () => {};
 
@@ -82,10 +83,17 @@ export const riskFirewall = new RiskFirewallService({
   calendarService
 });
 
+export const executionController = new ExecutionController({
+  db,
+  providerRegistry,
+  broadcast: (evt) => broadcastFn(evt)
+});
+
 export const paperBroker = new PaperBrokerService({
   db,
   riskFirewall,
   journalService,
+  executionController,
   broadcast: (evt) => broadcastFn(evt)
 });
 
@@ -93,6 +101,7 @@ export const autoTrader = new AutoTraderService({
   db,
   riskFirewall,
   paperBroker,
+  executionController,
   broadcast: (evt) => broadcastFn(evt)
 });
 

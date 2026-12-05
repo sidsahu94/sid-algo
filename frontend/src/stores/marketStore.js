@@ -16,6 +16,7 @@ export function useMarketStore() {
   const [analysis, setAnalysis] = useState(null);
   const [paperPortfolio, setPaperPortfolio] = useState(null);
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
+  const [executionState, setExecutionState] = useState(null);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
@@ -178,6 +179,33 @@ export function useMarketStore() {
     }
   }, []);
 
+  const refreshExecutionState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/execution/state');
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) setExecutionState(json.data);
+    } catch {
+      // Ignore transient error
+    }
+  }, []);
+
+  const setOperatingMode = useCallback(async (operatingMode) => {
+    try {
+      const res = await fetch('/api/execution/mode', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operatingMode })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Mode switch failed');
+      setExecutionState(json.data);
+      pushToast(`Operating mode set to ${json.data?.operatingMode}`, 'success');
+    } catch (err) {
+      pushToast(err.message, 'error');
+    }
+  }, [pushToast]);
+
   const toggleAutoTrader = useCallback(async () => {
     try {
       const res = await fetch('/api/autotrader/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -194,12 +222,13 @@ export function useMarketStore() {
     refreshWatchlist();
     refreshPortfolio();
     refreshAutoTrader();
+    refreshExecutionState();
     const timer = setInterval(() => {
       refreshWatchlist();
       checkHealth(selectedSymbolRef.current);
     }, 10000);
     return () => clearInterval(timer);
-  }, [refreshWatchlist, refreshPortfolio, refreshAutoTrader, checkHealth]);
+  }, [refreshWatchlist, refreshPortfolio, refreshAutoTrader, refreshExecutionState, checkHealth]);
 
   // Clear stale chart/analysis immediately on switch & abort obsolete in-flight requests
   useEffect(() => {
@@ -349,6 +378,8 @@ export function useMarketStore() {
               }
             } else if (payload.type === 'paper.portfolio') {
               setPaperPortfolio(payload.data);
+            } else if (payload.type === 'execution.state') {
+              setExecutionState(payload.data);
             } else if (payload.type === 'autotrader.status') {
               setAutoTraderStatus(payload.data);
             } else if (payload.type === 'autotrader.decision') {
@@ -426,6 +457,8 @@ export function useMarketStore() {
     autoTraderStatus,
     toggleAutoTrader,
     refreshAutoTrader,
+    executionState,
+    setOperatingMode,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,

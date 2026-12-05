@@ -27,48 +27,65 @@ export class CalendarService {
   }
 
   async refreshLiveEvents() {
-    try {
-      const res = await fetch('https://nfs.faireconomy.media/ff_calendar_thisweek.json', {
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; trading-platform/2.0)' },
-        signal: AbortSignal.timeout(6000)
-      });
-      if (!res.ok) {
-        this.source = 'UNAVAILABLE';
-        return { synced: false, count: this.events.length, source: this.source };
-      }
-      const rows = await res.json();
-      if (!Array.isArray(rows)) {
-        this.source = 'UNAVAILABLE';
-        return { synced: false, count: this.events.length, source: this.source };
-      }
+    const urls = [
+      'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+      'https://cdn-nfs.faireconomy.media/ff_calendar_thisweek.json'
+    ];
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, {
+          headers: {
+            'User-Agent': 'sid-algo-terminal/2.2',
+            'Accept': 'application/json'
+          },
+          signal: AbortSignal.timeout(6000)
+        });
+        if (!res.ok) {
+          lastErr = `HTTP ${res.status}`;
+          continue;
+        }
+        const rows = await res.json();
+        if (!Array.isArray(rows)) {
+          lastErr = 'Invalid calendar JSON array';
+          continue;
+        }
 
-      const parsed = rows
-        .map((r, idx) => {
-          const ts = Date.parse(r.date);
-          if (!Number.isFinite(ts)) return null;
-          return {
-            id: `ff_${ts}_${idx}`,
-            event: r.title,
-            country: r.country,
-            currency: String(r.country || '').toUpperCase(),
-            impact: mapImpact(r.impact),
-            scheduledTime: ts,
-            forecast: r.forecast || null,
-            previous: r.previous || null,
-            actual: r.actual || null,
-            source: 'FOREX_FACTORY_LIVE'
-          };
-        })
-        .filter(Boolean);
+        const parsed = rows
+          .map((r, idx) => {
+            const ts = Date.parse(r.date);
+            if (!Number.isFinite(ts)) return null;
+            return {
+              id: `ff_${ts}_${idx}`,
+              event: r.title,
+              country: r.country,
+              currency: String(r.country || '').toUpperCase(),
+              impact: mapImpact(r.impact),
+              scheduledTime: ts,
+              forecast: r.forecast || null,
+              previous: r.previous || null,
+              actual: r.actual || null,
+              source: 'FOREX_FACTORY_LIVE'
+            };
+          })
+          .filter(Boolean);
 
-      this.events = parsed;
-      this.source = 'LIVE_CALENDAR';
-      this.lastSyncAt = Date.now();
-      return { synced: true, count: parsed.length, source: this.source };
-    } catch (err) {
-      this.source = 'UNAVAILABLE';
-      return { synced: false, count: this.events.length, error: err.message, source: this.source };
+        this.events = parsed;
+        this.source = 'LIVE_CALENDAR';
+        this.lastSyncAt = Date.now();
+        return { synced: true, count: parsed.length, source: this.source };
+      } catch (err) {
+        lastErr = err.message;
+      }
     }
+
+    if (this.events.length > 0 && Date.now() - this.lastSyncAt < 7 * 86400 * 1000) {
+      this.source = 'CACHED_WEEKLY';
+      return { synced: false, count: this.events.length, error: lastErr, source: this.source };
+    }
+
+    this.source = 'UNAVAILABLE';
+    return { synced: false, count: this.events.length, error: lastErr, source: this.source };
   }
 
   getEvents({ currency, impact, from = 0, to = Infinity, limit = 50 } = {}) {

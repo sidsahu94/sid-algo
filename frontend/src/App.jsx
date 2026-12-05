@@ -43,6 +43,8 @@ export function App() {
     refreshPortfolio,
     autoTraderStatus,
     toggleAutoTrader,
+    executionState,
+    setOperatingMode,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,
@@ -235,6 +237,29 @@ export function App() {
           >
             🤖 {botEnabled ? 'BOT LIVE' : 'BOT PAUSED'}
           </button>
+
+          {executionState && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <select
+                aria-label="Execution Operating Mode"
+                value={executionState.operatingMode}
+                onChange={(e) => setOperatingMode(e.target.value)}
+                style={{ fontSize: '10px', padding: '3px 5px', background: 'var(--bg-card)', color: executionState.operatingMode === 'ANALYSIS_ONLY' ? '#fbbf24' : '#34d399', border: '1px solid var(--border-color)', borderRadius: '4px', fontWeight: 700 }}
+                title="Operating Mode: ANALYSIS_ONLY / MANUAL / AUTOMATED"
+              >
+                <option value="ANALYSIS_ONLY">ANALYSIS</option>
+                <option value="MANUAL">MANUAL</option>
+                <option value="AUTOMATED">AUTOMATED</option>
+              </select>
+              <span
+                className="badge"
+                style={{ fontSize: '10px', padding: '2px 6px', background: 'rgba(6,182,212,0.14)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.35)' }}
+                title={executionState.hasVerifiedLiveBroker ? 'Verified broker connected' : 'LIVE execution locked (PAPER environment isolated; no live broker keys configured)'}
+              >
+                {executionState.environment === 'LIVE' ? 'LIVE' : 'PAPER | LIVE LOCKED'}
+              </span>
+            </div>
+          )}
 
           {paperPortfolio && (
             <button
@@ -665,6 +690,7 @@ export function App() {
             analysis={analysis}
             portfolio={paperPortfolio}
             autoTraderStatus={autoTraderStatus}
+            executionState={executionState}
             onToggleAutoTrader={toggleAutoTrader}
             onRefreshPortfolio={refreshPortfolio}
             onNotice={pushToast}

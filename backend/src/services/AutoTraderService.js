@@ -6,10 +6,11 @@
  */
 
 export class AutoTraderService {
-  constructor({ db, riskFirewall, paperBroker, broadcast }) {
+  constructor({ db, riskFirewall, paperBroker, executionController = null, broadcast }) {
     this.db = db;
     this.riskFirewall = riskFirewall;
     this.paperBroker = paperBroker;
+    this.executionController = executionController;
     this.broadcast = broadcast || (() => {});
 
     this.config = {
@@ -136,6 +137,18 @@ export class AutoTraderService {
       return null;
     }
 
+    if (this.executionController) {
+      const gate = this.executionController.assertAutoOrderAllowed({ environment: 'PAPER' });
+      if (!gate.allowed) {
+        this.stats.skippedSignals += 1;
+        return this._recordDecision({
+          symbol, timeframe, action: 'SKIPPED_MODE',
+          reason: gate.reason,
+          score: signal.score, state: signal.state
+        });
+      }
+    }
+
     if (!this.config.timeframes.includes(timeframe)) {
       return null;
     }
@@ -249,6 +262,8 @@ export class AutoTraderService {
         signalHash: signal.eventHash,
         setupContext: setupTags.join(' • '),
         source: 'AUTO_ALGO',
+        environment: 'PAPER',
+        idempotencyKey: signal.eventHash ? `auto_${signal.eventHash}` : undefined,
         fingerprint: firewallCheck.fingerprint,
         confirmed: true
       });

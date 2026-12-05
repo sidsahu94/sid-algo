@@ -8,6 +8,7 @@ export function detectOrderBlocks(candles, bosEvents) {
   if (!Array.isArray(candles) || !Array.isArray(bosEvents) || bosEvents.length === 0) return [];
 
   const orderBlocks = [];
+  const seenIds = new Set();
 
   for (const bos of bosEvents) {
     // Find candle index where BOS occurred
@@ -19,9 +20,12 @@ export function detectOrderBlocks(candles, bosEvents) {
       for (let j = bosIdx - 1; j >= Math.max(0, bosIdx - 6); j--) {
         const c = candles[j];
         if (c.close < c.open) {
+          const obId = `ob_bull_${c.timestamp}`;
+          if (seenIds.has(obId)) break;
+          seenIds.add(obId);
           const meanThreshold = (c.high + c.low) / 2;
           orderBlocks.push({
-            id: `ob_bull_${c.timestamp}`,
+            id: obId,
             kind: 'ORDER_BLOCK',
             direction: 'bull',
             timeframe: c.timeframe || '1m',
@@ -43,9 +47,12 @@ export function detectOrderBlocks(candles, bosEvents) {
       for (let j = bosIdx - 1; j >= Math.max(0, bosIdx - 6); j--) {
         const c = candles[j];
         if (c.close > c.open) {
+          const obId = `ob_bear_${c.timestamp}`;
+          if (seenIds.has(obId)) break;
+          seenIds.add(obId);
           const meanThreshold = (c.high + c.low) / 2;
           orderBlocks.push({
-            id: `ob_bear_${c.timestamp}`,
+            id: obId,
             kind: 'ORDER_BLOCK',
             direction: 'bear',
             timeframe: c.timeframe || '1m',

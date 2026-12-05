@@ -31,6 +31,7 @@ import {
   scannerService,
   riskFirewall,
   paperBroker,
+  executionController,
   newsIntel,
   autoTrader,
   strategyService
@@ -415,6 +416,35 @@ apiRouter.post('/autotrader/toggle', requireOperatorAuth, (req, res) => {
   res.json({ data: autoTrader.getStatus() });
 });
 
+// 4C2. Two-Mode Execution Controller (ANALYSIS_ONLY | MANUAL | AUTOMATED) & PAPER | LIVE Environment Isolation
+apiRouter.get('/execution/state', (req, res) => {
+  res.json({ data: executionController.getState() });
+});
+
+apiRouter.put('/execution/mode', requireOperatorAuth, (req, res) => {
+  try {
+    const mode = req.body?.operatingMode ?? req.body?.mode;
+    const state = executionController.setOperatingMode(mode, { actor: 'operator_api' });
+    res.json({ data: state });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'MODE_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
+  try {
+    const state = executionController.switchEnvironment(req.body?.environment, {
+      confirmLiveAuthorization: req.body?.confirmLiveAuthorization,
+      broker: req.body?.broker,
+      allowAutomated: req.body?.allowAutomated,
+      actor: 'operator_api'
+    });
+    res.json({ data: state });
+  } catch (err) {
+    res.status(err.statusCode || 403).json({ error: { code: err.code || 'LIVE_AUTH_ERROR', message: err.message } });
+  }
+});
+
 // 4D. Risk Firewall & Paper Execution Desk
 apiRouter.get('/risk/config', (req, res) => {
   res.json({ data: riskFirewall.getConfig() });
@@ -464,7 +494,7 @@ apiRouter.post('/paper/orders', requireOperatorAuth, (req, res) => {
     const result = paperBroker.submitOrder(req.body || {});
     res.status(201).json({ data: result });
   } catch (err) {
-    const status = err.code === 'RISK_BLOCKED' ? 422 : 400;
+    const status = err.statusCode || (err.code === 'RISK_BLOCKED' ? 422 : 400);
     res.status(status).json({
       error: {
         code: err.code || 'ORDER_REJECTED',

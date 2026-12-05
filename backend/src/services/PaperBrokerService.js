@@ -10,11 +10,22 @@ import { calculateMetrics } from '@trading-platform/engine';
 import { getQuoteToUsdRate } from './RiskFirewallService.js';
 
 export class PaperBrokerService {
-  constructor({ db, riskFirewall, journalService, broadcast }) {
+  constructor({ db, riskFirewall, journalService, executionController = null, broadcast }) {
     this.db = db;
     this.riskFirewall = riskFirewall;
     this.journalService = journalService;
+    this.executionController = executionController;
     this.broadcast = broadcast || (() => {});
+    this.idempotencyMap = new Map();
+  }
+
+  _rememberIdempotency(key, result) {
+    if (!key) return;
+    if (this.idempotencyMap.size >= 1000) {
+      const oldest = this.idempotencyMap.keys().next().value;
+      this.idempotencyMap.delete(oldest);
+    }
+    this.idempotencyMap.set(key, result);
   }
 
   getPortfolio() {
@@ -67,6 +78,28 @@ export class PaperBrokerService {
   submitOrder(orderRequest) {
     if (orderRequest.confirmed !== true) {
       throw new Error('Explicit user confirmation (confirmed: true) is required before submitting any order.');
+    }
+
+    const targetEnv = String(orderRequest.environment || 'PAPER').toUpperCase();
+    if (targetEnv !== 'PAPER') {
+      const err = new Error(`PaperBroker only executes PAPER orders; requested environment "${targetEnv}" blocked.`);
+      err.code = 'ENVIRONMENT_ISOLATION_VIOLATION';
+      err.statusCode = 403;
+      throw err;
+    }
+
+    if (this.executionController && !orderRequest._forceFill) {
+      this.executionController.assertManualOrderAllowed({ environment: 'PAPER' });
+    }
+
+    const idempKey = orderRequest.idempotencyKey ? String(orderRequest.idempotencyKey).trim() : null;
+    if (idempKey && this.idempotencyMap.has(idempKey)) {
+      const cached = this.idempotencyMap.get(idempKey);
+      return {
+        ...cached,
+        idempotentReplay: true,
+        portfolio: this.getPortfolio()
+      };
     }
 
     this.db.rolloverPaperDayIfNeeded?.();
@@ -147,15 +180,18 @@ export class PaperBrokerService {
         source: orderRequest.source || 'MANUAL_DESK',
         fingerprint: check.fingerprint,
         status: 'WORKING_PENDING',
+        environment: 'PAPER',
         lifecycle: ['CREATED', 'VALIDATED', 'SUBMITTED', 'ACKNOWLEDGED', 'WORKING_PENDING'],
         createdAt: Date.now()
       };
       acct.pendingOrders.push(pending);
       acct.orders.push({ ...pending, entryPrice });
-      this.db.recordAudit?.('PaperBroker', 'ORDER_SUBMITTED_PENDING', { id: pending.id, symbol: sym, orderType, triggerPrice: entryPrice });
+      this.db.recordAudit?.('PaperBroker', 'ORDER_SUBMITTED_PENDING', { id: pending.id, symbol: sym, orderType, triggerPrice: entryPrice, environment: 'PAPER' });
       this.db._scheduleSnapshotSave?.();
       this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
-      return { pendingOrder: pending, portfolio: this.getPortfolio() };
+      const res = { pendingOrder: pending, portfolio: this.getPortfolio() };
+      this._rememberIdempotency(idempKey, { pendingOrder: pending });
+      return res;
     }
 
     // Netting: if an opposite-side position exists on this symbol, close/reduce it first instead of hedging
@@ -202,6 +238,7 @@ export class PaperBrokerService {
       source: orderRequest.source || 'MANUAL_DESK',
       fingerprint: check.fingerprint,
       status: 'FILLED_PAPER',
+      environment: 'PAPER',
       lifecycle: ['CREATED', 'VALIDATED', 'SUBMITTED', 'ACKNOWLEDGED', 'FILLED_PAPER'],
       mode: 'PAPER',
       createdAt: Date.now()
@@ -222,6 +259,7 @@ export class PaperBrokerService {
       takeProfit,
       marginUsed,
       source: orderRequest.source || 'MANUAL_DESK',
+      environment: 'PAPER',
       setupContext: orderRequest.setupContext || null,
       signalHash: orderRequest.signalHash || null,
       confluenceScore: Number.isFinite(Number(orderRequest.confluenceScore)) ? Number(orderRequest.confluenceScore) : null,
@@ -238,6 +276,7 @@ export class PaperBrokerService {
       data: this.getPortfolio()
     });
 
+    this._rememberIdempotency(idempKey, { order: orderRecord, position });
     return { order: orderRecord, position, portfolio: this.getPortfolio() };
   }
 
@@ -344,6 +383,7 @@ export class PaperBrokerService {
       pnl,
       rMultiple,
       source: pos.source || 'PAPER',
+      environment: pos.environment || 'PAPER',
       setupContext: pos.setupContext || null,
       signalHash: pos.signalHash || null,
       confluenceScore: pos.confluenceScore,
@@ -435,6 +475,7 @@ export class PaperBrokerService {
       pnl: realizedPnl,
       rMultiple,
       source: pos.source || 'PAPER',
+      environment: pos.environment || 'PAPER',
       notes: `Partial scale-out (${Math.round(frac * 100)}%)`,
       closedAt: Date.now()
     };

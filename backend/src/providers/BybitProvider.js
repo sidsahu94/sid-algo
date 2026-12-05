@@ -348,7 +348,8 @@ export class BybitProvider extends MarketDataProvider {
   }
 
   /**
-   * Fetches real live L2 Order Book (top bids/asks), Perpetual Funding Rate, and Open Interest from Bybit v5 public REST.
+   * Fetches real live L2 Order Book (top bids/asks), Perpetual Funding Rate, and Open Interest.
+   * Uses Bybit v5 public REST and fails over cleanly to Coinbase Exchange L2 if Bybit blocks the region (e.g. US HTTP 403).
    */
   async getDerivativesTelemetry(symbol = 'BTCUSDT') {
     const clean = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
@@ -357,16 +358,54 @@ export class BybitProvider extends MarketDataProvider {
     }
     try {
       const [obRes, tkRes] = await Promise.all([
-        fetch(`https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${clean}&limit=10`, { signal: AbortSignal.timeout(4000) }),
-        fetch(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${clean}`, { signal: AbortSignal.timeout(4000) })
+        fetch(`https://api.bybit.com/v5/market/orderbook?category=linear&symbol=${clean}&limit=10`, { signal: AbortSignal.timeout(4000) }).catch(() => null),
+        fetch(`https://api.bybit.com/v5/market/tickers?category=linear&symbol=${clean}`, { signal: AbortSignal.timeout(4000) }).catch(() => null)
       ]);
-      const obJson = obRes.ok ? await obRes.json() : null;
-      const tkJson = tkRes.ok ? await tkRes.json() : null;
+      const obJson = obRes?.ok ? await obRes.json().catch(() => null) : null;
+      const tkJson = tkRes?.ok ? await tkRes.json().catch(() => null) : null;
       const ob = obJson?.result;
       const tk = tkJson?.result?.list?.[0];
 
-      const bids = (ob?.b || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) }));
-      const asks = (ob?.a || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) }));
+      let bids = (ob?.b || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) })).filter(x => Number.isFinite(x.price) && Number.isFinite(x.size));
+      let asks = (ob?.a || []).slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) })).filter(x => Number.isFinite(x.price) && Number.isFinite(x.size));
+      let source = 'BYBIT_V5_LIVE';
+      let timestamp = Number(ob?.ts) || Date.now();
+      let fundingRatePct = tk?.fundingRate != null ? Number((Number(tk.fundingRate) * 100).toFixed(4)) : null;
+      let nextFundingTime = Number(tk?.nextFundingTime) || null;
+      let openInterest = tk?.openInterest != null ? Number(tk.openInterest) : null;
+      let openInterestValue = tk?.openInterestValue != null ? Number(tk.openInterestValue) : null;
+
+      // Failover to Coinbase Exchange L2 Spot Order Book (accessible in US datacenters such as Render Oregon)
+      if (bids.length === 0 || asks.length === 0) {
+        const base = clean.replace(/USDT$|USDC$/, '');
+        const pair = `${base}-USD`;
+        const [cbObRes, cbStatsRes] = await Promise.all([
+          fetch(`https://api.exchange.coinbase.com/products/${pair}/book?level=2`, {
+            headers: { 'User-Agent': 'sid-algo-terminal/2.2', 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(4000)
+          }).catch(() => null),
+          fetch(`https://api.exchange.coinbase.com/products/${pair}/stats`, {
+            headers: { 'User-Agent': 'sid-algo-terminal/2.2', 'Accept': 'application/json' },
+            signal: AbortSignal.timeout(4000)
+          }).catch(() => null)
+        ]);
+        const cbOb = cbObRes?.ok ? await cbObRes.json().catch(() => null) : null;
+        const cbStats = cbStatsRes?.ok ? await cbStatsRes.json().catch(() => null) : null;
+        if (cbOb && Array.isArray(cbOb.bids) && Array.isArray(cbOb.asks) && cbOb.bids.length > 0 && cbOb.asks.length > 0) {
+          bids = cbOb.bids.slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) })).filter(x => Number.isFinite(x.price) && Number.isFinite(x.size));
+          asks = cbOb.asks.slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) })).filter(x => Number.isFinite(x.price) && Number.isFinite(x.size));
+          source = 'COINBASE_EXCHANGE_LIVE';
+          timestamp = Date.now();
+          if (openInterest == null && cbStats?.volume != null) {
+            openInterest = Number(cbStats.volume);
+          }
+        }
+      }
+
+      if (bids.length === 0 || asks.length === 0) {
+        return { available: false, symbol: clean, source: 'UNAVAILABLE', reason: 'L2 order book unavailable from primary and failover venues' };
+      }
+
       const bidVol = bids.reduce((s, x) => s + x.size, 0);
       const askVol = asks.reduce((s, x) => s + x.size, 0);
       const totalDepth = bidVol + askVol;
@@ -375,18 +414,18 @@ export class BybitProvider extends MarketDataProvider {
       return {
         available: true,
         symbol: clean,
-        source: 'BYBIT_V5_LIVE',
-        timestamp: Number(ob?.ts) || Date.now(),
-        bestBid: bids[0]?.price || null,
-        bestAsk: asks[0]?.price || null,
+        source,
+        timestamp,
+        bestBid: bids[0]?.price ?? null,
+        bestAsk: asks[0]?.price ?? null,
         spread: bids[0] && asks[0] ? Number((asks[0].price - bids[0].price).toFixed(6)) : null,
         imbalancePct,
         bids,
         asks,
-        fundingRatePct: tk?.fundingRate != null ? Number((Number(tk.fundingRate) * 100).toFixed(4)) : null,
-        nextFundingTime: Number(tk?.nextFundingTime) || null,
-        openInterest: tk?.openInterest != null ? Number(tk.openInterest) : null,
-        openInterestValue: tk?.openInterestValue != null ? Number(tk.openInterestValue) : null
+        fundingRatePct,
+        nextFundingTime,
+        openInterest,
+        openInterestValue
       };
     } catch (err) {
       return { available: false, symbol: clean, reason: err.message };

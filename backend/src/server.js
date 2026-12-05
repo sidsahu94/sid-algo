@@ -22,6 +22,7 @@ import {
   liveAnalyst,
   paperBroker,
   autoTrader,
+  executionController,
   alertService,
   macroService,
   calendarService,
@@ -37,7 +38,14 @@ const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', 
 db.enablePersistence(snapshotPath);
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
-db.initPostgres().catch(() => {});
+executionController.restoreFromDb();
+db.initPostgres().then((connected) => {
+  if (connected) {
+    alertService.restoreFromDb();
+    autoTrader.restoreFromDb();
+    executionController.restoreFromDb();
+  }
+}).catch(() => {});
 
 const app = express();
 app.disable('x-powered-by');

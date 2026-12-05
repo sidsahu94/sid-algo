@@ -29,6 +29,7 @@ class MemoryStore {
     this.alertRules = [];
     this.alertNotifications = [];
     this.autoTraderConfig = null;
+    this.executionConfig = null;
     this.paperAccount = {
       startingBalance: 25000,
       cash: 25000,
@@ -68,6 +69,44 @@ class MemoryStore {
     this.pgPool = null;
   }
 
+  _applySnapshotPayload(raw) {
+    if (!raw || typeof raw !== 'object') return;
+    if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists;
+    if (Array.isArray(raw.trades)) {
+      this.trades = raw.trades;
+      this._nextTradeId = this.trades.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
+    }
+    if (raw.paperAccount) {
+      this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
+      this.rolloverPaperDayIfNeeded();
+    }
+    if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
+    if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
+    if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
+    if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
+    if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
+    if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
+    if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
+    if (raw.executionConfig) this.executionConfig = raw.executionConfig;
+  }
+
+  _buildSnapshotPayload() {
+    return {
+      savedAt: Date.now(),
+      watchlists: this.watchlists,
+      trades: this.trades,
+      paperAccount: this.paperAccount,
+      riskConfig: this.riskConfig,
+      signalEvents: this.signalEvents.slice(-1000),
+      auditLog: this.auditLog.slice(0, 500),
+      strategies: this.strategies,
+      alertRules: this.alertRules,
+      alertNotifications: this.alertNotifications.slice(0, 200),
+      autoTraderConfig: this.autoTraderConfig,
+      executionConfig: this.executionConfig
+    };
+  }
+
   /**
    * Enables local JSON disk snapshot persistence so trades, portfolio, risk config, and ledger survive restarts.
    */
@@ -76,22 +115,7 @@ class MemoryStore {
     try {
       if (fs.existsSync(snapshotPath)) {
         const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
-        if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists;
-        if (Array.isArray(raw.trades)) {
-          this.trades = raw.trades;
-          this._nextTradeId = this.trades.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
-        }
-        if (raw.paperAccount) {
-          this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
-          this.rolloverPaperDayIfNeeded();
-        }
-        if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
-        if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
-        if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
-        if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
-        if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
-        if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
-        if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
+        this._applySnapshotPayload(raw);
         console.log(`[DB] Restored persisted state (${this.trades.length} trades, $${this.paperAccount.cash} cash)`);
       }
     } catch (err) {
@@ -101,6 +125,7 @@ class MemoryStore {
 
   /**
    * Optional PostgreSQL pool initialization when DATABASE_URL and `pg` package are installed.
+   * Creates app_snapshots table and restores latest cloud snapshot when newer than local disk snapshot.
    */
   async initPostgres(connectionString = process.env.DATABASE_URL) {
     if (!connectionString) return false;
@@ -111,8 +136,20 @@ class MemoryStore {
         connectionString,
         ssl: process.env.PG_SSL === 'false' ? false : { rejectUnauthorized: false }
       });
-      await this.pgPool.query('SELECT 1');
-      console.log('[DB] PostgreSQL pool connected.');
+      await this.pgPool.query(`
+        CREATE TABLE IF NOT EXISTS app_snapshots (
+          id TEXT PRIMARY KEY,
+          payload JSONB NOT NULL,
+          updated_at TIMESTAMPTZ DEFAULT NOW()
+        )
+      `);
+      const res = await this.pgPool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
+      if (res.rows[0]?.payload) {
+        this._applySnapshotPayload(res.rows[0].payload);
+        console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
+      } else {
+        console.log('[DB] PostgreSQL pool connected (app_snapshots initialized).');
+      }
       return true;
     } catch (err) {
       console.warn('[DB] PostgreSQL unavailable (using MemoryStore + atomic JSON snapshot):', err.message);
@@ -122,7 +159,7 @@ class MemoryStore {
   }
 
   _scheduleSnapshotSave() {
-    if (!this._snapshotPath) return;
+    if (!this._snapshotPath && !this.pgPool) return;
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
@@ -132,27 +169,26 @@ class MemoryStore {
   }
 
   flushSnapshot() {
-    if (!this._snapshotPath) return;
-    try {
-      fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
-      const payload = {
-        savedAt: Date.now(),
-        watchlists: this.watchlists,
-        trades: this.trades,
-        paperAccount: this.paperAccount,
-        riskConfig: this.riskConfig,
-        signalEvents: this.signalEvents.slice(-1000),
-        auditLog: this.auditLog.slice(0, 500),
-        strategies: this.strategies,
-        alertRules: this.alertRules,
-        alertNotifications: this.alertNotifications.slice(0, 200),
-        autoTraderConfig: this.autoTraderConfig
-      };
-      const tmp = `${this._snapshotPath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
-      fs.renameSync(tmp, this._snapshotPath);
-    } catch (err) {
-      console.warn('[DB] Snapshot save failed:', err.message);
+    const payload = this._buildSnapshotPayload();
+    if (this._snapshotPath) {
+      try {
+        fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
+        const tmp = `${this._snapshotPath}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+        fs.renameSync(tmp, this._snapshotPath);
+      } catch (err) {
+        console.warn('[DB] Snapshot save failed:', err.message);
+      }
+    }
+    if (this.pgPool) {
+      this.pgPool
+        .query(
+          `INSERT INTO app_snapshots (id, payload, updated_at)
+           VALUES ('primary', $1::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [JSON.stringify(payload)]
+        )
+        .catch(err => console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message));
     }
   }
 

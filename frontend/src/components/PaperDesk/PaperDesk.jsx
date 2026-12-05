@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatus, onToggleAutoTrader, onRefreshPortfolio, onNotice }) {
+export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatus, executionState, onToggleAutoTrader, onRefreshPortfolio, onNotice }) {
   const plan = analysis?.signal?.tradePlan;
   const specPrec = getSymbolSpec(selectedSymbol || 'BTCUSDT')?.pricePrecision ?? 2;
   const initEntry = plan?.entry || analysis?.currentPrice || 0;
@@ -105,6 +105,7 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const handleExecutePaper = async () => {
     if (!sizedResult || !riskCheck?.passed) return;
     try {
+      const idempotencyKey = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const res = await fetch('/api/paper/orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -119,6 +120,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
           takeProfit: sizedResult.takeProfit,
           confluenceScore: analysis?.signal?.score ?? null,
           fingerprint: riskCheck.fingerprint,
+          idempotencyKey,
+          environment: 'PAPER',
           confirmed: true
         })
       });
@@ -391,6 +394,11 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
             Manual Risk-Checked Order Ticket
           </h3>
+          {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
+            <div style={{ padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
+              Operating Mode is currently <strong>ANALYSIS_ONLY</strong> — manual &amp; automated order execution is disabled until switched to MANUAL or AUTOMATED.
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             <div>
               <label htmlFor="po-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>

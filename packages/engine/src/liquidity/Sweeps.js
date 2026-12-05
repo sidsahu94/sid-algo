@@ -14,6 +14,8 @@ export function detectLiquiditySweeps(candles, swings, atrPeriod = 14) {
 
   const swingHighs = swings.filter(s => s.kind === 'SWING_HIGH');
   const swingLows = swings.filter(s => s.kind === 'SWING_LOW');
+  const sweptHighIds = new Set();
+  const sweptLowIds = new Set();
 
   for (let i = 0; i < candles.length; i++) {
     const candle = candles[i];
@@ -22,9 +24,11 @@ export function detectLiquiditySweeps(candles, swings, atrPeriod = 14) {
     const upperWick = candle.high - Math.max(candle.open, candle.close);
     const lowerWick = Math.min(candle.open, candle.close) - candle.low;
 
-    // 1. Bearish Sweep of Buy-Side Liquidity (Stop hunt above swing high)
+    // 1. Bearish Sweep of Buy-Side Liquidity (Stop hunt above swing high; single sweep per swing pool)
     for (const sh of swingHighs) {
+      if (sweptHighIds.has(sh.id)) continue;
       if (sh.knownAt <= candle.timestamp && candle.high > sh.price && candle.close < sh.price) {
+        sweptHighIds.add(sh.id);
         const penetration = candle.high - sh.price;
         const penetrationATR = penetration / atr;
         const wickRatio = body > 0 ? upperWick / body : 2.0;
@@ -59,9 +63,11 @@ export function detectLiquiditySweeps(candles, swings, atrPeriod = 14) {
       }
     }
 
-    // 2. Bullish Sweep of Sell-Side Liquidity (Stop hunt below swing low)
+    // 2. Bullish Sweep of Sell-Side Liquidity (Stop hunt below swing low; single sweep per swing pool)
     for (const sl of swingLows) {
+      if (sweptLowIds.has(sl.id)) continue;
       if (sl.knownAt <= candle.timestamp && candle.low < sl.price && candle.close > sl.price) {
+        sweptLowIds.add(sl.id);
         const penetration = sl.price - candle.low;
         const penetrationATR = penetration / atr;
         const wickRatio = body > 0 ? lowerWick / body : 2.0;
