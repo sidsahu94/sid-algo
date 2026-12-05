@@ -4,9 +4,9 @@ services:
     runtime: node
     plan: free
     region: oregon
-    buildCommand: npm install --workspaces --include-workspace-root=true && npm run build
+    buildCommand: npm install --include=dev --workspaces --include-workspace-root=true && npm run build
     startCommand: node backend/src/server.js
-    healthCheckPath: /api/readyz
+    healthCheckPath: /api/healthz
     autoDeploy: true
     envVars:
       - key: NODE_ENV

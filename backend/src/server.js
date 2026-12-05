@@ -145,15 +145,24 @@ const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('US
 const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
 
 const bybit = providerRegistry.get('bybit-spot');
+const yahoo = providerRegistry.get('yahoo-finance');
+
 if (bybit && cryptoSymbols.length > 0) {
+  let cryptoPromotedToYahoo = false;
   bybit.subscribe({
     symbols: cryptoSymbols,
     onData: (event) => pipeline.processRawEvent(event, 'bybit-spot'),
-    onError: (err) => console.warn('[Ingestion] Bybit notice:', err.message)
+    onError: (err) => {
+      console.warn('[Ingestion] Bybit notice:', err.message);
+      if (!cryptoPromotedToYahoo && yahoo) {
+        cryptoPromotedToYahoo = true;
+        console.warn('[Ingestion] Activating Yahoo live crypto fallback feed for', cryptoSymbols.join(', '));
+        yahoo.subscribeSymbols(cryptoSymbols);
+      }
+    }
   });
 }
 
-const yahoo = providerRegistry.get('yahoo-finance');
 if (yahoo && yahooSymbols.length > 0) {
   yahoo.subscribe({
     symbols: yahooSymbols,

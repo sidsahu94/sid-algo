@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-04T12:16:31.687Z`
-Total source/doc files included: **136**
+Generated at: `2026-12-05T06:13:05.998Z`
+Total source/doc files included: **137**
 
 ## Repository File Tree
 - .env.example
@@ -46,6 +46,7 @@ Total source/doc files included: **136**
 - backend/test/journal.test.js
 - backend/test/macro.test.js
 - backend/test/server-smoke.test.js
+- database/runtime-snapshot.json
 - database/schema.sql
 - database/seed.sql
 - docs/adr/001-pure-engine-architecture.md
@@ -198,6 +199,10 @@ build/
 .env.development.local
 .env.test.local
 .env.production.local
+
+# Ephemeral runtime snapshots
+database/runtime-snapshot.json
+database/runtime-snapshot.json.tmp
 
 # Logs
 npm-debug.log*
@@ -4280,15 +4285,24 @@ const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('US
 const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
 
 const bybit = providerRegistry.get('bybit-spot');
+const yahoo = providerRegistry.get('yahoo-finance');
+
 if (bybit && cryptoSymbols.length > 0) {
+  let cryptoPromotedToYahoo = false;
   bybit.subscribe({
     symbols: cryptoSymbols,
     onData: (event) => pipeline.processRawEvent(event, 'bybit-spot'),
-    onError: (err) => console.warn('[Ingestion] Bybit notice:', err.message)
+    onError: (err) => {
+      console.warn('[Ingestion] Bybit notice:', err.message);
+      if (!cryptoPromotedToYahoo && yahoo) {
+        cryptoPromotedToYahoo = true;
+        console.warn('[Ingestion] Activating Yahoo live crypto fallback feed for', cryptoSymbols.join(', '));
+        yahoo.subscribeSymbols(cryptoSymbols);
+      }
+    }
   });
 }
 
-const yahoo = providerRegistry.get('yahoo-finance');
 if (yahoo && yahooSymbols.length > 0) {
   yahoo.subscribe({
     symbols: yahooSymbols,
@@ -9752,6 +9766,2206 @@ test('Backend server, REST API, and WebSocket gateway smoke test', async () => {
 });
 ```
 
+## File: `database/runtime-snapshot.json`
+```json
+{
+  "savedAt": 1796450878646,
+  "watchlists": [
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+    "XRPUSDT",
+    "XAUUSD",
+    "EURUSD",
+    "GBPUSD",
+    "USDJPY",
+    "AUDUSD",
+    "TSLA",
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "SPY",
+    "QQQ",
+    "AMD"
+  ],
+  "trades": [],
+  "paperAccount": {
+    "startingBalance": 25000,
+    "cash": 25000,
+    "positions": [],
+    "orders": [],
+    "pendingOrders": [],
+    "dailyRealizedPnl": 0,
+    "tradesToday": 0,
+    "ordersToday": 0,
+    "tradingDay": "2026-12-05"
+  },
+  "riskConfig": {
+    "budget": 25000,
+    "cash_buffer_pct": 10,
+    "max_position_pct": 75,
+    "max_order_usd": 15000,
+    "min_order_usd": 5,
+    "max_loss_per_trade_usd": 250,
+    "max_daily_loss_usd": 750,
+    "max_trades_per_day": 6,
+    "max_orders_per_day": 20,
+    "min_reward_risk": 1.5,
+    "require_stop": true,
+    "no_entries_before": "09:45",
+    "no_entries_after": "15:30",
+    "flat_by": "15:55",
+    "paper": true,
+    "allow_short": true,
+    "enforce_equity_window": false,
+    "pdt_guard": false,
+    "blocked": []
+  },
+  "signalEvents": [
+    {
+      "symbol": "BNBUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796386500000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 42.6,
+      "confidence": 15,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong support at 500.61",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 500.00",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.14)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Closed above SMA(20) at 499.84",
+          "strength": 0.7
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 502.38",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 499.96",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (511.07)",
+          "strength": 0.48
+        }
+      ],
+      "risks": [
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish FVG CE at 502.38",
+        "Opposing signal: Price in Premium zone above eq. 499.96",
+        "Opposing signal: Price below session VWAP (511.07)"
+      ],
+      "invalidation": "Close below key structural low 498.60",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "0428d316c20a4fa35aa4f01de338ca3085b2ee119b796e8b94de21f34bbe73d5",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BNBUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796386800000,
+      "direction": "bull",
+      "state": "NO_TRADE",
+      "score": 38.9,
+      "confidence": 5,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (499.44–500.55) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 500.00",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (59.8)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.31)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 503.30 cleared prior 20-bar high 501.60 (+0.34%)",
+          "strength": 0.6669457735247208
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong resistance at 504.92",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 507.25",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 499.96",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (511.06)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "Price touching upper Bollinger Band (502.41)",
+          "strength": 0.62
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Very Strong resistance at 504.92",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish FVG CE at 507.25",
+        "Opposing signal: Price in Premium zone above eq. 499.96",
+        "Opposing signal: Price below session VWAP (511.06)",
+        "Opposing signal: Price touching upper Bollinger Band (502.41)"
+      ],
+      "invalidation": "Close below key structural low 498.60",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "4c3c4877bb95cfcbb20f795029cc54db27c6ff95bbddc5547fbc98a5751be973",
+      "previousHash": "0428d316c20a4fa35aa4f01de338ca3085b2ee119b796e8b94de21f34bbe73d5",
+      "tradePlan": null
+    },
+    {
+      "symbol": "EURUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796386800000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 40.5,
+      "confidence": 19,
+      "reasons": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.08080",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.08060",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 1.08030",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (85/100))",
+          "strength": 0.85
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bearish EMA(20) < EMA(50) (ADX 14.9)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (1.08109)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 1.08167",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_MARUBOZU",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1.08010",
+          "strength": 0.72
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.00003)",
+          "strength": 0.52
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Bullish FVG CE at 1.08010",
+        "Opposing signal: MACD histogram positive (0.00003)",
+        "Opposing signal: Active institutional window: New York AM Killzone"
+      ],
+      "invalidation": "Close above key structural high 1.08108",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "cdabb11ad5eaf4e14abb6c6dcf498565c4616c69005c59496ffafb3e61237ed3",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387100000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 50,
+      "confidence": 15,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong resistance at 0.8310",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 0.8356",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.8185",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
+          "strength": 0.65
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (0.8350)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "Price touching upper Bollinger Band (0.8259)",
+          "strength": 0.62
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Change of Character (BULL) through protected pivot",
+          "strength": 0.8
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate support at 0.8271",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.8217",
+          "strength": 0.72
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (64.2)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.0013)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 0.8294 cleared prior 20-bar high 0.8246 (+0.58%)",
+          "strength": 0.6791050206160565
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Change of Character (BULL) through protected pivot",
+        "Opposing signal: Price testing Moderate support at 0.8271",
+        "Opposing signal: Bullish FVG CE at 0.8217",
+        "Opposing signal: RSI(14) bullish momentum regime (64.2)",
+        "Opposing signal: MACD histogram positive (0.0013)",
+        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.8525",
+        "Opposing signal: Close 0.8294 cleared prior 20-bar high 0.8246 (+0.58%)",
+        "Opposing signal: Candlestick pattern: BULLISH_MARUBOZU"
+      ],
+      "invalidation": "Close above key structural high 0.8223",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "de280be93a3707a774f2620f0bb9cc94c83e91c7b05f41f92baf6dcb285c9240",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387100000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 52.6,
+      "confidence": 26,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong resistance at 67.15",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 67.64",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 66.86",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (67.52)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.03)",
+          "strength": 0.52
+        },
+        {
+          "group": "VOLUME",
+          "text": "VSA CLIMAX_VOLUME with 5.19x Relative Volume",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak support at 66.89",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 69.02",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Closed above SMA(20) at 66.97",
+          "strength": 0.7
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Weak support at 66.89",
+        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+        "Opposing signal: Opening Range Breakout (BULL) closed beyond 69.02",
+        "Opposing signal: Closed above SMA(20) at 66.97",
+        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
+      ],
+      "invalidation": "Close above key structural high 67.29",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "3ad160e0c19b7e3851821c4956fd9c5ca91255e29e9aa892bf5db2318263bd9c",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "EURUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796387100000,
+      "direction": "bear",
+      "state": "NO_TRADE",
+      "score": 26.9,
+      "confidence": 7,
+      "reasons": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.08080",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.08060",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.08060",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 1.08030",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bearish EMA(20) < EMA(50) (ADX 14.6)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (1.08109)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 1.08167",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.00001)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+        "Opposing signal: MACD histogram positive (0.00001)",
+        "Opposing signal: Candlestick pattern: BULLISH_MARUBOZU",
+        "Opposing signal: Active institutional window: New York AM Killzone"
+      ],
+      "invalidation": "Close above key structural high 1.08108",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "d199aec7ceeb0b481840b27eea2da723052db2df8862485e4d3f40e776c82816",
+      "previousHash": "cdabb11ad5eaf4e14abb6c6dcf498565c4616c69005c59496ffafb3e61237ed3",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387400000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 31.6,
+      "confidence": 16,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Change of Character (BULL) through protected pivot",
+          "strength": 0.8
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 0.8310",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.8217",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.8256",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (85/100))",
+          "strength": 0.85
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (66.7)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.0017)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 0.8319 cleared prior 20-bar high 0.8294 (+0.30%)",
+          "strength": 0.6650711357607907
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 0.8343",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish Order Block (0.8403–0.8443) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.8185",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (0.8350)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "Price touching upper Bollinger Band (0.8288)",
+          "strength": 0.62
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
+        "Opposing signal: Price testing Weak resistance at 0.8343",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish Order Block (0.8403–0.8443) nearby [FRESH]",
+        "Opposing signal: Price in Premium zone above eq. 0.8185",
+        "Opposing signal: Price below session VWAP (0.8350)",
+        "Opposing signal: Price touching upper Bollinger Band (0.8288)",
+        "Opposing signal: Active institutional window: New York AM Killzone"
+      ],
+      "invalidation": "No active directional thesis",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "30c917d7b83e9b72dcfe420897d91c5d2b97ba7fface41094cfb8ce43e4553b2",
+      "previousHash": "de280be93a3707a774f2620f0bb9cc94c83e91c7b05f41f92baf6dcb285c9240",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BTCUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387400000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 40.7,
+      "confidence": 11,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate support at 52267.50",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 51541.20",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 51785.95",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (85/100))",
+          "strength": 0.85
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 21.7)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (51590.06)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (71.2)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (106.92)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 52992.10",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 52329.40 cleared prior 20-bar high 52125.60 (+0.39%)",
+          "strength": 0.6695489356477434
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong resistance at 52670.47",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 51151.10",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Very Strong resistance at 52670.47",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Price in Premium zone above eq. 51151.10"
+      ],
+      "invalidation": "Close below key structural low 50990.10",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "1c1f2a52ddb55feb338df88a158cd12d07777130f7914d7061bcf8c87f3af6a9",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387400000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 25.5,
+      "confidence": 13,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong support at 66.57",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Discount below eq. 66.86",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "VOLUME",
+          "text": "VSA STOPPING_VOLUME with 2.79x Relative Volume",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 69.02",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 66.89",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bearish EMA(20) < EMA(50) (ADX 11.5)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (67.50)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.02)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Closed below SMA(20) at 66.95",
+          "strength": 0.68
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
+        "Opposing signal: Price testing Weak resistance at 66.89",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish EMA(20) < EMA(50) (ADX 11.5)",
+        "Opposing signal: Price below session VWAP (67.50)",
+        "Opposing signal: MACD histogram negative (-0.02)",
+        "Opposing signal: Closed below SMA(20) at 66.95",
+        "Opposing signal: Active institutional window: New York AM Killzone"
+      ],
+      "invalidation": "No active directional thesis",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "be8189c39f0b1f94274aaa08f76709a9e7ee1b0210591d787089622632174e89",
+      "previousHash": "3ad160e0c19b7e3851821c4956fd9c5ca91255e29e9aa892bf5db2318263bd9c",
+      "tradePlan": null
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387400000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 41.8,
+      "confidence": 12,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate support at 1590.00",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1575.53",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1580.15",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (95/100))",
+          "strength": 0.92
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 24.3)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (1573.53)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (70.4)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (1.75)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 1617.21",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 1591.32 cleared prior 20-bar high 1588.77 (+0.16%)",
+          "strength": 0.6580250760021903
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong resistance at 1595.38",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 1568.46",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Very Strong resistance at 1595.38",
+        "Opposing signal: HTF (1H) bearish trend alignment (TRANSITION)",
+        "Opposing signal: Price in Premium zone above eq. 1568.46"
+      ],
+      "invalidation": "Close below key structural low 1565.23",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "b581f01f7c3a5e6ca7f20f70e950729fc38335e712308c587449cf30175f0794",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "GBPUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796387400000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 52,
+      "confidence": 22,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (1.29457–1.29478) nearby [TESTED]",
+          "strength": 0.82
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1.29400",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1.29450",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Discount OTE (0.62–0.79) below eq. 1.29510",
+          "strength": 0.8
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
+          "strength": 0.6
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 34.4)",
+          "strength": 0.78
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (59.9)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.00004)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.29500",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (1.29492)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 1.29646",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish FVG CE at 1.29500",
+        "Opposing signal: Price below session VWAP (1.29492)",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1.29646"
+      ],
+      "invalidation": "Close below key structural low 1.29470",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "a92c82e62b529371ac1e87a5ab06bba86e61aba496936c8a2039f4f9091015e2",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 44,
+      "confidence": 10,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong resistance at 0.8310",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.8185",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (0.8349)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Change of Character (BULL) through protected pivot",
+          "strength": 0.8
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate support at 0.8271",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.8217",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.8256",
+          "strength": 0.72
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (59.5)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.0017)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Change of Character (BULL) through protected pivot",
+        "Opposing signal: Price testing Moderate support at 0.8271",
+        "Opposing signal: Bullish FVG CE at 0.8217",
+        "Opposing signal: Bullish FVG CE at 0.8256",
+        "Opposing signal: RSI(14) bullish momentum regime (59.5)",
+        "Opposing signal: MACD histogram positive (0.0017)",
+        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.8525"
+      ],
+      "invalidation": "Close above key structural high 0.8223",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 3,
+      "fromState": "NO_TRADE",
+      "eventHash": "66bee1e51d18ae6102d6c484df800fe9826f04bc6618c9019400817f9ec45be5",
+      "previousHash": "30c917d7b83e9b72dcfe420897d91c5d2b97ba7fface41094cfb8ce43e4553b2",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BNBUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 44.9,
+      "confidence": 11,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 506.76",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 502.39",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 504.25",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (70/100))",
+          "strength": 0.7
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 19.4)",
+          "strength": 0.45
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (64.3)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.92)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong resistance at 509.32",
+          "strength": 0.72
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 500.26",
+          "strength": 0.55
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (511.00)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_MARUBOZU",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Very Strong resistance at 509.32",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Price in Premium zone above eq. 500.26",
+        "Opposing signal: Price below session VWAP (511.00)",
+        "Opposing signal: Candlestick pattern: BEARISH_MARUBOZU"
+      ],
+      "invalidation": "Close below key structural low 499.20",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 3,
+      "fromState": "NO_TRADE",
+      "eventHash": "7940cac14193608c454f331cdb77edb4cbe2df3d5d60948fc7c899ada79cb08d",
+      "previousHash": "4c3c4877bb95cfcbb20f795029cc54db27c6ff95bbddc5547fbc98a5751be973",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BTCUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 25.8,
+      "confidence": 13,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 51978.80",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 51541.20",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 51785.95",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 24.4)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (51594.22)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (64.2)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (108.04)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 52992.10",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate resistance at 52267.50",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 51151.10",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Moderate resistance at 52267.50",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Price in Premium zone above eq. 51151.10",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
+      ],
+      "invalidation": "No active directional thesis",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "5c7963a4e20926543d10c3cb791783a0fbb57eee1e3bdc7323dafaa378d78fcb",
+      "previousHash": "1c1f2a52ddb55feb338df88a158cd12d07777130f7914d7061bcf8c87f3af6a9",
+      "tradePlan": null
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 25.7,
+      "confidence": 13,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 1579.25",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1575.53",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1580.15",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 26.6)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (1573.62)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (62.3)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (1.64)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 1617.21",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 1585.11",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 1568.46",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_MARUBOZU",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Weak resistance at 1585.11",
+        "Opposing signal: HTF (1H) bearish trend alignment (TRANSITION)",
+        "Opposing signal: Price in Premium zone above eq. 1568.46",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+        "Opposing signal: Candlestick pattern: BEARISH_MARUBOZU"
+      ],
+      "invalidation": "No active directional thesis",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "d46c2d2b52c1f1f6dfd431fa1a43bb2c30fe9b9de4aea1dc7fa26364ebdb5cb0",
+      "previousHash": "b581f01f7c3a5e6ca7f20f70e950729fc38335e712308c587449cf30175f0794",
+      "tradePlan": null
+    },
+    {
+      "symbol": "GBPUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 0,
+      "confidence": 0,
+      "reasons": [],
+      "contradictions": [],
+      "risks": [
+        "DATA_QUALITY: Health score 55/100 below threshold 60"
+      ],
+      "invalidation": "Hard veto active: DATA_QUALITY: Health score 55/100 below threshold 60",
+      "dataHealth": 55,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 2,
+      "fromState": "WATCH",
+      "eventHash": "53dd8730bab4af91cb218bf46e83e1dae34c14cc58744d79eb0f82c00df468fd",
+      "previousHash": "a92c82e62b529371ac1e87a5ab06bba86e61aba496936c8a2039f4f9091015e2",
+      "tradePlan": null
+    },
+    {
+      "symbol": "GBPUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796387700000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 48.2,
+      "confidence": 19,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (1.29457–1.29478) nearby [TESTED]",
+          "strength": 0.82
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 1.29450",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Discount OTE (0.62–0.79) below eq. 1.29510",
+          "strength": 0.8
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
+          "strength": 0.6
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 34.5)",
+          "strength": 0.78
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (61.1)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram positive (0.00002)",
+          "strength": 0.52
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: New York AM Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1.29500",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price below session VWAP (1.29492)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 1.29646",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: SHOOTING_STAR",
+          "strength": 0.7
+        }
+      ],
+      "risks": [
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: Bearish FVG CE at 1.29500",
+        "Opposing signal: Price below session VWAP (1.29492)",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1.29646",
+        "Opposing signal: Candlestick pattern: SHOOTING_STAR"
+      ],
+      "invalidation": "Close below key structural low 1.29470",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 3,
+      "fromState": "NO_TRADE",
+      "eventHash": "50d2b73349cef9ecf7a8248da81755b82713f65b3bf6ed3a687d3f3d10a112ca",
+      "previousHash": "53dd8730bab4af91cb218bf46e83e1dae34c14cc58744d79eb0f82c00df468fd",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796450700000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 29.6,
+      "confidence": 15,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate support at 0.7350",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (0.7230–0.7272) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.7279",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Discount OTE (0.62–0.79) below eq. 0.7416",
+          "strength": 0.8
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 19.7)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (0.7264)",
+          "strength": 0.48
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: Asia Session",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 0.7378",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (RANGE)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 0.7440",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 0.7446",
+          "strength": 0.72
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.0012)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Weak resistance at 0.7378",
+        "Opposing signal: HTF (1H) bearish trend alignment (RANGE)",
+        "Opposing signal: Bearish FVG CE at 0.7440",
+        "Opposing signal: Bearish FVG CE at 0.7446",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
+        "Opposing signal: MACD histogram negative (-0.0012)",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 0.7189",
+        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
+      ],
+      "invalidation": "No active directional thesis",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 4,
+      "fromState": "WATCH",
+      "eventHash": "89a879471b0946f1dc5255fd35e328e7c2deeb92281c750146fd3f555d232737",
+      "previousHash": "66bee1e51d18ae6102d6c484df800fe9826f04bc6618c9019400817f9ec45be5",
+      "tradePlan": null
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796450700000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 43.9,
+      "confidence": 13,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong support at 1398.29",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (1386.91–1394.21) nearby [TESTED]",
+          "strength": 0.82
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Discount below eq. 1408.53",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (1395.78)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: Asia Session",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Change of Character (BEAR) through protected pivot",
+          "strength": 0.8
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 1402.09",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-1.72)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Change of Character (BEAR) through protected pivot",
+        "Opposing signal: Price testing Weak resistance at 1402.09",
+        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
+        "Opposing signal: MACD histogram negative (-1.72)",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37"
+      ],
+      "invalidation": "Close below key structural low 1398.85",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 3,
+      "fromState": "NO_TRADE",
+      "eventHash": "e6eaaba4b9ae806a0b06feb5fd01623a6a06bb0bc4f656dc8105fc6524ee8e6c",
+      "previousHash": "d46c2d2b52c1f1f6dfd431fa1a43bb2c30fe9b9de4aea1dc7fa26364ebdb5cb0",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BNBUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796450700000,
+      "direction": "bear",
+      "state": "NO_TRADE",
+      "score": 32,
+      "confidence": 8,
+      "reasons": [
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 440.68",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 438.00",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 436.15",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.60)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 425.87",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Very Strong support at 434.93",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 29.2)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (429.24)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: Asia Session",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Very Strong support at 434.93",
+        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 29.2)",
+        "Opposing signal: Price above session VWAP (429.24)",
+        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING",
+        "Opposing signal: Active institutional window: Asia Session"
+      ],
+      "invalidation": "Close above key structural high 443.49",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 4,
+      "fromState": "WATCH",
+      "eventHash": "488c0f99449c1106a08280ad32fa76987991e384c54c0eada83cbdd9b2b9c647",
+      "previousHash": "7940cac14193608c454f331cdb77edb4cbe2df3d5d60948fc7c899ada79cb08d",
+      "tradePlan": null
+    },
+    {
+      "symbol": "GBPUSD",
+      "timeframe": "5m",
+      "barCloseTime": 1796423400000,
+      "direction": "neutral",
+      "state": "NO_TRADE",
+      "score": 0,
+      "confidence": 0,
+      "reasons": [],
+      "contradictions": [],
+      "risks": [
+        "DATA_QUALITY: Health score 55/100 below threshold 60"
+      ],
+      "invalidation": "Hard veto active: DATA_QUALITY: Health score 55/100 below threshold 60",
+      "dataHealth": 55,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 4,
+      "fromState": "WATCH",
+      "eventHash": "444a19c96b6be905efa06f680e210fefd83273295edf48ab59e628350cd2e0b7",
+      "previousHash": "50d2b73349cef9ecf7a8248da81755b82713f65b3bf6ed3a687d3f3d10a112ca",
+      "tradePlan": null
+    }
+  ],
+  "auditLog": [],
+  "strategies": [
+    {
+      "id": "strat-smc-mtf",
+      "name": "SMC Institutional Liquidity & MTF",
+      "category": "SMC_ICT",
+      "version": "2.1.0",
+      "enabled": true,
+      "assets": [
+        "BTCUSDT",
+        "ETHUSDT",
+        "SOLUSDT",
+        "XAUUSD",
+        "EURUSD"
+      ],
+      "timeframes": [
+        "5m",
+        "15m",
+        "1H"
+      ],
+      "minConfluence": 70,
+      "minRRR": 2,
+      "stopRule": "ATR_1.5X",
+      "description": "Requires HTF directional alignment, fresh Order Block or FVG CE, and BOS/Liquidity Sweep confirmation.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-orb-daytrader",
+      "name": "5m Opening Range Breakout + VWAP",
+      "category": "BREAKOUT",
+      "version": "1.4.0",
+      "enabled": true,
+      "assets": [
+        "TSLA",
+        "NVDA",
+        "AAPL",
+        "SPY",
+        "QQQ",
+        "BTCUSDT"
+      ],
+      "timeframes": [
+        "5m"
+      ],
+      "minConfluence": 68,
+      "minRRR": 1.5,
+      "stopRule": "OR_MIDPOINT",
+      "description": "Tracks 09:30–09:35 NY / 00:00–00:15 UTC Opening Range breakout on >1.5x RVOL with VWAP alignment.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-supertrend-adx",
+      "name": "Supertrend + ADX Trend Follower",
+      "category": "TREND_FOLLOWING",
+      "version": "1.2.0",
+      "enabled": true,
+      "assets": [
+        "BTCUSDT",
+        "SOLUSDT",
+        "XAUUSD",
+        "NVDA"
+      ],
+      "timeframes": [
+        "15m",
+        "1H"
+      ],
+      "minConfluence": 65,
+      "minRRR": 2,
+      "stopRule": "SUPERTREND_BAND",
+      "description": "Follows EMA(20)/EMA(50) + Supertrend(10,3) slope when ADX(14) > 22 indicates directional expansion.",
+      "createdAt": 1700000000000
+    },
+    {
+      "id": "strat-vwap-reversion",
+      "name": "VWAP + Bollinger Extremes Mean Reversion",
+      "category": "MEAN_REVERSION",
+      "version": "1.0.0",
+      "enabled": false,
+      "assets": [
+        "EURUSD",
+        "GBPUSD",
+        "AUDUSD",
+        "SPY"
+      ],
+      "timeframes": [
+        "5m",
+        "15m"
+      ],
+      "minConfluence": 72,
+      "minRRR": 1.8,
+      "stopRule": "ATR_1.2X",
+      "description": "Fades 2.0 SD Bollinger stretch back to Session VWAP when RSI/MFI show exhaustion without breaking HTF structure.",
+      "createdAt": 1700000000000
+    }
+  ],
+  "alertRules": [
+    {
+      "id": "rule-default-confluence",
+      "name": "High Confluence Setup",
+      "enabled": true,
+      "symbol": "ANY",
+      "timeframe": null,
+      "channels": [
+        "IN_APP"
+      ],
+      "webhookUrl": null,
+      "urgency": "HIGH",
+      "soundFile": "chime.mp3",
+      "muteDuringBlackout": true,
+      "cooldownMinutes": 10,
+      "oneShot": false,
+      "conditions": [
+        {
+          "field": "confluenceScore",
+          "operator": ">=",
+          "value": 70
+        }
+      ],
+      "logic": "AND",
+      "template": "High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}",
+      "createdAt": 1796386614715
+    }
+  ],
+  "alertNotifications": [],
+  "autoTraderConfig": null
+}
+```
+
 ## File: `database/schema.sql`
 ```sql
 -- ====================================================================
@@ -10424,9 +12638,7 @@ Command: `node scripts/verify.js`
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
+    "react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.0",
     "vite": "^5.2.11"
   }
