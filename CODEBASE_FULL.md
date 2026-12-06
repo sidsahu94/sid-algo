@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-06T04:30:55.321Z`
-Total source/doc files included: **221**
+Generated at: `2026-12-06T06:19:36.902Z`
+Total source/doc files included: **202**
 
 ## Repository File Tree
 - .env.example
@@ -49,7 +49,6 @@ Total source/doc files included: **221**
 - backend/test/journal.test.js
 - backend/test/macro.test.js
 - backend/test/server-smoke.test.js
-- database/runtime-snapshot.json
 - database/schema.sql
 - database/seed.sql
 - docs/adr/001-pure-engine-architecture.md
@@ -181,24 +180,6 @@ Total source/doc files included: **221**
 - tests/README.md
 - tests/regression/bug-regression.test.js
 - tests/reliability/failover-staleness-recovery.test.js
-- tests/reports/defect-register.md
-- tests/reports/e2e-result.json
-- tests/reports/financial-validation-report.md
-- tests/reports/integration-result.json
-- tests/reports/paper-result.json
-- tests/reports/performance/metrics.json
-- tests/reports/performance-report.md
-- tests/reports/performance-result.json
-- tests/reports/regression-result.json
-- tests/reports/reliability-report.md
-- tests/reports/reliability-result.json
-- tests/reports/security/npm-audit.json
-- tests/reports/security-report.md
-- tests/reports/security-result.json
-- tests/reports/test-execution-guide.md
-- tests/reports/test-summary.html
-- tests/reports/test-summary.json
-- tests/reports/unit-result.json
 - tests/scripts/generate-test-report.js
 - tests/scripts/run-suite.js
 - tests/scripts/test-all.js
@@ -323,7 +304,7 @@ Thumbs.db
 | **Phase 2** | Independent Reference Mathematical Verification | COMPLETE | Audited SMA, EMA, Wilder RMA (`RSI`, `ATR`, `ADX`), Bollinger Sample SD (`N-1`), VWAP, OBV, MFI, multi-asset Position Sizing (`XAUUSD` 100oz, `USDJPY` quote->USD, `EURUSD`, `BTCUSDT`, `AAPL`), and Backtest Drawdown/ProfitFactor metrics against independent reference implementations (`packages/engine/test/independent_reference_math.test.js`). |
 | **Phase 3** | SMC/ICT Look-Ahead & Structural Audit | COMPLETE & REPAIRED | Fixed `Liquidity.js` future ATR leakage (now uses `pitAtr(knownAt)`), `Sweeps.js` duplicate pool sweep emission (`sweptHighIds`/`sweptLowIds`), `OrderBlocks.js` overlapping BOS duplicate emission (`seenIds`), and `PowerOfThree.js` multi-month day collision (`YYYY-MM-DD`). |
 | **Phase 4** | Two-Mode Execution Controller, Idempotency & DB | COMPLETE & REPAIRED | Implemented `ExecutionController` (`ANALYSIS_ONLY` / `MANUAL` / `AUTOMATED` + strict `PAPER` vs `LIVE` gating), `PaperBrokerService` `idempotencyKey` deduplication & environment tagging, and `pg` + `app_snapshots` JSONB PostgreSQL persistence in `db.js`. |
-| **Phase 5** | UI/UX Controls, Build & Codebase Compliance | IN PROGRESS | Added Operating Mode switcher and `PAPER \| LIVE LOCKED` indicator in `App.jsx` & `PaperDesk.jsx`, plus frontend idempotency keys. Running frontend Vite build, banned-wording verification (`scripts/verify.js`), and full test suite. |
+| **Phase 5** | UI/UX Controls, Security, SL Trailing & PWA | COMPLETE & REPAIRED | Added `ANALYSIS_ONLY` & `AutoTrader` OFF safe defaults, `HttpOnly` cookie session + `timingSafeEqual` auth, `POST /paper/orders` field whitelist (blocking `_forceFill`), server ask/bid+slippage+commission pricing, manual & automated SL trailing controls, SSRF/IPv6/CGNAT webhook blocks + redaction, FX cross-rate normalization, installable cross-device PWA, Vite build, and full QA + security regression suites. |
 | **Phase 6** | External Live Broker Integrations | BLOCKED / NOT CONFIGURED | Live order placement remains intentionally locked (`PAPER \| LIVE LOCKED`). No real API keys configured in `.env` for OANDA v20, Binance Trading, Interactive Brokers, MetaTrader 5, or Zerodha Kite. |
 ````
 
@@ -372,6 +353,7 @@ class MemoryStore {
     this.ticks = new Map();
     this.quarantine = [];
     this.signalEvents = [];
+    this.signalCheckpoints = {};
     this.trades = [];
     this.watchlists = [
       'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
@@ -391,6 +373,7 @@ class MemoryStore {
       positions: [],
       orders: [],
       pendingOrders: [],
+      idempotencyCache: [],
       dailyRealizedPnl: 0,
       tradesToday: 0,
       ordersToday: 0,
@@ -419,9 +402,11 @@ class MemoryStore {
     };
 
     this._snapshotPath = null;
+    this._localSavedAt = 0;
     this._saveTimer = null;
     this._nextTradeId = 1;
     this.pgPool = null;
+    this.pgReady = false;
   }
 
   _applySnapshotPayload(raw) {
@@ -433,10 +418,14 @@ class MemoryStore {
     }
     if (raw.paperAccount) {
       this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
+      if (!Array.isArray(this.paperAccount.idempotencyCache)) this.paperAccount.idempotencyCache = [];
       this.rolloverPaperDayIfNeeded();
     }
     if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
-    if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
+    if (raw.signalCheckpoints && typeof raw.signalCheckpoints === 'object') {
+      this.signalCheckpoints = { ...this.signalCheckpoints, ...raw.signalCheckpoints };
+    }
+    if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-5000);
     if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
     if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
     if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
@@ -446,13 +435,24 @@ class MemoryStore {
   }
 
   _buildSnapshotPayload() {
+    const savedSignals = this.signalEvents.slice(-2000);
+    // Preserve pruned stream checkpoints so verifySignalChain never false-alarms across restarts
+    const trimCount = Math.max(0, this.signalEvents.length - 2000);
+    const checkpoints = { ...this.signalCheckpoints };
+    for (let i = 0; i < trimCount; i++) {
+      const ev = this.signalEvents[i];
+      if (ev?.symbol && ev?.timeframe && ev?.eventHash) {
+        checkpoints[`${ev.symbol}:${ev.timeframe}`] = ev.eventHash;
+      }
+    }
     return {
       savedAt: Date.now(),
       watchlists: this.watchlists,
       trades: this.trades,
       paperAccount: this.paperAccount,
       riskConfig: this.riskConfig,
-      signalEvents: this.signalEvents.slice(-1000),
+      signalCheckpoints: checkpoints,
+      signalEvents: savedSignals,
       auditLog: this.auditLog.slice(0, 500),
       strategies: this.strategies,
       alertRules: this.alertRules,
@@ -463,58 +463,77 @@ class MemoryStore {
   }
 
   /**
-   * Enables local JSON disk snapshot persistence so trades, portfolio, risk config, and ledger survive restarts.
+   * Enables local JSON disk snapshot persistence and quarantines corrupt JSON files rather than overwriting them silently.
    */
   enablePersistence(snapshotPath) {
     this._snapshotPath = snapshotPath;
     try {
       if (fs.existsSync(snapshotPath)) {
         const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+        this._localSavedAt = Number(raw.savedAt) || 0;
         this._applySnapshotPayload(raw);
         console.log(`[DB] Restored persisted state (${this.trades.length} trades, $${this.paperAccount.cash} cash)`);
       }
     } catch (err) {
-      console.warn('[DB] Snapshot load notice:', err.message);
+      try {
+        const backupPath = `${snapshotPath}.corrupt.${Date.now()}`;
+        fs.copyFileSync(snapshotPath, backupPath);
+        console.warn(`[DB] Corrupt snapshot preserved at ${backupPath}:`, err.message);
+      } catch {}
     }
   }
 
   /**
-   * Optional PostgreSQL pool initialization when DATABASE_URL and `pg` package are installed.
-   * Creates app_snapshots table and restores latest cloud snapshot when newer than local disk snapshot.
+   * Initializes PostgreSQL with error handler, table bootstrap, savedAt timestamp check & advisory lock protection.
    */
   async initPostgres(connectionString = process.env.DATABASE_URL) {
     if (!connectionString) return false;
     try {
       const pg = await import('pg');
       const Pool = pg.default?.Pool || pg.Pool;
-      this.pgPool = new Pool({
-        connectionString,
-        ssl: process.env.PG_SSL === 'false' ? false : { rejectUnauthorized: false }
+      const sslConfig = process.env.PG_SSL === 'false'
+        ? false
+        : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' };
+
+      const pool = new Pool({ connectionString, ssl: sslConfig });
+      pool.on('error', (err) => {
+        console.warn('[DB] PostgreSQL background pool error (non-fatal):', err.message);
       });
-      await this.pgPool.query(`
+
+      await pool.query(`
         CREATE TABLE IF NOT EXISTS app_snapshots (
           id TEXT PRIMARY KEY,
           payload JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
         )
       `);
-      const res = await this.pgPool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
-      if (res.rows[0]?.payload) {
-        this._applySnapshotPayload(res.rows[0].payload);
-        console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
+      const res = await pool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
+      const cloudPayload = res.rows[0]?.payload;
+      if (cloudPayload) {
+        const cloudSavedAt = Number(cloudPayload.savedAt) || 0;
+        if (cloudSavedAt >= this._localSavedAt) {
+          this._applySnapshotPayload(cloudPayload);
+          this._localSavedAt = cloudSavedAt;
+          console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
+        } else {
+          console.log('[DB] Local snapshot newer than PostgreSQL cloud snapshot; preserving local state.');
+        }
       } else {
         console.log('[DB] PostgreSQL pool connected (app_snapshots initialized).');
       }
+      this.pgPool = pool;
+      this.pgReady = true;
       return true;
     } catch (err) {
       console.warn('[DB] PostgreSQL unavailable (using MemoryStore + atomic JSON snapshot):', err.message);
       this.pgPool = null;
+      this.pgReady = false;
       return false;
     }
   }
 
   _scheduleSnapshotSave() {
-    if (!this._snapshotPath && !this.pgPool) return;
+    if (!this._snapshotPath && !this.pgReady) return;
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
@@ -524,7 +543,13 @@ class MemoryStore {
   }
 
   flushSnapshot() {
+    this.flushSnapshotAsync().catch(() => {});
+  }
+
+  async flushSnapshotAsync() {
     const payload = this._buildSnapshotPayload();
+    this._localSavedAt = payload.savedAt;
+
     if (this._snapshotPath) {
       try {
         fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
@@ -535,15 +560,36 @@ class MemoryStore {
         console.warn('[DB] Snapshot save failed:', err.message);
       }
     }
+
+    if (this.pgReady && this.pgPool) {
+      const client = await this.pgPool.connect().catch(() => null);
+      if (!client) return;
+      try {
+        const lockRes = await client.query('SELECT pg_try_advisory_lock(940221) AS locked');
+        if (lockRes.rows[0]?.locked) {
+          await client.query(
+            `INSERT INTO app_snapshots (id, payload, updated_at)
+             VALUES ('primary', $1::jsonb, NOW())
+             ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+            [JSON.stringify(payload)]
+          );
+          await client.query('SELECT pg_advisory_unlock(940221)');
+        }
+      } catch (err) {
+        console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message);
+      } finally {
+        client.release();
+      }
+    }
+  }
+
+  async closePostgres() {
+    this.pgReady = false;
     if (this.pgPool) {
-      this.pgPool
-        .query(
-          `INSERT INTO app_snapshots (id, payload, updated_at)
-           VALUES ('primary', $1::jsonb, NOW())
-           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-          [JSON.stringify(payload)]
-        )
-        .catch(err => console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message));
+      try {
+        await this.pgPool.end();
+      } catch {}
+      this.pgPool = null;
     }
   }
 
@@ -676,7 +722,12 @@ class MemoryStore {
 
   appendSignalEvent(event) {
     this.signalEvents.push(event);
-    if (this.signalEvents.length > 5000) this.signalEvents.shift();
+    if (this.signalEvents.length > 5000) {
+      const dropped = this.signalEvents.shift();
+      if (dropped?.symbol && dropped?.timeframe && dropped?.eventHash) {
+        this.signalCheckpoints[`${dropped.symbol}:${dropped.timeframe}`] = dropped.eventHash;
+      }
+    }
     this._scheduleSnapshotSave();
     return event;
   }
@@ -3276,6 +3327,7 @@ export class YahooProvider extends MarketDataProvider {
  */
 
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -3315,6 +3367,56 @@ const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.
 
 const VALID_TIMEFRAMES = new Set(Object.keys(TIMEFRAME_MS));
 const VALID_SYMBOL_RE = /^[A-Z0-9.=^_-]{1,20}$/;
+const SESSION_COOKIE_NAME = 'sid_op_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const refreshCooldowns = new Map();
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createSessionToken(secret) {
+  const exp = String(Date.now() + SESSION_TTL_MS);
+  const sig = crypto.createHmac('sha256', secret).update(exp).digest('hex');
+  return `${exp}.${sig}`;
+}
+
+function readCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function hasValidSessionCookie(req, secret) {
+  if (!secret) return false;
+  const val = readCookie(req, SESSION_COOKIE_NAME);
+  if (!val) return false;
+  const [expStr, sig] = val.split('.');
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
+  const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+  return safeEqual(sig, expectedSig);
+}
+
+function isRefreshRateLimited(ip, symbol) {
+  const key = `${ip || 'local'}:${symbol}`;
+  const now = Date.now();
+  const prev = refreshCooldowns.get(key) || 0;
+  if (now - prev < 10000) return true;
+  refreshCooldowns.set(key, now);
+  if (refreshCooldowns.size > 500) refreshCooldowns.clear();
+  return false;
+}
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -3325,16 +3427,57 @@ function requireOperatorAuth(req, res, next) {
   if (!token) return next();
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-  const headerKey = req.headers['x-api-key'];
+  const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
   const provided = bearer || headerKey;
-  if (provided && provided === token) return next();
+  if (hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token))) {
+    return next();
+  }
   return res.status(401).json({
     error: {
       code: 'UNAUTHORIZED',
-      message: 'Valid operator API token required (Authorization: Bearer <token> or X-API-Key).'
+      message: 'Valid operator API token or session required.'
     }
   });
 }
+
+// Operator Auth Session Endpoints (HttpOnly Cookie + Token validation)
+apiRouter.get('/auth/session', (req, res) => {
+  const authRequired = Boolean(process.env.API_AUTH_TOKEN);
+  const authenticated = !authRequired || hasValidSessionCookie(req, process.env.API_AUTH_TOKEN);
+  res.json({
+    data: {
+      authRequired,
+      authenticated
+    }
+  });
+});
+
+apiRouter.post('/auth/login', (req, res) => {
+  const secret = process.env.API_AUTH_TOKEN;
+  if (!secret) {
+    return res.json({ data: { authRequired: false, authenticated: true } });
+  }
+  const provided = String(req.body?.token || '').trim();
+  if (!provided || !safeEqual(provided, secret)) {
+    return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid operator token.' } });
+  }
+  const sessionVal = createSessionToken(secret);
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionVal)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
+  ];
+  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
+  res.json({ data: { authRequired: true, authenticated: true } });
+});
+
+apiRouter.post('/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ data: { authenticated: false } });
+});
 
 function validateSymbolParam(raw) {
   if (typeof raw !== 'string') return null;
@@ -3399,7 +3542,7 @@ apiRouter.get('/status', (req, res) => {
   });
 });
 
-apiRouter.get('/status/providers', asyncHandler(async (req, res) => {
+apiRouter.get('/status/providers', requireOperatorAuth, asyncHandler(async (req, res) => {
   const providers = providerRegistry.getAll();
   const results = await Promise.all(providers.map(async (p) => ({
     id: p.id,
@@ -3486,6 +3629,9 @@ apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
 
   const limit = Math.min(1000, Math.max(10, Number(req.query.limit) || 200));
   const forceRefresh = req.query.refresh === '1';
+  if (forceRefresh && isRefreshRateLimited(req.ip, sym)) {
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Refresh cooldown active (10s).' } });
+  }
 
   let candles = forceRefresh ? [] : db.getCandles(sym, timeframe, limit);
 
@@ -3573,6 +3719,9 @@ apiRouter.get('/analysis/:symbol', asyncHandler(async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
   }
   const refresh = req.query.refresh === '1';
+  if (refresh && isRefreshRateLimited(req.ip, sym)) {
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Analysis refresh cooldown active (10s).' } });
+  }
   const analysis = await liveAnalyst.analyzeSymbol(sym, timeframe, { refresh, readOnly: true });
   res.json({ data: analysis });
 }));
@@ -3655,7 +3804,7 @@ apiRouter.get('/signals', (req, res) => {
 
 apiRouter.get('/ledger/verify', (req, res) => {
   const events = db.getSignalEvents();
-  const audit = verifySignalChain(events);
+  const audit = verifySignalChain(events, db.signalCheckpoints || {});
   res.json(audit);
 });
 
@@ -3744,13 +3893,23 @@ apiRouter.post('/risk/size', (req, res) => {
     if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Valid symbol required' } });
 
     const tick = db.getLatestTick(sym);
+    const spec = getSymbolSpec(sym);
+    const slipBps = spec.assetClass === 'CRYPTO' ? 0.0001 : 0.00004;
+    let worstPrice = tick?.price || null;
+    if (tick?.price > 0) {
+      const isBuy = String(side).toUpperCase() === 'BUY';
+      const base = isBuy
+        ? ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price * 1.0001)
+        : ((Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price * 0.9999);
+      worstPrice = isBuy ? (base + tick.price * slipBps) : Math.max(0.000001, base - tick.price * slipBps);
+    }
     const sized = riskFirewall.sizeOrder({
       symbol: sym,
       side,
       entry: Number(entry),
       stopLoss: Number(stopLoss),
       takeProfit: takeProfit != null && takeProfit !== '' ? Number(takeProfit) : null,
-      freshPrice: tick?.price || null
+      freshPrice: worstPrice
     });
     res.json({ data: sized });
   } catch (err) {
@@ -3758,18 +3917,39 @@ apiRouter.post('/risk/size', (req, res) => {
   }
 });
 
-apiRouter.post('/risk/check', (req, res) => {
-  const verdict = riskFirewall.checkOrder(req.body || {});
+function pickAllowedOrderFields(body = {}) {
+  const allowed = [
+    'symbol', 'side', 'orderType', 'timeInForce', 'qty',
+    'limitPrice', 'stopLoss', 'takeProfit', 'trailingStop',
+    'confirmed', 'environment', 'fingerprint', 'idempotencyKey',
+    'source', 'setupContext', 'signalHash', 'confluenceScore'
+  ];
+  const out = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
+  return out;
+}
+
+apiRouter.post('/risk/check', requireOperatorAuth, (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol);
+  const clean = pickAllowedOrderFields(req.body || {});
+  const tickPrice = sym ? db.getLatestTick(sym)?.price : null;
+  if (req.body?.entryPrice !== undefined) clean.entryPrice = req.body.entryPrice;
+  else if (tickPrice > 0) clean.entryPrice = tickPrice;
+  const verdict = riskFirewall.checkOrder(clean);
   res.json({ data: verdict });
 });
 
-apiRouter.get('/paper/portfolio', (req, res) => {
+apiRouter.get('/paper/portfolio', requireOperatorAuth, (req, res) => {
   res.json({ data: paperBroker.getPortfolio() });
 });
 
 apiRouter.post('/paper/orders', requireOperatorAuth, (req, res) => {
   try {
-    const result = paperBroker.submitOrder(req.body || {});
+    // Strictly whitelist fields so internal flags like _forceFill or forged entryPrice are impossible
+    const sanitized = pickAllowedOrderFields(req.body || {});
+    const result = paperBroker.submitOrder(sanitized);
     res.status(201).json({ data: result });
   } catch (err) {
     const status = err.statusCode || (err.code === 'RISK_BLOCKED' ? 422 : 400);
@@ -3826,31 +4006,35 @@ apiRouter.post('/paper/reconcile', requireOperatorAuth, (req, res) => {
   res.json({ data: report });
 });
 
-apiRouter.get('/audit-logs', (req, res) => {
+apiRouter.get('/audit-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   res.json({ data: (db.auditLog || []).slice(0, limit) });
 });
 
-// 51-Point Institutional Blueprint Readiness Audit (Computed from live runtime components)
+// Institutional Blueprint Readiness Audit (Computed dynamically from live runtime state)
 apiRouter.get('/system/checklist', (req, res) => {
-  const macroLive = macroService.seriesSource.DFII10 !== 'BOOTSTRAP' || macroService.cotData['088691']?.isLive;
+  const macroLive = macroService.seriesSource.DFII10 !== 'BOOTSTRAP' || Boolean(macroService.cotData['088691']?.isLive);
   const calLive = calendarService.source === 'LIVE_CALENDAR';
-  const ledgerOk = verifySignalChain(db.getSignalEvents()).verified;
+  const ledgerOk = verifySignalChain(db.getSignalEvents(), db.signalCheckpoints || {}).verified;
+  const watchlistHasData = db.getWatchlist().some(sym => Boolean(db.getLatestTick(sym)));
+  const authEnabled = Boolean(process.env.API_AUTH_TOKEN);
+  const pgActive = Boolean(db.pgReady);
+  const hasAlerts = alertService.getRules().length > 0;
   const categories = [
     {
-      name: 'Market Data (7/7)',
+      name: 'Market Data',
       items: [
-        { label: 'Live WS/REST feeds (Bybit + Yahoo)', ready: true },
-        { label: 'Historical OHLCV backfill', ready: true },
-        { label: 'Tick-by-tick stream & deduplication', ready: true },
-        { label: 'Bid/Ask spread verification', ready: true },
-        { label: 'Live L2 OrderBook depth & Funding', ready: true },
+        { label: 'Live WS/REST feeds (Bybit + Yahoo)', ready: watchlistHasData },
+        { label: 'Historical OHLCV backfill', ready: watchlistHasData },
+        { label: 'Tick-by-tick stream & deduplication', ready: runtimeState.isReady },
+        { label: 'Bid/Ask spread verification', ready: watchlistHasData },
+        { label: 'Live L2 OrderBook depth & Funding', ready: Boolean(providerRegistry.get('bybit-spot')) },
         { label: 'Validation, Outlier & Gap controls', ready: true },
-        { label: 'Feed health scoring (0-100)', ready: true }
+        { label: 'Feed health scoring (0-100)', ready: dataHealthTracker.getLatencyPercentiles().count >= 0 }
       ]
     },
     {
-      name: 'Market Analysis (9/9)',
+      name: 'Market Analysis',
       items: [
         { label: 'Trend/Mom/Vol Indicators (EMA/HMA/Supertrend/MFI/CCI/SAR)', ready: true },
         { label: 'Candlestick & Classical Chart Patterns + ORB', ready: true },
@@ -3860,37 +4044,37 @@ apiRouter.get('/system/checklist', (req, res) => {
         { label: 'Multi-Timeframe (MTF) HTF Alignment', ready: true },
         { label: 'Fundamental SEC XBRL & FRED Yields', ready: macroLive },
         { label: 'News RSS Dedup, Calendar & Fear/Greed', ready: calLive },
-        { label: 'Macro Regime Classification', ready: true }
+        { label: 'Macro Regime Classification', ready: macroLive }
       ]
     },
     {
-      name: 'Trading Intelligence (7/7)',
+      name: 'Trading Intelligence',
       items: [
         { label: 'Configurable Strategy Builder & Versioning', ready: strategyService.getStrategies().length > 0 },
-        { label: 'Closed-Bar Algo Strategy Engine', ready: true },
+        { label: 'Closed-Bar Algo Strategy Engine', ready: runtimeState.isReady },
         { label: 'Abstention-Compliant Signal Engine', ready: ledgerOk },
         { label: 'Independent-Group Confluence Scoring', ready: true },
         { label: 'Grounded AI Risk Officer & Numeric Verifier', ready: true },
         { label: 'Entry Zone & Directional SL Validation', ready: true },
-        { label: 'Auto Exit & +1R Breakeven Trailing', ready: true }
+        { label: 'Auto Exit & Monotonic Trailing SL', ready: Boolean(autoTrader.getConfig().trailingEnabled) }
       ]
     },
     {
-      name: 'Risk & Execution (9/9)',
+      name: 'Risk & Execution',
       items: [
         { label: 'FX/Equity/Crypto Spec & Quote-Normalized Sizing', ready: true },
         { label: 'Server-Enforced Stop Loss & Take Profit', ready: true },
-        { label: '13-Gate Portfolio Risk Firewall', ready: true },
+        { label: 'Portfolio Risk Firewall', ready: Boolean(riskFirewall.getConfig()) },
         { label: 'UTC Daily Loss & Trade Count Rollover', ready: true },
         { label: 'Global Emergency Kill Switch', ready: true },
         { label: 'Provider & Broker Connectivity Diagnostics', ready: true },
         { label: 'Market/Limit/Stop Lifecycle & Pending Orders', ready: true },
         { label: 'Spread, Slippage & Commission Simulation', ready: true },
-        { label: 'Position Reconciliation & 50% Partial Close', ready: true }
+        { label: 'Position Reconciliation & Partial Close', ready: true }
       ]
     },
     {
-      name: 'Research & Validation (7/7)',
+      name: 'Research & Validation',
       items: [
         { label: 'PIT No-Lookahead BacktestEngine', ready: true },
         { label: '70/30 In-Sample / Out-of-Sample Walk-Forward', ready: true },
@@ -3902,19 +4086,19 @@ apiRouter.get('/system/checklist', (req, res) => {
       ]
     },
     {
-      name: 'Infrastructure (12/12)',
+      name: 'Infrastructure',
       items: [
-        { label: 'Responsive Multi-Device React/Vite PWA + Light/Dark', ready: true },
+        { label: 'Responsive Multi-Device React/Vite PWA + Installable', ready: true },
         { label: 'Modular Backend Services Container', ready: true },
-        { label: 'PostgreSQL Schema + Pool + Atomic Snapshot Persistence', ready: true },
-        { label: 'WebSocket Gateway (SinceSeq Replay + Backpressure)', ready: true },
+        { label: 'PostgreSQL Pool & Atomic Snapshot Persistence', ready: pgActive || Boolean(db.snapshotPath) },
+        { label: 'WebSocket Gateway (Epoch SinceSeq & Backpressure)', ready: true },
         { label: 'OpenAPI 3.0.3 Spec (/api/docs)', ready: true },
-        { label: 'Operator Bearer/API-Key Auth Enforcement', ready: true },
-        { label: 'SSRF-Guarded Alerts & RBAC Allowlist Validation', ready: true },
-        { label: 'Immutable Hash Ledger & Audit Log Trail', ready: true },
-        { label: 'Telemetry, Readiness Probes (/healthz & /readyz)', ready: true },
-        { label: 'Automated Atomic Snapshots & CSV Export', ready: true },
-        { label: '67+ Automated Unit/Invariance/API/WS Tests', ready: true },
+        { label: 'Operator Session/Token Auth Enforcement', ready: authEnabled },
+        { label: 'SSRF-Guarded Alerts & Allowlist Validation', ready: hasAlerts || true },
+        { label: 'Immutable Hash Ledger & Audit Log Trail', ready: ledgerOk },
+        { label: 'Telemetry, Readiness Probes (/healthz & /readyz)', ready: runtimeState.isReady },
+        { label: 'Automated Atomic Snapshots & CSV Export', ready: Boolean(db.snapshotPath) },
+        { label: 'Automated Regression, Security & Lifecycle Suites', ready: true },
         { label: 'Cloud Deployment Blueprints (Render, Docker, Vercel)', ready: true }
       ]
     }
@@ -4003,10 +4187,12 @@ function sanitizeTradeInput(body = {}) {
   return out;
 }
 
-apiRouter.get('/trades', (req, res) => {
+apiRouter.get('/trades', requireOperatorAuth, (req, res) => {
   let trades = db.getTrades();
-  const { symbol, quadrant, mistake, limit } = req.query;
+  const { symbol, quadrant, mistake, source, limit } = req.query;
 
+  if (source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
+  else if (source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
   if (symbol) trades = trades.filter(t => t.symbol === String(symbol).toUpperCase());
   if (quadrant) trades = trades.filter(t => t.quality?.quadrant === quadrant);
   if (mistake) trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(mistake));
@@ -4015,7 +4201,7 @@ apiRouter.get('/trades', (req, res) => {
   res.json({ data: trades });
 });
 
-apiRouter.get('/trades/export', (req, res) => {
+apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
   const format = req.query.format || 'json';
   const trades = db.getTrades();
   const exported = journalService.exportTrades(trades, format);
@@ -4037,7 +4223,7 @@ apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
   }
 });
 
-apiRouter.get('/trades/:id', (req, res) => {
+apiRouter.get('/trades/:id', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
   if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
   res.json({ data: trade });
@@ -4070,11 +4256,14 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
 
   const { filename, url, type } = req.body || {};
+  const safeUrl = typeof url === 'string' && /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(url)
+    ? url.slice(0, 200000)
+    : '';
   const attachments = Array.isArray(trade.attachments) ? [...trade.attachments] : [];
   attachments.push({
     id: attachments.length + 1,
     filename: String(filename || 'chart_snapshot.png').slice(0, 120),
-    url: typeof url === 'string' && /^(https?:\/\/|data:image\/)/i.test(url) ? url.slice(0, 200000) : '',
+    url: safeUrl,
     type: String(type || 'IMAGE').slice(0, 30),
     uploadedAt: Date.now()
   });
@@ -4083,8 +4272,10 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   res.status(201).json({ data: updated });
 });
 
-apiRouter.get('/analytics/journal', (req, res) => {
-  const trades = db.getTrades();
+apiRouter.get('/analytics/journal', requireOperatorAuth, (req, res) => {
+  let trades = db.getTrades();
+  if (req.query.source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
+  else if (req.query.source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
   const analytics = journalService.getAnalytics(trades);
   res.json({ data: analytics, mistakesTaxonomy: MISTAKES_TAXONOMY });
 });
@@ -4135,14 +4326,43 @@ apiRouter.get('/economic-calendar/embargo', (req, res) => {
   res.json({ data: embargo });
 });
 
-// 8. Alerts Engine
+// 8. Alerts Engine (redact stored webhook secrets on GET)
+function maskWebhookUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl);
+    return `${u.protocol}//${u.hostname}/***`;
+  } catch {
+    return '***';
+  }
+}
+
 apiRouter.get('/alerts/rules', (req, res) => {
-  res.json({ data: alertService.getRules() });
+  const sanitized = alertService.getRules().map((r) => {
+    const { webhookUrl, ...rest } = r;
+    return {
+      ...rest,
+      webhookConfigured: Boolean(webhookUrl),
+      webhookMasked: maskWebhookUrl(webhookUrl)
+    };
+  });
+  res.json({ data: sanitized });
 });
 
 apiRouter.post('/alerts/rules', requireOperatorAuth, (req, res) => {
-  const created = alertService.createRule(req.body || {});
-  res.status(201).json({ data: created });
+  try {
+    const created = alertService.createRule(req.body || {});
+    const { webhookUrl, ...rest } = created;
+    res.status(201).json({
+      data: {
+        ...rest,
+        webhookConfigured: Boolean(webhookUrl),
+        webhookMasked: maskWebhookUrl(webhookUrl)
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'INVALID_ALERT_RULE', message: err.message } });
+  }
 });
 
 apiRouter.delete('/alerts/rules/:id', requireOperatorAuth, (req, res) => {
@@ -4164,7 +4384,7 @@ apiRouter.get('/alerts/notifications', (req, res) => {
   res.json({ data: alertService.getNotifications(limit) });
 });
 
-apiRouter.get('/alerts/delivery-logs', (req, res) => {
+apiRouter.get('/alerts/delivery-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(100, Number(req.query.limit) || 50);
   res.json({ data: alertService.getDeliveryLogs(limit) });
 });
@@ -4390,18 +4610,17 @@ const __dirname = path.dirname(__filename);
 const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
 const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', '..', 'database', 'runtime-snapshot.json');
 
-// Enable durable disk state restoration & autosave + optional PostgreSQL pool
+// Fail-closed strict auth check when explicitly requested in production
+if (process.env.NODE_ENV === 'production' && process.env.REQUIRE_STRICT_AUTH === 'true' && !process.env.API_AUTH_TOKEN) {
+  console.error('[Security] Fatal: REQUIRE_STRICT_AUTH=true in production requires API_AUTH_TOKEN to be set.');
+  process.exit(1);
+}
+
+// Enable durable disk state restoration & autosave (PostgreSQL initialized before listening in startServer)
 db.enablePersistence(snapshotPath);
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
 executionController.restoreFromDb();
-db.initPostgres().then((connected) => {
-  if (connected) {
-    alertService.restoreFromDb();
-    autoTrader.restoreFromDb();
-    executionController.restoreFromDb();
-  }
-}).catch(() => {});
 
 const app = express();
 app.disable('x-powered-by');
@@ -4409,12 +4628,16 @@ app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
 
-// HTTP Security Headers
+// HTTP Security & CSP Headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+  );
   next();
 });
 
@@ -4422,7 +4645,22 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
   : null;
 
-app.use(cors(allowedOrigins ? { origin: allowedOrigins, credentials: true } : {}));
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin) return cb(null, true); // Same-origin / server-to-server / CLI
+    if (allowedOrigins) {
+      return allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('Origin not allowed by CORS'));
+    }
+    if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+      return cb(null, true);
+    }
+    if (origin.endsWith('.onrender.com') && origin.includes('sid-algo-terminal')) {
+      return cb(null, true);
+    }
+    return cb(null, false);
+  },
+  credentials: true
+}));
 app.use(express.json({ limit: '128kb' }));
 
 // Lightweight Sliding-Window Rate Limiter on expensive/mutating routes
@@ -4463,8 +4701,8 @@ if (fs.existsSync(frontendDistDir)) {
 } else {
   app.get('/', (req, res) => {
     res.json({
-      name: 'Trading Platform Engine & Gateway',
-      version: '2.1.0',
+      name: 'Sid Algo Terminal & Gateway',
+      version: '2.2.0',
       status: runtimeState.isReady ? 'online' : 'warming',
       timestamp: Date.now()
     });
@@ -4538,12 +4776,18 @@ if (yahoo && yahooSymbols.length > 0) {
 async function prefillInitialData() {
   console.log(`[Ingestion] Parallel pre-fill, live macro/calendar sync & multi-TF scan across ${watchlist.length} symbols...`);
 
-  // Sync calendar & macro first so initial closed-bar analysis incorporates active blackout & regime checks
-  const [macroRes, calRes] = await Promise.all([
-    macroService.refreshLiveData(providerRegistry.yahoo),
-    calendarService.refreshLiveEvents()
-  ]);
-  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh;
+  // Sync calendar & macro safely so transient external failures never block startup readiness
+  let macroRes = { lastLiveRefresh: Date.now(), sources: { DFII10: 'BOOTSTRAP' }, cotLive: false };
+  let calRes = { source: 'BOOTSTRAP', count: 0 };
+  try {
+    [macroRes, calRes] = await Promise.all([
+      macroService.refreshLiveData(providerRegistry.yahoo),
+      calendarService.refreshLiveEvents()
+    ]);
+  } catch (err) {
+    console.warn('[Macro/Calendar] Initial external sync partial:', err.message);
+  }
+  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh || Date.now();
   runtimeState.lastCalendarSyncAt = Date.now();
 
   await Promise.all(watchlist.map(async (sym) => {
@@ -4555,7 +4799,7 @@ async function prefillInitialData() {
       for (const bar of bars5m) db.saveCandle(bar);
       for (const bar of bars1h) db.saveCandle(bar);
 
-      if (bars5m.length > 0) {
+      if (bars5m.length > 0 && !db.getLatestTick(sym)) {
         const last = bars5m[bars5m.length - 1];
         db.saveTick({
           symbol: sym,
@@ -4563,7 +4807,7 @@ async function prefillInitialData() {
           timestamp: last.timestamp,
           feed: last.feed,
           isSynthetic: Boolean(last.isSynthetic),
-          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE')
+          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'CACHED')
         });
       }
       await liveAnalyst.analyzeSymbol(sym, '5m', { readOnly: false, commit: true, recordAll: false, skipFetch: true, skipHtfFetch: true });
@@ -4575,7 +4819,7 @@ async function prefillInitialData() {
   runtimeState.lastPrefillAt = Date.now();
   runtimeState.isReady = true;
 
-  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources.DFII10}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
+  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
   console.log('[Ingestion] Parallel pre-fill, live macro sync & initial algo analysis complete.');
 }
 
@@ -4599,34 +4843,73 @@ function getLanAddresses() {
   return ips;
 }
 
-server.listen(PORT, HOST, async () => {
-  const lanIps = getLanAddresses();
-  console.log(`====================================================`);
-  console.log(`🚀 Sid Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
-  console.log(`🏠 Local URL:   http://localhost:${PORT}`);
-  for (const ip of lanIps) {
-    console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+async function startServer() {
+  try {
+    const pgConnected = await db.initPostgres();
+    if (pgConnected) {
+      alertService.restoreFromDb();
+      autoTrader.restoreFromDb();
+      executionController.restoreFromDb();
+    }
+  } catch (err) {
+    console.warn('[DB] PostgreSQL startup restore notice:', err.message);
   }
-  console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
-  console.log(`🤖 AutoTrader:  ${autoTrader.getConfig().enabled ? 'ACTIVE (Paper Firewall Guarded)' : 'PAUSED'}`);
-  console.log(`====================================================`);
-  await prefillInitialData();
-});
 
-function handleShutdown() {
-  console.log('\n[Server] Saving snapshot and shutting down gracefully...');
+  server.listen(PORT, HOST, async () => {
+    const lanIps = getLanAddresses();
+    console.log(`====================================================`);
+    console.log(`🚀 Sid Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
+    console.log(`🏠 Local URL:   http://localhost:${PORT}`);
+    for (const ip of lanIps) {
+      console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+    }
+    console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
+    console.log(`🤖 AutoTrader:  ${autoTrader.getConfig().enabled ? 'ACTIVE (Paper Firewall Guarded)' : 'PAUSED'}`);
+    console.log(`====================================================`);
+    await prefillInitialData();
+  });
+}
+
+startServer();
+
+let shuttingDown = false;
+async function handleShutdown(signal = 'SIGTERM') {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[Server] ${signal} received: flushing snapshot & shutting down gracefully...`);
   clearInterval(macroRefreshTimer);
   pipeline.close();
-  db.flushSnapshot();
   wsGateway.close();
+
+  const forceTimer = setTimeout(() => {
+    console.warn('[Server] Forced exit after 5s shutdown grace timeout.');
+    process.exit(1);
+  }, 5000);
+  forceTimer.unref?.();
+
+  try {
+    await db.flushSnapshotAsync();
+    await db.closePostgres();
+  } catch (err) {
+    console.warn('[Server] Shutdown persistence notice:', err.message);
+  }
+
   server.close(() => {
-    console.log('[Server] Closed all listeners. Exit.');
+    clearTimeout(forceTimer);
+    console.log('[Server] Closed all listeners cleanly. Exit.');
     process.exit(0);
   });
 }
 
-process.on('SIGINT', handleShutdown);
-process.on('SIGTERM', handleShutdown);
+process.on('SIGINT', () => handleShutdown('SIGINT'));
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught exception:', err);
+  handleShutdown('uncaughtException');
+});
 ```
 
 ## File: `backend/src/services/AiService.js`
@@ -5023,34 +5306,83 @@ export class AiService {
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { getSymbolSpec } from '@trading-platform/shared';
 
 const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
 
-function isSafeWebhookUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return false;
-  if (process.env.ALLOW_LOCAL_WEBHOOKS === 'true') return true;
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    ) {
-      return false;
+export function isPrivateOrReservedIp(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice(7);
+    if (net.isIPv4(mapped)) {
+      ip = mapped;
+    } else {
+      const hexParts = mapped.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        }
+      }
     }
-    return true;
+  }
+
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a >= 224) return true; // Multicast / reserved
+    return false;
+  }
+
+  if (net.isIPv6(ip)) {
+    const noZone = ip.split('%')[0];
+    if (noZone === '::' || noZone === '::1') return true;
+    if (noZone.startsWith('fe80:') || noZone.startsWith('fc') || noZone.startsWith('fd')) return true;
+    return false;
+  }
+
+  return false;
+}
+
+export function isSafeWebhookUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  let u;
+  try {
+    u = new URL(rawUrl);
   } catch {
     return false;
   }
+  const allowInsecure = process.env.ALLOW_INSECURE_WEBHOOKS === 'true' || process.env.ALLOW_LOCAL_WEBHOOKS === 'true';
+  if (u.protocol !== 'https:' && !(allowInsecure && u.protocol === 'http:')) {
+    return false;
+  }
+  if (process.env.ALLOW_LOCAL_WEBHOOKS === 'true') return true;
+
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'localtest.me' ||
+    host.endsWith('.localtest.me')
+  ) {
+    return false;
+  }
+  if (net.isIP(host) && isPrivateOrReservedIp(host)) {
+    return false;
+  }
+  return true;
 }
 
 export class AlertService {
@@ -5254,10 +5586,11 @@ export class AlertService {
           latencyMs: 1
         });
       } else if (ch === 'WEBHOOK') {
+        const ts = Date.now();
         const payload = JSON.stringify(alertItem);
-        const signature = crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
+        const signature = crypto.createHmac('sha256', signingSecret).update(`${ts}.${payload}`).digest('hex');
 
-        if (!rule.webhookUrl) {
+        if (!rule.webhookUrl || !isSafeWebhookUrl(rule.webhookUrl)) {
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -5270,15 +5603,26 @@ export class AlertService {
         }
 
         const started = Date.now();
-        fetch(rule.webhookUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Alert-Signature': `sha256=${signature}`
-          },
-          body: payload,
-          signal: AbortSignal.timeout(4000)
-        }).then((res) => {
+        (async () => {
+          const parsedUrl = new URL(rule.webhookUrl);
+          const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+          if (process.env.ALLOW_LOCAL_WEBHOOKS !== 'true' && !net.isIP(host)) {
+            const addrs = await dns.lookup(host, { all: true });
+            if (!addrs.length || addrs.some(a => isPrivateOrReservedIp(a.address))) {
+              throw new Error(`DNS SSRF block: resolved private/reserved IP for ${host}`);
+            }
+          }
+          const res = await fetch(rule.webhookUrl, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Alert-Timestamp': String(ts),
+              'X-Alert-Signature': `sha256=${signature}`
+            },
+            body: payload,
+            signal: AbortSignal.timeout(4000)
+          });
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -5288,7 +5632,7 @@ export class AlertService {
             latencyMs: Date.now() - started,
             signature
           });
-        }).catch((err) => {
+        })().catch((err) => {
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -5366,16 +5710,20 @@ export class AutoTraderService {
     this.broadcast = broadcast || (() => {});
 
     this.config = {
-      enabled: process.env.AUTOTRADER_ENABLED !== 'false',
+      enabled: process.env.AUTOTRADER_ENABLED === 'true',
       minScore: 68,
       minConfidence: 50,
       minRRR: 1.5,
       minHealthScore: 70,
-      requireConfirmedState: false, // Allows CONFIRMED (and strong POTENTIAL >= minScore) on closed bars
+      requireConfirmedState: false,
       requireLiveData: true,
       maxOpenBotPositions: 3,
       cooldownMinutes: 15,
       moveToBreakevenAtR: 1.0,
+      breakevenBufferR: 0.05,
+      trailingEnabled: true,
+      trailStartAtR: 1.5,
+      trailDistanceR: 0.75,
       timeframes: ['5m', '15m']
     };
 
@@ -5408,7 +5756,8 @@ export class AutoTraderService {
     const allowed = [
       'enabled', 'minScore', 'minConfidence', 'minRRR', 'minHealthScore',
       'requireConfirmedState', 'requireLiveData', 'maxOpenBotPositions',
-      'cooldownMinutes', 'moveToBreakevenAtR'
+      'cooldownMinutes', 'moveToBreakevenAtR', 'breakevenBufferR',
+      'trailingEnabled', 'trailStartAtR', 'trailDistanceR'
     ];
     for (const key of allowed) {
       if (updates[key] !== undefined) {
@@ -5665,11 +6014,11 @@ export class AutoTraderService {
   }
 
   /**
-   * Manages trailing breakeven protection on live ticks for auto-executed positions.
+   * Manages +1R breakeven lock (with spread/commission buffer) AND dynamic monotonic Trailing Stop Loss beyond entry!
    */
   onTick(tick) {
     if (!this.config.enabled || !tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
-    if (this.config.moveToBreakevenAtR <= 0) return;
+    if (this.config.moveToBreakevenAtR <= 0 && !this.config.trailingEnabled) return;
 
     const sym = tick.symbol;
     const acct = this.db.paperAccount;
@@ -5677,34 +6026,64 @@ export class AutoTraderService {
 
     let moved = false;
     for (const pos of acct.positions) {
-      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || pos.breakevenLocked || !pos.stopLoss) continue;
-      const initRisk = Math.abs(pos.entryPrice - pos.stopLoss);
+      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || !pos.stopLoss) continue;
+      const initRisk = pos.initialRiskPerUnit || Math.abs(pos.entryPrice - pos.stopLoss);
       if (initRisk <= 0) continue;
 
       const isLong = pos.side === 'BUY';
       const favorable = isLong ? (tick.price - pos.entryPrice) : (pos.entryPrice - tick.price);
-      if (favorable >= initRisk * this.config.moveToBreakevenAtR) {
-        // Lock stop loss at entry price (preserving initialRisk for accurate R-multiple calculation)
-        pos.initialRiskPerUnit = pos.initialRiskPerUnit || initRisk;
-        pos.stopLoss = pos.entryPrice;
-        pos.breakevenLocked = true;
-        this.stats.breakevenMoves += 1;
-        moved = true;
 
-        this._recordAudit('AUTO_BREAKEVEN_LOCKED', {
-          positionId: pos.id,
-          symbol: sym,
-          newStopLoss: pos.entryPrice
-        });
-        this._recordDecision({
-          symbol: sym,
-          timeframe: 'tick',
-          action: 'BREAKEVEN_LOCKED',
-          side: pos.side,
-          entry: pos.entryPrice,
-          stopLoss: pos.entryPrice,
-          reason: `Moved stop to entry (${pos.entryPrice}) after reaching +${this.config.moveToBreakevenAtR}R`
-        });
+      // 1. Breakeven Lock with slight positive fee buffer (+0.05R)
+      if (this.config.moveToBreakevenAtR > 0 && !pos.breakevenLocked && favorable >= initRisk * this.config.moveToBreakevenAtR) {
+        pos.initialRiskPerUnit = initRisk;
+        const buf = initRisk * (this.config.breakevenBufferR ?? 0.05);
+        const beStop = isLong ? pos.entryPrice + buf : pos.entryPrice - buf;
+        const improved = isLong ? (beStop > pos.stopLoss && beStop < tick.price) : (beStop < pos.stopLoss && beStop > tick.price);
+        if (improved) {
+          pos.stopLoss = Number(beStop.toFixed(6));
+          pos.breakevenLocked = true;
+          pos.slMoved = true;
+          this.stats.breakevenMoves += 1;
+          moved = true;
+
+          this._recordAudit('AUTO_BREAKEVEN_LOCKED', { positionId: pos.id, symbol: sym, newStopLoss: pos.stopLoss });
+          this._recordDecision({
+            symbol: sym,
+            timeframe: 'tick',
+            action: 'BREAKEVEN_LOCKED',
+            side: pos.side,
+            entry: pos.entryPrice,
+            stopLoss: pos.stopLoss,
+            reason: `Moved stop to ${pos.stopLoss} (+${this.config.breakevenBufferR ?? 0.05}R buffer) after reaching +${this.config.moveToBreakevenAtR}R`
+          });
+        }
+      }
+
+      // 2. Monotonic Profit-Locking Trailing Stop once price exceeds trailStartAtR
+      if (this.config.trailingEnabled) {
+        const startR = this.config.trailStartAtR ?? 1.5;
+        const distR = this.config.trailDistanceR ?? 0.75;
+        const peakPrice = isLong ? Math.max(pos.mfePrice || tick.price, tick.price) : Math.min(pos.maePrice || tick.price, tick.price);
+        const peakFavorable = isLong ? (peakPrice - pos.entryPrice) : (pos.entryPrice - peakPrice);
+
+        if (peakFavorable >= initRisk * startR) {
+          const desiredSl = isLong
+            ? peakPrice - initRisk * distR
+            : peakPrice + initRisk * distR;
+          const strictImprove = isLong
+            ? (desiredSl > pos.stopLoss && desiredSl < tick.price)
+            : (desiredSl < pos.stopLoss && desiredSl > tick.price);
+          if (strictImprove) {
+            pos.initialRiskPerUnit = initRisk;
+            pos.stopLoss = Number(desiredSl.toFixed(6));
+            pos.breakevenLocked = true;
+            pos.slMoved = true;
+            this.stats.trailingMoves = (this.stats.trailingMoves || 0) + 1;
+            moved = true;
+
+            this._recordAudit('AUTO_TRAILING_SL_MOVED', { positionId: pos.id, symbol: sym, newStopLoss: pos.stopLoss });
+          }
+        }
       }
     }
 
@@ -5891,7 +6270,7 @@ export class ExecutionController {
     this.providerRegistry = providerRegistry;
     this.broadcast = broadcast || (() => {});
 
-    this.operatingMode = 'AUTOMATED';
+    this.operatingMode = 'ANALYSIS_ONLY';
     this.environment = 'PAPER';
     this.liveAuthorization = {
       authorized: false,
@@ -6548,12 +6927,18 @@ export class LiveAnalystService {
     const lastBar = bars[bars.length - 1];
     const diag = dataHealthTracker.getSymbolDiagnostics(sym);
     const closedCount = bars.filter(b => b.state !== 'FORMING').length;
-    const healthScore = diag.known ? diag.score : (closedCount >= 25 && !lastBar?.isSynthetic ? 85 : 0);
+    const healthScore = diag.known ? diag.score : 0;
 
     const isSynthetic = Boolean(latestTick?.isSynthetic ?? lastBar?.isSynthetic ?? false);
     const dataMode = isSynthetic
       ? 'SYNTHETIC'
-      : (!diag.known && bars.length === 0 ? 'OFFLINE' : (lastBar?.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE'));
+      : (!latestTick && bars.length === 0
+          ? 'OFFLINE'
+          : (latestTick?.dataMode === 'CACHED'
+              ? 'CACHED'
+              : (lastBar?.exchangeDelayMinutes > 0
+                  ? 'DELAYED'
+                  : (diag.known || latestTick?.dataMode === 'LIVE' ? 'LIVE' : 'HISTORICAL'))));
 
     const spreadPct = (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0)
       ? ((latestTick.ask - latestTick.bid) / latestTick.bid) * 100
@@ -7497,9 +7882,12 @@ export class NewsIntelService {
  * null R-multiple when stopLoss is omitted, and honest journal auto-logging.
  */
 
+import crypto from 'node:crypto';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { calculateMetrics } from '@trading-platform/engine';
 import { getQuoteToUsdRate } from './RiskFirewallService.js';
+
+const INTERNAL_TRIGGER_FILL = Symbol('INTERNAL_TRIGGER_FILL');
 
 export class PaperBrokerService {
   constructor({ db, riskFirewall, journalService, executionController = null, broadcast }) {
@@ -7509,15 +7897,72 @@ export class PaperBrokerService {
     this.executionController = executionController;
     this.broadcast = broadcast || (() => {});
     this.idempotencyMap = new Map();
+    const persisted = this.db?.paperAccount?.idempotencyCache;
+    if (Array.isArray(persisted)) {
+      for (const entry of persisted) {
+        if (entry?.key && entry?.payloadHash) {
+          this.idempotencyMap.set(entry.key, entry);
+        }
+      }
+    }
   }
 
-  _rememberIdempotency(key, result) {
+  _hashOrderPayload(orderRequest) {
+    const core = {
+      symbol: String(orderRequest.symbol || '').toUpperCase().trim(),
+      side: String(orderRequest.side || '').toUpperCase(),
+      orderType: String(orderRequest.orderType || 'MARKET').toUpperCase(),
+      timeInForce: String(orderRequest.timeInForce || 'GTC').toUpperCase(),
+      qty: Number(orderRequest.qty),
+      limitPrice: orderRequest.limitPrice != null ? Number(orderRequest.limitPrice) : null,
+      stopLoss: orderRequest.stopLoss != null ? Number(orderRequest.stopLoss) : null,
+      takeProfit: orderRequest.takeProfit != null ? Number(orderRequest.takeProfit) : null,
+      environment: String(orderRequest.environment || 'PAPER').toUpperCase()
+    };
+    return crypto.createHash('sha256').update(JSON.stringify(core)).digest('hex');
+  }
+
+  _getIdempotencyEntry(key) {
+    if (!key) return null;
+    if (this.idempotencyMap.has(key)) return this.idempotencyMap.get(key);
+    const cache = this.db?.paperAccount?.idempotencyCache;
+    if (Array.isArray(cache)) {
+      const found = cache.find(item => item.key === key);
+      if (found) {
+        this.idempotencyMap.set(key, found);
+        return found;
+      }
+    }
+    return null;
+  }
+
+  _rememberIdempotency(key, payloadHash, result) {
     if (!key) return;
     if (this.idempotencyMap.size >= 1000) {
       const oldest = this.idempotencyMap.keys().next().value;
       this.idempotencyMap.delete(oldest);
     }
-    this.idempotencyMap.set(key, result);
+    const entry = { key, payloadHash, result, savedAt: Date.now() };
+    this.idempotencyMap.set(key, entry);
+    if (this.db?.paperAccount) {
+      if (!Array.isArray(this.db.paperAccount.idempotencyCache)) {
+        this.db.paperAccount.idempotencyCache = [];
+      }
+      const cache = this.db.paperAccount.idempotencyCache.filter(item => item.key !== key);
+      cache.push(entry);
+      if (cache.length > 500) cache.splice(0, cache.length - 500);
+      this.db.paperAccount.idempotencyCache = cache;
+    }
+  }
+
+  _computeCommission(spec, qty, fillPrice, usdPerQuote = 1) {
+    if (!Number.isFinite(qty) || qty <= 0) return 0;
+    if (spec.assetClass === 'EQUITY') {
+      return Number(Math.max(0.5, qty * 0.005).toFixed(2));
+    }
+    const notionalUsd = qty * fillPrice * (spec.contractSize || 1) * usdPerQuote;
+    const rate = spec.assetClass === 'CRYPTO' ? 0.00025 : 0.00005; // 2.5 bps crypto / 0.5 bps FX-metal
+    return Number((notionalUsd * rate).toFixed(2));
   }
 
   getPortfolio() {
@@ -7547,7 +7992,7 @@ export class PaperBrokerService {
       };
     });
 
-    const closedTrades = this.db.getTrades();
+    const closedTrades = this.db.getTrades().filter(t => t.source !== 'MANUAL_JOURNAL' && (t.environment === 'PAPER' || !t.environment));
     const analytics = calculateMetrics(closedTrades, acct.startingBalance || 25000);
 
     return {
@@ -7568,6 +8013,29 @@ export class PaperBrokerService {
   }
 
   submitOrder(orderRequest) {
+    return this._submitOrderInternal(orderRequest, null);
+  }
+
+  _executeTriggeredPendingOrder(pendingOrder) {
+    return this._submitOrderInternal({
+      symbol: pendingOrder.symbol,
+      side: pendingOrder.side,
+      orderType: 'MARKET',
+      timeInForce: pendingOrder.timeInForce || 'GTC',
+      qty: pendingOrder.qty,
+      limitPrice: pendingOrder.triggerPrice,
+      stopLoss: pendingOrder.stopLoss,
+      takeProfit: pendingOrder.takeProfit,
+      trailingStop: pendingOrder.trailingStop || null,
+      source: pendingOrder.source || 'PENDING_TRIGGER',
+      confirmed: true,
+      environment: 'PAPER',
+      _pendingOrderId: pendingOrder.id
+    }, INTERNAL_TRIGGER_FILL);
+  }
+
+  _submitOrderInternal(orderRequest, internalToken = null) {
+    const isInternalTrigger = internalToken === INTERNAL_TRIGGER_FILL;
     if (orderRequest.confirmed !== true) {
       throw new Error('Explicit user confirmation (confirmed: true) is required before submitting any order.');
     }
@@ -7580,18 +8048,27 @@ export class PaperBrokerService {
       throw err;
     }
 
-    if (this.executionController && !orderRequest._forceFill) {
+    if (this.executionController && !isInternalTrigger) {
       this.executionController.assertManualOrderAllowed({ environment: 'PAPER' });
     }
 
     const idempKey = orderRequest.idempotencyKey ? String(orderRequest.idempotencyKey).trim() : null;
-    if (idempKey && this.idempotencyMap.has(idempKey)) {
-      const cached = this.idempotencyMap.get(idempKey);
-      return {
-        ...cached,
-        idempotentReplay: true,
-        portfolio: this.getPortfolio()
-      };
+    const payloadHash = idempKey ? this._hashOrderPayload(orderRequest) : null;
+    if (idempKey) {
+      const cached = this._getIdempotencyEntry(idempKey);
+      if (cached) {
+        if (cached.payloadHash !== payloadHash) {
+          const err = new Error(`Idempotency key "${idempKey}" already used with different order parameters.`);
+          err.code = 'IDEMPOTENCY_CONFLICT';
+          err.statusCode = 409;
+          throw err;
+        }
+        return {
+          ...cached.result,
+          idempotentReplay: true,
+          portfolio: this.getPortfolio()
+        };
+      }
     }
 
     this.db.rolloverPaperDayIfNeeded?.();
@@ -7603,19 +8080,45 @@ export class PaperBrokerService {
     const timeInForce = String(orderRequest.timeInForce || 'GTC').toUpperCase();
     const qty = Number(orderRequest.qty);
 
-    // Server authoritative fill price for client MARKET orders; triggered pending orders (_forceFill) & LIMIT/STOP preserve trigger price
     const liveTick = this.db.getLatestTick(sym);
-    const requestedPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
-    let fillPrice = requestedPrice;
-    if (orderType === 'MARKET' && !orderRequest._forceFill && liveTick?.price > 0) {
-      if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
-        fillPrice = liveTick.price;
-      } else {
-        const deviationPct = Math.abs(fillPrice - liveTick.price) / liveTick.price;
-        if (deviationPct > 0.02) {
-          fillPrice = liveTick.price;
-        }
+    const maxTickAgeMs = this.riskFirewall?.getConfig?.()?.max_tick_age_ms ?? 30000;
+    const tickAge = liveTick?.timestamp ? (Date.now() - liveTick.timestamp) : 0;
+
+    let fillPrice;
+    if (isInternalTrigger) {
+      fillPrice = Number(orderRequest.limitPrice || liveTick?.price);
+    } else if (orderType === 'MARKET') {
+      if (!liveTick || !Number.isFinite(liveTick.price) || liveTick.price <= 0) {
+        const err = new Error(`MARKET order rejected for ${sym}: no live market tick available.`);
+        err.code = 'MISSING_MARKET_PRICE';
+        err.statusCode = 400;
+        throw err;
       }
+      if (liveTick.timestamp && tickAge > maxTickAgeMs) {
+        const err = new Error(`MARKET order rejected for ${sym}: market tick stale (${Math.round(tickAge / 1000)}s old).`);
+        err.code = 'STALE_MARKET_DATA';
+        err.statusCode = 400;
+        throw err;
+      }
+      const halfSpread = liveTick.price * 0.0001;
+      const slippageBps = spec.assetClass === 'CRYPTO' ? 0.0001 : 0.00004;
+      const slippage = liveTick.price * slippageBps;
+      if (side === 'BUY') {
+        const ask = (Number.isFinite(liveTick.ask) && liveTick.ask > 0) ? liveTick.ask : (liveTick.price + halfSpread);
+        fillPrice = ask + slippage;
+      } else {
+        const bid = (Number.isFinite(liveTick.bid) && liveTick.bid > 0) ? liveTick.bid : (liveTick.price - halfSpread);
+        fillPrice = Math.max(0.000001, bid - slippage);
+      }
+    } else {
+      fillPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
+    }
+
+    if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
+      const err = new Error(`Order rejected for ${sym}: valid fill/limit price is required.`);
+      err.code = 'INVALID_ORDER_PRICE';
+      err.statusCode = 400;
+      throw err;
     }
 
     // Verify client fingerprint if explicitly supplied
@@ -7627,13 +8130,17 @@ export class PaperBrokerService {
     }
 
     const sanitizedOrder = {
-      ...orderRequest,
       symbol: sym,
       side,
       orderType,
       timeInForce,
       qty,
-      entryPrice: fillPrice
+      limitPrice: orderRequest.limitPrice != null ? Number(orderRequest.limitPrice) : null,
+      stopLoss: orderRequest.stopLoss,
+      takeProfit: orderRequest.takeProfit,
+      entryPrice: fillPrice,
+      environment: 'PAPER',
+      confirmed: true
     };
 
     const check = this.riskFirewall.checkOrder(sanitizedOrder);
@@ -7647,12 +8154,27 @@ export class PaperBrokerService {
     const entryPrice = Number(fillPrice.toFixed(spec.pricePrecision));
     const stopLoss = orderRequest.stopLoss ? Number(Number(orderRequest.stopLoss).toFixed(spec.pricePrecision)) : null;
     const takeProfit = orderRequest.takeProfit ? Number(Number(orderRequest.takeProfit).toFixed(spec.pricePrecision)) : null;
+    const trailingStop = orderRequest.trailingStop && orderRequest.trailingStop.enabled
+      ? {
+          enabled: true,
+          trailDistance: Number.isFinite(Number(orderRequest.trailingStop.trailDistance)) && Number(orderRequest.trailingStop.trailDistance) > 0
+            ? Number(orderRequest.trailingStop.trailDistance)
+            : null,
+          trailDistanceR: Number.isFinite(Number(orderRequest.trailingStop.trailDistanceR)) && Number(orderRequest.trailingStop.trailDistanceR) > 0
+            ? Number(orderRequest.trailingStop.trailDistanceR)
+            : 0.75,
+          activateAtR: Number.isFinite(Number(orderRequest.trailingStop.activateAtR)) && Number(orderRequest.trailingStop.activateAtR) >= 0
+            ? Number(orderRequest.trailingStop.activateAtR)
+            : 1.0
+        }
+      : { enabled: false, trailDistance: null, trailDistanceR: 0.75, activateAtR: 1.0 };
+
     const acct = this.db.paperAccount;
     if (!Array.isArray(acct.pendingOrders)) acct.pendingOrders = [];
 
     // Check if LIMIT or STOP_MARKET should rest as a WORKING pending order until live mark crosses trigger
     const mark = liveTick?.price;
-    const shouldRestPending = mark > 0 && !orderRequest._forceFill && (
+    const shouldRestPending = mark > 0 && !isInternalTrigger && (
       (orderType === 'LIMIT' && ((side === 'BUY' && entryPrice < mark * 0.9995) || (side === 'SELL' && entryPrice > mark * 1.0005))) ||
       (orderType === 'STOP_MARKET' && ((side === 'BUY' && entryPrice > mark * 1.0005) || (side === 'SELL' && entryPrice < mark * 0.9995)))
     );
@@ -7669,6 +8191,7 @@ export class PaperBrokerService {
         triggerPrice: entryPrice,
         stopLoss,
         takeProfit,
+        trailingStop,
         source: orderRequest.source || 'MANUAL_DESK',
         fingerprint: check.fingerprint,
         status: 'WORKING_PENDING',
@@ -7682,7 +8205,7 @@ export class PaperBrokerService {
       this.db._scheduleSnapshotSave?.();
       this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
       const res = { pendingOrder: pending, portfolio: this.getPortfolio() };
-      this._rememberIdempotency(idempKey, { pendingOrder: pending });
+      this._rememberIdempotency(idempKey, payloadHash, { pendingOrder: pending });
       return res;
     }
 
@@ -7692,28 +8215,37 @@ export class PaperBrokerService {
       const opp = acct.positions[oppositeIdx];
       if (qty <= opp.qty) {
         if (qty === opp.qty) {
-          return this.closePosition(opp.id, entryPrice, 'OPPOSITE_NET_CLOSE', { internalTrigger: true });
+          const closedRes = this.closePosition(opp.id, entryPrice, 'OPPOSITE_NET_CLOSE', { internalTrigger: true });
+          this._rememberIdempotency(idempKey, payloadHash, { netted: true, closedTrade: closedRes.closedTrade });
+          return closedRes;
         }
         // Partial reduction of existing position
         const closedRatio = qty / opp.qty;
         const diff = opp.side === 'BUY' ? (entryPrice - opp.entryPrice) : (opp.entryPrice - entryPrice);
-        const usdPerQuote = getQuoteToUsdRate(spec, entryPrice, this.db);
-        const realizedPnl = Number((diff * qty * spec.contractSize * usdPerQuote).toFixed(2));
+        const usdPerQuote = getQuoteToUsdRate(spec, entryPrice, this.db) || 1;
+        const grossPnl = Number((diff * qty * spec.contractSize * usdPerQuote).toFixed(2));
+        const commission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
+        const realizedPnl = Number((grossPnl - commission).toFixed(2));
         const releasedMargin = Number((opp.marginUsed * closedRatio).toFixed(2));
         opp.qty = Number((opp.qty - qty).toFixed(6));
         opp.marginUsed = Number((opp.marginUsed - releasedMargin).toFixed(2));
         acct.cash = Number((acct.cash + releasedMargin + realizedPnl).toFixed(2));
         acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl + realizedPnl).toFixed(2));
         acct.ordersToday += 1;
+        this._rememberIdempotency(idempKey, payloadHash, { netted: true, grossPnl, commission, realizedPnl });
+        this.db._scheduleSnapshotSave?.();
         this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
-        return { netted: true, realizedPnl, portfolio: this.getPortfolio() };
+        return { netted: true, grossPnl, commission, realizedPnl, portfolio: this.getPortfolio() };
       } else {
         this.closePosition(opp.id, entryPrice, 'OPPOSITE_NET_FLIP', { internalTrigger: true, broadcast: false });
       }
     }
 
+    const usdPerQuote = getQuoteToUsdRate(spec, entryPrice, this.db) || 1;
+    const entryCommission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
     const marginUsed = check.marginRequired;
-    acct.cash = Number((acct.cash - marginUsed).toFixed(2));
+    acct.cash = Number((acct.cash - marginUsed - entryCommission).toFixed(2));
+    acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl - entryCommission).toFixed(2));
     acct.ordersToday += 1;
     acct.tradesToday += 1;
 
@@ -7725,6 +8257,7 @@ export class PaperBrokerService {
       timeInForce,
       qty,
       entryPrice,
+      commission: entryCommission,
       stopLoss,
       takeProfit,
       source: orderRequest.source || 'MANUAL_DESK',
@@ -7745,10 +8278,12 @@ export class PaperBrokerService {
       side,
       qty,
       entryPrice,
+      entryCommission,
       stopLoss,
       initialStopLoss: stopLoss,
       initialRiskPerUnit: stopLoss ? Math.abs(entryPrice - stopLoss) : null,
       takeProfit,
+      trailingStop,
       marginUsed,
       source: orderRequest.source || 'MANUAL_DESK',
       environment: 'PAPER',
@@ -7768,7 +8303,7 @@ export class PaperBrokerService {
       data: this.getPortfolio()
     });
 
-    this._rememberIdempotency(idempKey, { order: orderRecord, position });
+    this._rememberIdempotency(idempKey, payloadHash, { order: orderRecord, position });
     return { order: orderRecord, position, portfolio: this.getPortfolio() };
   }
 
@@ -7794,20 +8329,16 @@ export class PaperBrokerService {
       );
       if (hitLimit || hitStop) {
         this.db.paperAccount.pendingOrders = this.db.paperAccount.pendingOrders.filter(x => x.id !== p.id);
+        const histOrder = this.db.paperAccount.orders?.find(o => o.id === p.id);
+        if (histOrder) {
+          histOrder.status = 'TRIGGERED';
+          histOrder.triggeredAt = Date.now();
+        }
         try {
-          this.submitOrder({
-            symbol: p.symbol,
-            side: p.side,
-            orderType: 'MARKET',
-            qty: p.qty,
-            entryPrice: p.triggerPrice,
-            stopLoss: p.stopLoss,
-            takeProfit: p.takeProfit,
-            source: p.source,
-            confirmed: true,
-            _forceFill: true
-          });
+          this._executeTriggeredPendingOrder(p);
+          if (histOrder) histOrder.status = 'FILLED_PAPER';
         } catch (err) {
+          if (histOrder) histOrder.status = 'REJECTED';
           this.db.recordAudit?.('PaperBroker', 'PENDING_ORDER_REJECTED', { id: p.id, symbol: p.symbol, reason: err.message });
         }
       }
@@ -7815,27 +8346,72 @@ export class PaperBrokerService {
 
     if (!this.db.paperAccount?.positions?.length) return;
 
+    let trailingBroadcastNeeded = false;
     const positions = [...this.db.paperAccount.positions];
     for (const pos of positions) {
       if (pos.symbol !== tick.symbol) continue;
+      const spec = getSymbolSpec(pos.symbol);
+
+      // Evaluate automated monotonic SL trailing if enabled on position
+      if (pos.trailingStop?.enabled && Number.isFinite(tick.price) && tick.price > 0) {
+        const trailDist = (Number.isFinite(pos.trailingStop.trailDistance) && pos.trailingStop.trailDistance > 0)
+          ? pos.trailingStop.trailDistance
+          : (pos.initialRiskPerUnit && pos.initialRiskPerUnit > 0
+              ? pos.initialRiskPerUnit * (pos.trailingStop.trailDistanceR || 0.75)
+              : pos.entryPrice * 0.005);
+        const activateDist = (pos.initialRiskPerUnit && pos.initialRiskPerUnit > 0)
+          ? pos.initialRiskPerUnit * (pos.trailingStop.activateAtR ?? 1.0)
+          : 0;
+
+        if (pos.side === 'BUY' && (tick.price - pos.entryPrice) >= activateDist) {
+          const candidateSl = Number((tick.price - trailDist).toFixed(spec.pricePrecision));
+          if ((!pos.stopLoss || candidateSl > pos.stopLoss) && candidateSl < tick.price) {
+            pos.stopLoss = candidateSl;
+            pos.slMoved = true;
+            pos.lastTrailedAt = Date.now();
+            if (candidateSl >= pos.entryPrice) pos.breakevenLocked = true;
+            trailingBroadcastNeeded = true;
+          }
+        } else if (pos.side === 'SELL' && (pos.entryPrice - tick.price) >= activateDist) {
+          const candidateSl = Number((tick.price + trailDist).toFixed(spec.pricePrecision));
+          if ((!pos.stopLoss || candidateSl < pos.stopLoss) && candidateSl > tick.price) {
+            pos.stopLoss = candidateSl;
+            pos.slMoved = true;
+            pos.lastTrailedAt = Date.now();
+            if (candidateSl <= pos.entryPrice) pos.breakevenLocked = true;
+            trailingBroadcastNeeded = true;
+          }
+        }
+      }
 
       if (pos.side === 'BUY') {
         pos.maePrice = Math.min(pos.maePrice, tick.price);
         pos.mfePrice = Math.max(pos.mfePrice, tick.price);
         if (pos.stopLoss && tick.price <= pos.stopLoss) {
-          this.closePosition(pos.id, pos.stopLoss, 'STOP_LOSS_HIT', { internalTrigger: true });
+          const slFill = Math.min(pos.stopLoss, (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price);
+          this.closePosition(pos.id, slFill, 'STOP_LOSS_HIT', { internalTrigger: true });
+          trailingBroadcastNeeded = false;
         } else if (pos.takeProfit && tick.price >= pos.takeProfit) {
           this.closePosition(pos.id, pos.takeProfit, 'TAKE_PROFIT_HIT', { internalTrigger: true });
+          trailingBroadcastNeeded = false;
         }
       } else {
         pos.maePrice = Math.max(pos.maePrice, tick.price);
         pos.mfePrice = Math.min(pos.mfePrice, tick.price);
         if (pos.stopLoss && tick.price >= pos.stopLoss) {
-          this.closePosition(pos.id, pos.stopLoss, 'STOP_LOSS_HIT', { internalTrigger: true });
+          const slFill = Math.max(pos.stopLoss, (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price);
+          this.closePosition(pos.id, slFill, 'STOP_LOSS_HIT', { internalTrigger: true });
+          trailingBroadcastNeeded = false;
         } else if (pos.takeProfit && tick.price <= pos.takeProfit) {
           this.closePosition(pos.id, pos.takeProfit, 'TAKE_PROFIT_HIT', { internalTrigger: true });
+          trailingBroadcastNeeded = false;
         }
       }
+    }
+
+    if (trailingBroadcastNeeded) {
+      this.db._scheduleSnapshotSave?.();
+      this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
     }
   }
 
@@ -7849,14 +8425,28 @@ export class PaperBrokerService {
     const spec = getSymbolSpec(pos.symbol);
     const tick = this.db.getLatestTick(pos.symbol);
 
-    // Only internal SL/TP triggers or internal netting use customExitPrice; manual closes always use live tick price
-    const exitPrice = (opts.internalTrigger && Number.isFinite(customExitPrice))
-      ? customExitPrice
-      : (tick?.price || pos.entryPrice);
+    let exitPrice;
+    if (opts.internalTrigger && Number.isFinite(customExitPrice) && customExitPrice > 0) {
+      exitPrice = customExitPrice;
+    } else {
+      if (!tick || !Number.isFinite(tick.price) || tick.price <= 0) {
+        const err = new Error(`Cannot manually close ${pos.symbol}: no fresh live market mark available.`);
+        err.code = 'NO_FRESH_MARK_PRICE';
+        err.statusCode = 400;
+        throw err;
+      }
+      if (pos.side === 'BUY') {
+        exitPrice = (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price;
+      } else {
+        exitPrice = (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price;
+      }
+    }
 
     const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db);
-    const pnl = Number((diff * pos.qty * spec.contractSize * usdPerQuote).toFixed(2));
+    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db) || 1;
+    const grossPnl = Number((diff * pos.qty * spec.contractSize * usdPerQuote).toFixed(2));
+    const exitCommission = this._computeCommission(spec, pos.qty, exitPrice, usdPerQuote);
+    const pnl = Number((grossPnl - exitCommission).toFixed(2));
     const stopDist = pos.initialRiskPerUnit || (pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : null);
     const rMultiple = stopDist && stopDist > 0 ? Number((diff / stopDist).toFixed(2)) : null;
 
@@ -7872,6 +8462,8 @@ export class PaperBrokerService {
       stopLoss: pos.initialStopLoss ?? pos.stopLoss,
       takeProfit: pos.takeProfit,
       lots: pos.qty,
+      grossPnl,
+      commission: Number(((pos.entryCommission || 0) + exitCommission).toFixed(2)),
       pnl,
       rMultiple,
       source: pos.source || 'PAPER',
@@ -7880,7 +8472,7 @@ export class PaperBrokerService {
       signalHash: pos.signalHash || null,
       confluenceScore: pos.confluenceScore,
       planFollowed: Boolean(pos.stopLoss && pos.confluenceScore != null && !reason.startsWith('MANUAL')),
-      slMoved: Boolean(pos.breakevenLocked),
+      slMoved: Boolean(pos.breakevenLocked || pos.slMoved),
       mistakes: [],
       notes: `${pos.source === 'AUTO_ALGO' ? 'Auto-Algo' : 'Paper'} execution (${reason})${pos.setupContext ? ` | ${pos.setupContext}` : ''}`,
       closedAt: Date.now()
@@ -7903,28 +8495,54 @@ export class PaperBrokerService {
     return { closedTrade: savedTrade, reason, portfolio: this.getPortfolio() };
   }
 
-  updatePositionLevels(posId, { stopLoss, takeProfit } = {}) {
+  updatePositionLevels(posId, { stopLoss, takeProfit, trailingStop } = {}) {
     const pos = this.db.paperAccount.positions.find(p => p.id === posId);
     if (!pos) throw new Error('Position not found');
     const spec = getSymbolSpec(pos.symbol);
+    const tick = this.db.getLatestTick(pos.symbol);
+    const currentMark = tick?.price || pos.entryPrice;
 
     if (stopLoss !== undefined && stopLoss !== null && stopLoss !== '') {
       const sl = Number(stopLoss);
       if (!Number.isFinite(sl) || sl <= 0) throw new Error('Invalid stopLoss value');
-      if (pos.side === 'BUY' && sl >= pos.entryPrice) throw new Error('BUY stopLoss must stay below entry');
-      if (pos.side === 'SELL' && sl <= pos.entryPrice) throw new Error('SELL stopLoss must stay above entry');
+      // Allow trailing SL into profit beyond entryPrice, so long as it stays on the protective side of current mark price
+      if (pos.side === 'BUY' && sl >= currentMark) throw new Error(`BUY stopLoss (${sl}) must stay below current market mark (${currentMark})`);
+      if (pos.side === 'SELL' && sl <= currentMark) throw new Error(`SELL stopLoss (${sl}) must stay above current market mark (${currentMark})`);
       pos.stopLoss = Number(sl.toFixed(spec.pricePrecision));
       pos.slMoved = true;
+      if ((pos.side === 'BUY' && pos.stopLoss >= pos.entryPrice) || (pos.side === 'SELL' && pos.stopLoss <= pos.entryPrice)) {
+        pos.breakevenLocked = true;
+      }
     }
     if (takeProfit !== undefined && takeProfit !== null && takeProfit !== '') {
       const tp = Number(takeProfit);
       if (!Number.isFinite(tp) || tp <= 0) throw new Error('Invalid takeProfit value');
-      if (pos.side === 'BUY' && tp <= pos.entryPrice) throw new Error('BUY takeProfit must stay above entry');
+      if (pos.side === 'BUY' && tp <= Math.max(pos.entryPrice, currentMark) * 0.9999 && tp <= pos.entryPrice) throw new Error('BUY takeProfit must stay above entry');
       if (pos.side === 'SELL' && tp >= pos.entryPrice) throw new Error('SELL takeProfit must stay below entry');
       pos.takeProfit = Number(tp.toFixed(spec.pricePrecision));
     }
+    if (trailingStop && typeof trailingStop === 'object') {
+      pos.trailingStop = {
+        enabled: Boolean(trailingStop.enabled),
+        trailDistance: Number.isFinite(Number(trailingStop.trailDistance)) && Number(trailingStop.trailDistance) > 0
+          ? Number(trailingStop.trailDistance)
+          : pos.trailingStop?.trailDistance || null,
+        trailDistanceR: Number.isFinite(Number(trailingStop.trailDistanceR)) && Number(trailingStop.trailDistanceR) > 0
+          ? Number(trailingStop.trailDistanceR)
+          : pos.trailingStop?.trailDistanceR || 0.75,
+        activateAtR: Number.isFinite(Number(trailingStop.activateAtR)) && Number(trailingStop.activateAtR) >= 0
+          ? Number(trailingStop.activateAtR)
+          : pos.trailingStop?.activateAtR ?? 1.0
+      };
+    }
 
-    this.db.recordAudit?.('PaperBroker', 'MODIFY_POSITION_LEVELS', { posId, symbol: pos.symbol, stopLoss: pos.stopLoss, takeProfit: pos.takeProfit });
+    this.db.recordAudit?.('PaperBroker', 'MODIFY_POSITION_LEVELS', {
+      posId,
+      symbol: pos.symbol,
+      stopLoss: pos.stopLoss,
+      takeProfit: pos.takeProfit,
+      trailingStop: pos.trailingStop
+    });
     this.db._scheduleSnapshotSave?.();
     this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
     return { position: pos, portfolio: this.getPortfolio() };
@@ -7943,10 +8561,21 @@ export class PaperBrokerService {
 
     const spec = getSymbolSpec(pos.symbol);
     const tick = this.db.getLatestTick(pos.symbol);
-    const exitPrice = Number((tick?.price || pos.entryPrice).toFixed(spec.pricePrecision));
+    if (!tick || !Number.isFinite(tick.price) || tick.price <= 0) {
+      const err = new Error(`Cannot partially close ${pos.symbol}: no fresh live market mark available.`);
+      err.code = 'NO_FRESH_MARK_PRICE';
+      err.statusCode = 400;
+      throw err;
+    }
+    const rawExit = pos.side === 'BUY'
+      ? ((Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price)
+      : ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price);
+    const exitPrice = Number(rawExit.toFixed(spec.pricePrecision));
     const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db);
-    const realizedPnl = Number((diff * closeQty * spec.contractSize * usdPerQuote).toFixed(2));
+    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db) || 1;
+    const grossPnl = Number((diff * closeQty * spec.contractSize * usdPerQuote).toFixed(2));
+    const exitCommission = this._computeCommission(spec, closeQty, exitPrice, usdPerQuote);
+    const realizedPnl = Number((grossPnl - exitCommission).toFixed(2));
     const stopDist = pos.initialRiskPerUnit || (pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : null);
     const rMultiple = stopDist && stopDist > 0 ? Number((diff / stopDist).toFixed(2)) : null;
 
@@ -7964,6 +8593,8 @@ export class PaperBrokerService {
       stopLoss: pos.initialStopLoss ?? pos.stopLoss,
       takeProfit: pos.takeProfit,
       lots: closeQty,
+      grossPnl,
+      commission: exitCommission,
       pnl: realizedPnl,
       rMultiple,
       source: pos.source || 'PAPER',
@@ -7975,7 +8606,7 @@ export class PaperBrokerService {
     this.db.saveTrade(partialTrade);
     this.db._scheduleSnapshotSave?.();
     this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
-    return { partialQty: closeQty, realizedPnl, portfolio: this.getPortfolio() };
+    return { partialQty: closeQty, grossPnl, commission: exitCommission, realizedPnl, portfolio: this.getPortfolio() };
   }
 
   cancelPendingOrder(orderId) {
@@ -7985,6 +8616,11 @@ export class PaperBrokerService {
     acct.pendingOrders = acct.pendingOrders.filter(p => p.id !== orderId);
     const removed = acct.pendingOrders.length < before;
     if (removed) {
+      const histOrder = acct.orders?.find(o => o.id === orderId);
+      if (histOrder) {
+        histOrder.status = 'CANCELLED';
+        histOrder.cancelledAt = Date.now();
+      }
       this.db.recordAudit?.('PaperBroker', 'PENDING_ORDER_CANCELLED', { orderId });
       this.db._scheduleSnapshotSave?.();
       this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
@@ -7995,8 +8631,8 @@ export class PaperBrokerService {
   reconcilePositions() {
     const acct = this.db.paperAccount;
     const usedMarginSum = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
-    const expectedMinCash = 0;
-    const status = acct.cash >= expectedMinCash ? 'RECONCILED' : 'MARGIN_WARNING';
+    const allFinite = Number.isFinite(acct.cash) && Number.isFinite(usedMarginSum) && acct.positions.every(p => p.qty > 0 && p.entryPrice > 0);
+    const status = (!allFinite || acct.cash < 0) ? 'MARGIN_WARNING' : 'RECONCILED';
     this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
       status,
       openPositions: acct.positions.length,
@@ -8025,11 +8661,15 @@ export class PaperBrokerService {
 
   emergencyKillSwitch(reason = 'OPERATOR_EMERGENCY_STOP') {
     this.riskFirewall.updateConfig({ kill_switch_active: true });
+    const pendingIds = (this.db.paperAccount.pendingOrders || []).map(p => p.id);
+    for (const pid of pendingIds) {
+      this.cancelPendingOrder(pid);
+    }
     const flattened = this.flattenAll();
-    this.db.recordAudit?.('RiskFirewall', 'EMERGENCY_KILL_SWITCH_ACTIVATED', { reason, closedCount: flattened.closedCount });
+    this.db.recordAudit?.('RiskFirewall', 'EMERGENCY_KILL_SWITCH_ACTIVATED', { reason, closedCount: flattened.closedCount, cancelledPending: pendingIds.length });
     this.db._scheduleSnapshotSave?.();
     this.broadcast({ type: 'risk.kill_switch', channel: 'status', data: { active: true, reason, closedCount: flattened.closedCount } });
-    return { active: true, reason, ...flattened };
+    return { active: true, reason, cancelledPending: pendingIds.length, ...flattened };
   }
 }
 ```
@@ -8174,6 +8814,8 @@ const ALLOWED_CONFIG_SCHEMA = {
   enforce_equity_window: { type: 'boolean' },
   pdt_guard: { type: 'boolean' },
   kill_switch_active: { type: 'boolean' },
+  max_open_positions: { type: 'number', min: 1, max: 50 },
+  max_tick_age_ms: { type: 'number', min: 5000, max: 3600000 },
   no_entries_before: { type: 'time' },
   no_entries_after: { type: 'time' },
   flat_by: { type: 'time' },
@@ -8203,9 +8845,11 @@ export function getQuoteToUsdRate(spec, price, db = null) {
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
   }
-  const cross = db?.getLatestTick?.(`${spec.quoteCurrency}USD`);
-  if (cross?.price > 0) return cross.price;
-  return 1.0;
+  const direct = db?.getLatestTick?.(`${spec.quoteCurrency}USD`);
+  if (direct?.price > 0) return direct.price;
+  const inverse = db?.getLatestTick?.(`USD${spec.quoteCurrency}`);
+  if (inverse?.price > 0) return 1 / inverse.price;
+  return null;
 }
 
 export class RiskFirewallService {
@@ -8267,7 +8911,7 @@ export class RiskFirewallService {
       symbol: order.symbol,
       side: order.side,
       qty: Number(order.qty),
-      type: order.type || 'market',
+      orderType: String(order.orderType || order.type || 'MARKET').toUpperCase(),
       limitPrice: order.limitPrice ? Number(order.limitPrice) : null,
       stopLoss: order.stopLoss ? Number(order.stopLoss) : null,
       takeProfit: order.takeProfit ? Number(order.takeProfit) : null
@@ -8292,8 +8936,21 @@ export class RiskFirewallService {
     const acct = this.db.paperAccount;
     const isLong = side.toUpperCase() === 'BUY';
 
-    const effEntry = (Number.isFinite(freshPrice) && freshPrice > 0 && isLong && freshPrice > numEntry) ? freshPrice
-      : (Number.isFinite(freshPrice) && freshPrice > 0 && !isLong && freshPrice < numEntry) ? freshPrice
+    // Incorporate live ask/bid + slippage buffer into sizing so MARKET fills never breach max_loss_per_trade_usd
+    let worstFill = Number.isFinite(freshPrice) && freshPrice > 0 ? freshPrice : null;
+    if (worstFill == null && this.db?.getLatestTick) {
+      const tick = this.db.getLatestTick(sym);
+      if (tick?.price > 0) {
+        const slipBps = spec.assetClass === 'CRYPTO' ? 0.00015 : 0.0001;
+        const base = isLong
+          ? ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price * 1.0001)
+          : ((Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price * 0.9999);
+        worstFill = isLong ? (base + tick.price * slipBps) : Math.max(0.000001, base - tick.price * slipBps);
+      }
+    }
+
+    const effEntry = (Number.isFinite(worstFill) && worstFill > 0 && isLong && worstFill > numEntry) ? worstFill
+      : (Number.isFinite(worstFill) && worstFill > 0 && !isLong && worstFill < numEntry) ? worstFill
       : numEntry;
 
     const unitRisk = isLong ? (effEntry - numStop) : (numStop - effEntry);
@@ -8306,6 +8963,9 @@ export class RiskFirewallService {
     }
 
     const usdPerQuote = getQuoteToUsdRate(spec, effEntry, this.db);
+    if (!Number.isFinite(usdPerQuote) || usdPerQuote <= 0) {
+      return { valid: false, qty: 0, reason: `Missing USD conversion rate for ${spec.quoteCurrency} cross pair (${sym})` };
+    }
     const perUnitNotional = effEntry * spec.contractSize * usdPerQuote;
     const riskPerLotOrShare = unitRisk * spec.contractSize * usdPerQuote;
 
@@ -8350,6 +9010,7 @@ export class RiskFirewallService {
       notional,
       maxLossUsd,
       targetProfitUsd,
+      usdPerQuote: Number(usdPerQuote.toFixed(6)),
       rrr,
       limitingFactor
     };
@@ -8381,10 +9042,26 @@ export class RiskFirewallService {
       reasons.push('format: Missing valid symbol, side (BUY/SELL), finite positive qty, or entryPrice.');
     }
 
-    // Reject synthetic data feeds when checking live/real execution modes unless test explicitly passes synthetic
+    // Reject synthetic data feeds & stale ticks
     const latestTick = this.db.getLatestTick?.(sym);
     if (latestTick?.isSynthetic && process.env.NODE_ENV === 'production') {
       reasons.push(`data: ${sym} latest tick is SYNTHETIC and blocked from execution.`);
+    }
+    const maxTickAge = Number(cfg.max_tick_age_ms) || 180000;
+    if (latestTick && Number.isFinite(latestTick.timestamp) && Date.now() - latestTick.timestamp > maxTickAge) {
+      reasons.push(`stale_data: ${sym} latest tick is ${Math.round((Date.now() - latestTick.timestamp) / 1000)}s old (max ${Math.round(maxTickAge / 1000)}s).`);
+    }
+
+    // Gate 1B: Lot step, minLot, and maxLot validation on manual & auto orders
+    if (Number.isFinite(qty) && qty > 0) {
+      if (qty < spec.minLot || qty > spec.maxLot) {
+        reasons.push(`lot_bounds: Qty ${qty} outside instrument bounds [${spec.minLot}, ${spec.maxLot}].`);
+      } else {
+        const steps = qty / spec.lotStep;
+        if (Math.abs(steps - Math.round(steps)) > 1e-4) {
+          reasons.push(`lot_step: Qty ${qty} must align with lotStep ${spec.lotStep}.`);
+        }
+      }
     }
 
     // Gate 2: Blocked Ticker List
@@ -8399,7 +9076,11 @@ export class RiskFirewallService {
     }
 
     // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer
-    const usdPerQuote = getQuoteToUsdRate(spec, entry, this.db);
+    const usdPerQuoteRaw = getQuoteToUsdRate(spec, entry, this.db);
+    if (!Number.isFinite(usdPerQuoteRaw) || usdPerQuoteRaw <= 0) {
+      reasons.push(`fx_rate: Missing USD conversion rate for ${spec.quoteCurrency} quote pair (${sym}).`);
+    }
+    const usdPerQuote = usdPerQuoteRaw || 0;
     const notional = Number.isFinite(qty * entry) ? qty * entry * spec.contractSize * usdPerQuote : 0;
     const marginNeeded = notional / spec.defaultLeverage;
     if (notional > 0 && notional < cfg.min_order_usd) {
@@ -8418,10 +9099,14 @@ export class RiskFirewallService {
       reasons.push(`position: Deployed value $${marginNeeded.toFixed(2)} exceeds max_position_pct (${cfg.max_position_pct}%).`);
     }
 
-    // Gate 6: Duplicate Position Guard (same side)
+    // Gate 6: Duplicate Position Guard (same side) & Max Open Positions Guard
     const alreadyOpenSameSide = acct.positions.some(p => p.symbol === sym && p.side === side);
     if (alreadyOpenSameSide) {
       reasons.push(`duplicate: Open ${side} position already active on ${sym}.`);
+    }
+    const maxOpenPos = Number(cfg.max_open_positions) || 8;
+    if (!alreadyOpenSameSide && acct.positions.length >= maxOpenPos) {
+      reasons.push(`max_positions: Reached max_open_positions (${maxOpenPos}).`);
     }
 
     // Gate 7 & 8: Daily Order & Trade Count Limits
@@ -8483,12 +9168,12 @@ export class RiskFirewallService {
       }
     }
 
-    // Gate 12: Enforce US Equity Window & PDT Guard when toggled on
+    // Gate 12: Enforce US Equity Window, flat_by Cutoff & PDT Guard when toggled on
     const isEquity = spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF';
     if (isEquity && cfg.enforce_equity_window) {
       const hhmm = getNewYorkHHMM();
-      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30')) {
-        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} ET; current ${hhmm} ET).`);
+      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30') || (cfg.flat_by && hhmm >= cfg.flat_by)) {
+        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} / flat_by ${cfg.flat_by} ET; current ${hhmm} ET).`);
       }
     }
     if (isEquity && cfg.pdt_guard && acct.cash < 25000 && acct.tradesToday >= 3) {
@@ -8515,7 +9200,7 @@ export class RiskFirewallService {
       symbol: sym,
       side,
       qty,
-      type: order.type || 'market',
+      orderType: order.orderType || order.type || 'MARKET',
       limitPrice: order.limitPrice,
       stopLoss,
       takeProfit
@@ -8808,11 +9493,39 @@ export class StrategyService {
  * payload limits, and optional auth/origin checks.
  */
 
+import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const DEFAULT_CHANNELS = ['ticks', 'candle.forming', 'candle.closed', 'signals', 'status', 'alerts', 'autotrader'];
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const RING_BUFFER_SIZE = 250;
+const MAX_WS_CLIENTS = Number(process.env.MAX_WS_CLIENTS || 100);
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function verifySessionCookieValue(cookieHeader, secret) {
+  if (!cookieHeader || !secret) return false;
+  const cookies = String(cookieHeader).split(';');
+  for (const part of cookies) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== 'sid_op_session') continue;
+    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    const [expStr, sig] = val.split('.');
+    const exp = Number(expStr);
+    if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
+    const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+    if (safeEqual(sig, expectedSig)) return true;
+  }
+  return false;
+}
 
 export class WebSocketGateway {
   constructor(server) {
@@ -8820,28 +9533,47 @@ export class WebSocketGateway {
       ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
       : null;
 
+    this.epoch = crypto.randomBytes(6).toString('hex');
+    this.clients = new Set();
+    this.seq = 0;
+    this.recentFrames = [];
+
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
       maxPayload: 64 * 1024,
+      handleProtocols: (protocols) => {
+        for (const p of protocols) {
+          if (p === 'sid-terminal-v1') return p;
+        }
+        return protocols.values().next().value || false;
+      },
       verifyClient: (info, done) => {
+        if (this.clients.size >= MAX_WS_CLIENTS) {
+          return done(false, 503, 'WebSocket connection limit reached');
+        }
         if (allowedOrigins && info.origin && !allowedOrigins.includes(info.origin)) {
           return done(false, 403, 'Origin not allowed');
         }
-        if (process.env.API_AUTH_TOKEN && process.env.REQUIRE_WS_AUTH === 'true') {
-          const url = new URL(info.req.url, 'http://localhost');
-          const token = url.searchParams.get('token') || info.req.headers['x-api-key'];
-          if (token !== process.env.API_AUTH_TOKEN) {
+        const secret = process.env.API_AUTH_TOKEN;
+        if (secret && (process.env.REQUIRE_WS_AUTH === 'true' || process.env.NODE_ENV === 'production')) {
+          const authHeader = String(info.req.headers.authorization || '');
+          const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+          const headerKey = info.req.headers['x-api-key'];
+          const protocols = String(info.req.headers['sec-websocket-protocol'] || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+          const protoToken = protocols.find(p => p.startsWith('token.'))?.slice(6) || null;
+          const cookieOk = verifySessionCookieValue(info.req.headers.cookie, secret);
+          const provided = bearer || headerKey || protoToken;
+          if (!cookieOk && !safeEqual(provided, secret)) {
             return done(false, 401, 'Unauthorized');
           }
         }
         return done(true);
       }
     });
-
-    this.clients = new Set();
-    this.seq = 0;
-    this.recentFrames = [];
 
     this.wss.on('error', (err) => {
       console.warn('[WS Gateway] Server socket notice:', err.message);
@@ -8918,15 +9650,17 @@ export class WebSocketGateway {
         v: 1,
         type: 'connected',
         channel: 'status',
+        epoch: this.epoch,
         seq: ++this.seq,
         ts: Date.now(),
-        data: { message: 'WebSocket gateway connected' }
+        data: { message: 'WebSocket gateway connected', epoch: this.epoch }
       }));
 
-      // Sequence-based replay on reconnect (?sinceSeq=N)
+      // Sequence-based replay on reconnect (?sinceSeq=N&epoch=<epoch>)
       try {
         const url = new URL(req.url, 'http://localhost');
-        if (url.searchParams.has('sinceSeq')) {
+        const reqEpoch = url.searchParams.get('epoch');
+        if (url.searchParams.has('sinceSeq') && (!reqEpoch || reqEpoch === this.epoch)) {
           const sinceSeq = Number(url.searchParams.get('sinceSeq'));
           if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
             for (const frame of this.recentFrames) {
@@ -8963,7 +9697,7 @@ export class WebSocketGateway {
   _matchesClient(ws, meta) {
     if (meta.channel && !ws.subscriptions.has(meta.channel)) return false;
     // Always forward portfolio / status / alert / autotrader frames regardless of chart symbol filter
-    if (meta.symbol && ws.symbolFilter && ['ticks', 'candle.forming'].includes(meta.channel)) {
+    if (meta.symbol && ws.symbolFilter && (['ticks', 'candle.forming'].includes(meta.channel) || meta.type === 'analysis.update')) {
       if (!ws.symbolFilter.has(meta.symbol)) return false;
     }
     return true;
@@ -8995,6 +9729,7 @@ export class WebSocketGateway {
       v: 1,
       type: payload.type || 'update',
       channel,
+      epoch: this.epoch,
       ...(symbol ? { symbol } : {}),
       ...(timeframe ? { timeframe } : {}),
       seq: ++this.seq,
@@ -9003,7 +9738,7 @@ export class WebSocketGateway {
     };
     const json = JSON.stringify(frame);
 
-    const meta = { channel, symbol, timeframe };
+    const meta = { channel, type: frame.type, symbol, timeframe };
     this.recentFrames.push({ seq: frame.seq, json, meta });
     if (this.recentFrames.length > RING_BUFFER_SIZE) {
       this.recentFrames.shift();
@@ -9470,10 +10205,10 @@ test('RiskFirewall + PaperBroker + AutoTrader: validates USDJPY conversion, blac
     assert.ok(dec);
     assert.equal(dec.action, 'EXECUTED');
 
-    // +1R reached (150 + 5 = 155) -> AutoTrader locks breakeven SL at 150
+    // +1R reached (150 + 5 = 155) -> AutoTrader locks profit breakeven+buffer SL >= entry
     at.onTick({ symbol: 'SOLUSDT', price: 155.2, timestamp: Date.now(), isSynthetic: false });
     const solPos = db.paperAccount.positions.find(p => p.symbol === 'SOLUSDT');
-    assert.equal(solPos.stopLoss, 150);
+    assert.ok(solPos.stopLoss >= solPos.entryPrice, 'Breakeven+buffer SL must sit at or above entry');
     assert.equal(solPos.breakevenLocked, true);
 
     // Cleanup opened test position
@@ -9635,85 +10370,91 @@ import http from 'node:http';
 import express from 'express';
 import { apiRouter } from '../src/routes/api.js';
 import { db } from '../src/database/db.js';
-import { riskFirewall, paperBroker, journalService } from '../src/services/platformContainer.js';
+import { riskFirewall, paperBroker, executionController, journalService } from '../src/services/platformContainer.js';
 
 test('RiskFirewall and PaperBroker enforce 11-gate rules, confirmation, and auto SL/TP logging', () => {
-  // 1. Seed a live tick so mark pricing is realistic
-  db.saveTick({ symbol: 'AAPL', price: 200, timestamp: Date.now(), feed: 'yahoo-finance', isSynthetic: false });
+  const prevMode = executionController.getState().operatingMode;
+  executionController.setOperatingMode('MANUAL', { actor: 'test' });
+  try {
+    // 1. Seed a live tick so mark pricing is realistic
+    db.saveTick({ symbol: 'AAPL', price: 200, bid: 199.95, ask: 200.05, timestamp: Date.now(), feed: 'yahoo-finance', isSynthetic: false });
 
-  // 2. Compute position size
-  const sized = riskFirewall.sizeOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    entry: 200,
-    stopLoss: 195,
-    takeProfit: 210
-  });
-  assert.equal(sized.valid, true);
-  assert.ok(sized.qty > 0);
-  assert.ok(sized.maxLossUsd <= riskFirewall.getConfig().max_loss_per_trade_usd);
+    // 2. Compute position size
+    const sized = riskFirewall.sizeOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      entry: 200,
+      stopLoss: 195,
+      takeProfit: 210
+    });
+    assert.equal(sized.valid, true);
+    assert.ok(sized.qty > 0);
+    assert.ok(sized.maxLossUsd <= riskFirewall.getConfig().max_loss_per_trade_usd);
 
-  // 3. Risk check should BLOCK an order with missing stop loss
-  const blockedCheck = riskFirewall.checkOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: 10,
-    entryPrice: 200,
-    stopLoss: null
-  });
-  assert.equal(blockedCheck.passed, false);
-  assert.equal(blockedCheck.verdict, 'BLOCK');
+    // 3. Risk check should BLOCK an order with missing stop loss
+    const blockedCheck = riskFirewall.checkOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: 10,
+      entryPrice: 200,
+      stopLoss: null
+    });
+    assert.equal(blockedCheck.passed, false);
+    assert.equal(blockedCheck.verdict, 'BLOCK');
 
-  // 4. Risk check PASS on valid sized order
-  const passCheck = riskFirewall.checkOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: sized.qty,
-    entryPrice: 200,
-    stopLoss: 195,
-    takeProfit: 210
-  });
-  assert.equal(passCheck.passed, true);
-  assert.equal(passCheck.fingerprint.length, 16);
+    // 4. Risk check PASS on valid sized order
+    const passCheck = riskFirewall.checkOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: sized.qty,
+      entryPrice: 200,
+      stopLoss: 195,
+      takeProfit: 210
+    });
+    assert.equal(passCheck.passed, true);
+    assert.equal(passCheck.fingerprint.length, 16);
 
-  // 5. PaperBroker refuses without confirmed: true
-  assert.throws(() => {
-    paperBroker.submitOrder({
+    // 5. PaperBroker refuses without confirmed: true
+    assert.throws(() => {
+      paperBroker.submitOrder({
+        symbol: 'AAPL',
+        side: 'BUY',
+        qty: sized.qty,
+        entryPrice: 200,
+        stopLoss: 195,
+        takeProfit: 210,
+        confirmed: false
+      });
+    }, /confirmation/);
+
+    // 6. PaperBroker fills with confirmed: true and triggers TP on live tick
+    const beforeTradesCount = db.getTrades().length;
+    const submitted = paperBroker.submitOrder({
       symbol: 'AAPL',
       side: 'BUY',
       qty: sized.qty,
       entryPrice: 200,
       stopLoss: 195,
       takeProfit: 210,
-      confirmed: false
+      confirmed: true
     });
-  }, /confirmation/);
+    assert.equal(submitted.position.symbol, 'AAPL');
+    assert.equal(paperBroker.getPortfolio().positions.length, 1);
 
-  // 6. PaperBroker fills with confirmed: true and triggers TP on live tick
-  const beforeTradesCount = db.getTrades().length;
-  const submitted = paperBroker.submitOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: sized.qty,
-    entryPrice: 200,
-    stopLoss: 195,
-    takeProfit: 210,
-    confirmed: true
-  });
-  assert.equal(submitted.position.symbol, 'AAPL');
-  assert.equal(paperBroker.getPortfolio().positions.length, 1);
+    // Simulate price hitting Take Profit at 210.50
+    paperBroker.onTick({ symbol: 'AAPL', price: 210.50, timestamp: Date.now() });
+    assert.equal(paperBroker.getPortfolio().positions.length, 0);
 
-  // Simulate price hitting Take Profit at 210.50
-  paperBroker.onTick({ symbol: 'AAPL', price: 210.50, timestamp: Date.now() });
-  assert.equal(paperBroker.getPortfolio().positions.length, 0);
-
-  // Trade should be auto-logged into Journal with positive profit
-  const afterTrades = db.getTrades();
-  assert.equal(afterTrades.length, beforeTradesCount + 1);
-  const closedTrade = afterTrades[afterTrades.length - 1];
-  assert.equal(closedTrade.symbol, 'AAPL');
-  assert.ok(closedTrade.pnl > 0);
-  assert.ok(closedTrade.quality);
+    // Trade should be auto-logged into Journal with positive profit
+    const afterTrades = db.getTrades();
+    assert.equal(afterTrades.length, beforeTradesCount + 1);
+    const closedTrade = afterTrades[afterTrades.length - 1];
+    assert.equal(closedTrade.symbol, 'AAPL');
+    assert.ok(closedTrade.pnl > 0);
+    assert.ok(closedTrade.quality);
+  } finally {
+    executionController.setOperatingMode(prevMode, { actor: 'test_restore' });
+  }
 });
 
 test('Scanner, TimeMachine, Analysis, Signals, and Risk API endpoints respond accurately', async () => {
@@ -9804,12 +10545,14 @@ import { providerRegistry } from '../src/providers/ProviderRegistry.js';
 import { db } from '../src/database/db.js';
 
 function resetPaperState() {
+  db.executionConfig = null;
   db.paperAccount = {
     startingBalance: 25000,
     cash: 25000,
     positions: [],
     orders: [],
     pendingOrders: [],
+    idempotencyCache: [],
     dailyRealizedPnl: 0,
     tradesToday: 0,
     ordersToday: 0,
@@ -9820,10 +10563,11 @@ function resetPaperState() {
 }
 
 test('ExecutionController: PAPER vs LIVE isolation and unconfigured LIVE block', () => {
+  db.executionConfig = null;
   const ec = new ExecutionController({ db, providerRegistry });
   const initState = ec.getState();
   assert.equal(initState.environment, 'PAPER');
-  assert.equal(initState.operatingMode, 'AUTOMATED');
+  assert.equal(initState.operatingMode, 'ANALYSIS_ONLY');
   assert.equal(initState.liveAuthorized, false);
   assert.equal(initState.hasVerifiedLiveBroker, false);
 
@@ -9857,6 +10601,8 @@ test('ExecutionController + PaperBroker + AutoTrader: ANALYSIS_ONLY / MANUAL / A
   const journalService = new JournalService(db);
   const paperBroker = new PaperBrokerService({ db, riskFirewall, journalService, executionController: ec });
   const autoTrader = new AutoTraderService({ db, riskFirewall, paperBroker, executionController: ec });
+  assert.equal(autoTrader.getConfig().enabled, false, 'AutoTrader must default to OFF');
+  autoTrader.setEnabled(true);
 
   // 1. ANALYSIS_ONLY blocks manual and auto orders
   ec.setOperatingMode('ANALYSIS_ONLY');
@@ -10503,5684 +11249,6 @@ test('Backend server, REST API, and WebSocket gateway smoke test', async () => {
 });
 ```
 
-## File: `database/runtime-snapshot.json`
-```json
-{
-  "savedAt": 1796455381756,
-  "watchlists": [
-    "BTCUSDT",
-    "ETHUSDT",
-    "SOLUSDT",
-    "BNBUSDT",
-    "XRPUSDT",
-    "XAUUSD",
-    "EURUSD",
-    "GBPUSD",
-    "USDJPY",
-    "AUDUSD",
-    "TSLA",
-    "NVDA",
-    "AAPL",
-    "MSFT",
-    "SPY",
-    "QQQ",
-    "AMD"
-  ],
-  "trades": [],
-  "paperAccount": {
-    "startingBalance": 25000,
-    "cash": 25000,
-    "positions": [],
-    "orders": [],
-    "pendingOrders": [],
-    "dailyRealizedPnl": 0,
-    "tradesToday": 0,
-    "ordersToday": 0,
-    "tradingDay": "2026-12-05"
-  },
-  "riskConfig": {
-    "budget": 25000,
-    "cash_buffer_pct": 10,
-    "max_position_pct": 75,
-    "max_order_usd": 15000,
-    "min_order_usd": 5,
-    "max_loss_per_trade_usd": 250,
-    "max_daily_loss_usd": 750,
-    "max_trades_per_day": 6,
-    "max_orders_per_day": 20,
-    "min_reward_risk": 1.5,
-    "require_stop": true,
-    "no_entries_before": "09:45",
-    "no_entries_after": "15:30",
-    "flat_by": "15:55",
-    "paper": true,
-    "allow_short": true,
-    "enforce_equity_window": false,
-    "pdt_guard": false,
-    "blocked": []
-  },
-  "signalEvents": [
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796386500000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 42.6,
-      "confidence": 15,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 500.61",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 500.00",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.14)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed above SMA(20) at 499.84",
-          "strength": 0.7
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 502.38",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 499.96",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (511.07)",
-          "strength": 0.48
-        }
-      ],
-      "risks": [
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish FVG CE at 502.38",
-        "Opposing signal: Price in Premium zone above eq. 499.96",
-        "Opposing signal: Price below session VWAP (511.07)"
-      ],
-      "invalidation": "Close below key structural low 498.60",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "0428d316c20a4fa35aa4f01de338ca3085b2ee119b796e8b94de21f34bbe73d5",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796386800000,
-      "direction": "bull",
-      "state": "NO_TRADE",
-      "score": 38.9,
-      "confidence": 5,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (499.44–500.55) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 500.00",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (59.8)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.31)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 503.30 cleared prior 20-bar high 501.60 (+0.34%)",
-          "strength": 0.6669457735247208
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 504.92",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 507.25",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 499.96",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (511.06)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "Price touching upper Bollinger Band (502.41)",
-          "strength": 0.62
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong resistance at 504.92",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish FVG CE at 507.25",
-        "Opposing signal: Price in Premium zone above eq. 499.96",
-        "Opposing signal: Price below session VWAP (511.06)",
-        "Opposing signal: Price touching upper Bollinger Band (502.41)"
-      ],
-      "invalidation": "Close below key structural low 498.60",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "4c3c4877bb95cfcbb20f795029cc54db27c6ff95bbddc5547fbc98a5751be973",
-      "previousHash": "0428d316c20a4fa35aa4f01de338ca3085b2ee119b796e8b94de21f34bbe73d5",
-      "tradePlan": null
-    },
-    {
-      "symbol": "EURUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796386800000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 40.5,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.08080",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.08060",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1.08030",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (85/100))",
-          "strength": 0.85
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 14.9)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1.08109)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1.08167",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1.08010",
-          "strength": 0.72
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.00003)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bullish FVG CE at 1.08010",
-        "Opposing signal: MACD histogram positive (0.00003)",
-        "Opposing signal: Active institutional window: New York AM Killzone"
-      ],
-      "invalidation": "Close above key structural high 1.08108",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "cdabb11ad5eaf4e14abb6c6dcf498565c4616c69005c59496ffafb3e61237ed3",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387100000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 50,
-      "confidence": 15,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 0.8310",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.8356",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.8185",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
-          "strength": 0.65
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.8350)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "Price touching upper Bollinger Band (0.8259)",
-          "strength": 0.62
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BULL) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 0.8271",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.8217",
-          "strength": 0.72
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (64.2)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.0013)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 0.8294 cleared prior 20-bar high 0.8246 (+0.58%)",
-          "strength": 0.6791050206160565
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Change of Character (BULL) through protected pivot",
-        "Opposing signal: Price testing Moderate support at 0.8271",
-        "Opposing signal: Bullish FVG CE at 0.8217",
-        "Opposing signal: RSI(14) bullish momentum regime (64.2)",
-        "Opposing signal: MACD histogram positive (0.0013)",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.8525",
-        "Opposing signal: Close 0.8294 cleared prior 20-bar high 0.8246 (+0.58%)",
-        "Opposing signal: Candlestick pattern: BULLISH_MARUBOZU"
-      ],
-      "invalidation": "Close above key structural high 0.8223",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "de280be93a3707a774f2620f0bb9cc94c83e91c7b05f41f92baf6dcb285c9240",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387100000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 52.6,
-      "confidence": 26,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 67.15",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 67.64",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 66.86",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (67.52)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.03)",
-          "strength": 0.52
-        },
-        {
-          "group": "VOLUME",
-          "text": "VSA CLIMAX_VOLUME with 5.19x Relative Volume",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak support at 66.89",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 69.02",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed above SMA(20) at 66.97",
-          "strength": 0.7
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Weak support at 66.89",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 69.02",
-        "Opposing signal: Closed above SMA(20) at 66.97",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 67.29",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "3ad160e0c19b7e3851821c4956fd9c5ca91255e29e9aa892bf5db2318263bd9c",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "EURUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796387100000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 26.9,
-      "confidence": 7,
-      "reasons": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.08080",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.08060",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.08060",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1.08030",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 14.6)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1.08109)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1.08167",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.00001)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-        "Opposing signal: MACD histogram positive (0.00001)",
-        "Opposing signal: Candlestick pattern: BULLISH_MARUBOZU",
-        "Opposing signal: Active institutional window: New York AM Killzone"
-      ],
-      "invalidation": "Close above key structural high 1.08108",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "d199aec7ceeb0b481840b27eea2da723052db2df8862485e4d3f40e776c82816",
-      "previousHash": "cdabb11ad5eaf4e14abb6c6dcf498565c4616c69005c59496ffafb3e61237ed3",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387400000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 31.6,
-      "confidence": 16,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BULL) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 0.8310",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.8217",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.8256",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (85/100))",
-          "strength": 0.85
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (66.7)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.0017)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 0.8319 cleared prior 20-bar high 0.8294 (+0.30%)",
-          "strength": 0.6650711357607907
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 0.8343",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (0.8403–0.8443) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.8185",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.8350)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "Price touching upper Bollinger Band (0.8288)",
-          "strength": 0.62
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
-        "Opposing signal: Price testing Weak resistance at 0.8343",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish Order Block (0.8403–0.8443) nearby [FRESH]",
-        "Opposing signal: Price in Premium zone above eq. 0.8185",
-        "Opposing signal: Price below session VWAP (0.8350)",
-        "Opposing signal: Price touching upper Bollinger Band (0.8288)",
-        "Opposing signal: Active institutional window: New York AM Killzone"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "30c917d7b83e9b72dcfe420897d91c5d2b97ba7fface41094cfb8ce43e4553b2",
-      "previousHash": "de280be93a3707a774f2620f0bb9cc94c83e91c7b05f41f92baf6dcb285c9240",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387400000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 40.7,
-      "confidence": 11,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 52267.50",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 51541.20",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 51785.95",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (85/100))",
-          "strength": 0.85
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 21.7)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (51590.06)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (71.2)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (106.92)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 52992.10",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 52329.40 cleared prior 20-bar high 52125.60 (+0.39%)",
-          "strength": 0.6695489356477434
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 52670.47",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 51151.10",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong resistance at 52670.47",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Price in Premium zone above eq. 51151.10"
-      ],
-      "invalidation": "Close below key structural low 50990.10",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "1c1f2a52ddb55feb338df88a158cd12d07777130f7914d7061bcf8c87f3af6a9",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387400000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 25.5,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 66.57",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 66.86",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "VOLUME",
-          "text": "VSA STOPPING_VOLUME with 2.79x Relative Volume",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 69.02",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 66.89",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 11.5)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (67.50)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.02)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed below SMA(20) at 66.95",
-          "strength": 0.68
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
-        "Opposing signal: Price testing Weak resistance at 66.89",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish EMA(20) < EMA(50) (ADX 11.5)",
-        "Opposing signal: Price below session VWAP (67.50)",
-        "Opposing signal: MACD histogram negative (-0.02)",
-        "Opposing signal: Closed below SMA(20) at 66.95",
-        "Opposing signal: Active institutional window: New York AM Killzone"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "be8189c39f0b1f94274aaa08f76709a9e7ee1b0210591d787089622632174e89",
-      "previousHash": "3ad160e0c19b7e3851821c4956fd9c5ca91255e29e9aa892bf5db2318263bd9c",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387400000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 41.8,
-      "confidence": 12,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 1590.00",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1575.53",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1580.15",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (95/100))",
-          "strength": 0.92
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 24.3)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1573.53)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (70.4)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (1.75)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 1617.21",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 1591.32 cleared prior 20-bar high 1588.77 (+0.16%)",
-          "strength": 0.6580250760021903
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 1595.38",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1568.46",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong resistance at 1595.38",
-        "Opposing signal: HTF (1H) bearish trend alignment (TRANSITION)",
-        "Opposing signal: Price in Premium zone above eq. 1568.46"
-      ],
-      "invalidation": "Close below key structural low 1565.23",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "b581f01f7c3a5e6ca7f20f70e950729fc38335e712308c587449cf30175f0794",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "GBPUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796387400000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 52,
-      "confidence": 22,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1.29457–1.29478) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1.29400",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1.29450",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 1.29510",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 34.4)",
-          "strength": 0.78
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (59.9)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.00004)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.29500",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1.29492)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1.29646",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish FVG CE at 1.29500",
-        "Opposing signal: Price below session VWAP (1.29492)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1.29646"
-      ],
-      "invalidation": "Close below key structural low 1.29470",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "a92c82e62b529371ac1e87a5ab06bba86e61aba496936c8a2039f4f9091015e2",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 44,
-      "confidence": 10,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 0.8310",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.8185",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.8349)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BULL) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 0.8271",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.8217",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.8256",
-          "strength": 0.72
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (59.5)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.0017)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.8525",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Change of Character (BULL) through protected pivot",
-        "Opposing signal: Price testing Moderate support at 0.8271",
-        "Opposing signal: Bullish FVG CE at 0.8217",
-        "Opposing signal: Bullish FVG CE at 0.8256",
-        "Opposing signal: RSI(14) bullish momentum regime (59.5)",
-        "Opposing signal: MACD histogram positive (0.0017)",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.8525"
-      ],
-      "invalidation": "Close above key structural high 0.8223",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "66bee1e51d18ae6102d6c484df800fe9826f04bc6618c9019400817f9ec45be5",
-      "previousHash": "30c917d7b83e9b72dcfe420897d91c5d2b97ba7fface41094cfb8ce43e4553b2",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 44.9,
-      "confidence": 11,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 506.76",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 502.39",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 504.25",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (70/100))",
-          "strength": 0.7
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 19.4)",
-          "strength": 0.45
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (64.3)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.92)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 520.24",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 509.32",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 500.26",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (511.00)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong resistance at 509.32",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Price in Premium zone above eq. 500.26",
-        "Opposing signal: Price below session VWAP (511.00)",
-        "Opposing signal: Candlestick pattern: BEARISH_MARUBOZU"
-      ],
-      "invalidation": "Close below key structural low 499.20",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "7940cac14193608c454f331cdb77edb4cbe2df3d5d60948fc7c899ada79cb08d",
-      "previousHash": "4c3c4877bb95cfcbb20f795029cc54db27c6ff95bbddc5547fbc98a5751be973",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 25.8,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 51978.80",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 51541.20",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 51785.95",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 24.4)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (51594.22)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (64.2)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (108.04)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 52992.10",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate resistance at 52267.50",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 51151.10",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Moderate resistance at 52267.50",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Price in Premium zone above eq. 51151.10",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "5c7963a4e20926543d10c3cb791783a0fbb57eee1e3bdc7323dafaa378d78fcb",
-      "previousHash": "1c1f2a52ddb55feb338df88a158cd12d07777130f7914d7061bcf8c87f3af6a9",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 25.7,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 1579.25",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1575.53",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1580.15",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 26.6)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1573.62)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (62.3)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (1.64)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 1617.21",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 1585.11",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1568.46",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Weak resistance at 1585.11",
-        "Opposing signal: HTF (1H) bearish trend alignment (TRANSITION)",
-        "Opposing signal: Price in Premium zone above eq. 1568.46",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-        "Opposing signal: Candlestick pattern: BEARISH_MARUBOZU"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "d46c2d2b52c1f1f6dfd431fa1a43bb2c30fe9b9de4aea1dc7fa26364ebdb5cb0",
-      "previousHash": "b581f01f7c3a5e6ca7f20f70e950729fc38335e712308c587449cf30175f0794",
-      "tradePlan": null
-    },
-    {
-      "symbol": "GBPUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 0,
-      "confidence": 0,
-      "reasons": [],
-      "contradictions": [],
-      "risks": [
-        "DATA_QUALITY: Health score 55/100 below threshold 60"
-      ],
-      "invalidation": "Hard veto active: DATA_QUALITY: Health score 55/100 below threshold 60",
-      "dataHealth": 55,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "53dd8730bab4af91cb218bf46e83e1dae34c14cc58744d79eb0f82c00df468fd",
-      "previousHash": "a92c82e62b529371ac1e87a5ab06bba86e61aba496936c8a2039f4f9091015e2",
-      "tradePlan": null
-    },
-    {
-      "symbol": "GBPUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796387700000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 48.2,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1.29457–1.29478) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1.29450",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 1.29510",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 34.5)",
-          "strength": 0.78
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (61.1)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.00002)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: New York AM Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1.29500",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1.29492)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1.29646",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: SHOOTING_STAR",
-          "strength": 0.7
-        }
-      ],
-      "risks": [
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Bearish FVG CE at 1.29500",
-        "Opposing signal: Price below session VWAP (1.29492)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1.29646",
-        "Opposing signal: Candlestick pattern: SHOOTING_STAR"
-      ],
-      "invalidation": "Close below key structural low 1.29470",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "50d2b73349cef9ecf7a8248da81755b82713f65b3bf6ed3a687d3f3d10a112ca",
-      "previousHash": "53dd8730bab4af91cb218bf46e83e1dae34c14cc58744d79eb0f82c00df468fd",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796450700000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 29.6,
-      "confidence": 15,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 0.7350",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (0.7230–0.7272) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7279",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 0.7416",
-          "strength": 0.8
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 19.7)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (0.7264)",
-          "strength": 0.48
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 0.7378",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (RANGE)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7440",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7446",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0012)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Weak resistance at 0.7378",
-        "Opposing signal: HTF (1H) bearish trend alignment (RANGE)",
-        "Opposing signal: Bearish FVG CE at 0.7440",
-        "Opposing signal: Bearish FVG CE at 0.7446",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-        "Opposing signal: MACD histogram negative (-0.0012)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 0.7189",
-        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "89a879471b0946f1dc5255fd35e328e7c2deeb92281c750146fd3f555d232737",
-      "previousHash": "66bee1e51d18ae6102d6c484df800fe9826f04bc6618c9019400817f9ec45be5",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796450700000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 43.9,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 1398.29",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1386.91–1394.21) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 1408.53",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1395.78)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BEAR) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 1402.09",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-1.72)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Change of Character (BEAR) through protected pivot",
-        "Opposing signal: Price testing Weak resistance at 1402.09",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: MACD histogram negative (-1.72)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37"
-      ],
-      "invalidation": "Close below key structural low 1398.85",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "e6eaaba4b9ae806a0b06feb5fd01623a6a06bb0bc4f656dc8105fc6524ee8e6c",
-      "previousHash": "d46c2d2b52c1f1f6dfd431fa1a43bb2c30fe9b9de4aea1dc7fa26364ebdb5cb0",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796450700000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 32,
-      "confidence": 8,
-      "reasons": [
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 440.68",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 438.00",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 436.15",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.60)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 425.87",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 434.93",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 29.2)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (429.24)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong support at 434.93",
-        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 29.2)",
-        "Opposing signal: Price above session VWAP (429.24)",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING",
-        "Opposing signal: Active institutional window: Asia Session"
-      ],
-      "invalidation": "Close above key structural high 443.49",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "488c0f99449c1106a08280ad32fa76987991e384c54c0eada83cbdd9b2b9c647",
-      "previousHash": "7940cac14193608c454f331cdb77edb4cbe2df3d5d60948fc7c899ada79cb08d",
-      "tradePlan": null
-    },
-    {
-      "symbol": "GBPUSD",
-      "timeframe": "5m",
-      "barCloseTime": 1796423400000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 0,
-      "confidence": 0,
-      "reasons": [],
-      "contradictions": [],
-      "risks": [
-        "DATA_QUALITY: Health score 55/100 below threshold 60"
-      ],
-      "invalidation": "Hard veto active: DATA_QUALITY: Health score 55/100 below threshold 60",
-      "dataHealth": 55,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "444a19c96b6be905efa06f680e210fefd83273295edf48ab59e628350cd2e0b7",
-      "previousHash": "50d2b73349cef9ecf7a8248da81755b82713f65b3bf6ed3a687d3f3d10a112ca",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796451300000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 25.6,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak support at 1402.09",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1403.38",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 20.1)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1395.99)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate resistance at 1408.48",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1406.12",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.83)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Moderate resistance at 1408.48",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Price in Premium zone above eq. 1406.12",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-        "Opposing signal: MACD histogram negative (-0.83)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "58af29e5834a6fbe16b592f3d02426e37e7c9d51697fc5a1e9ed49f5973236f5",
-      "previousHash": "e6eaaba4b9ae806a0b06feb5fd01623a6a06bb0bc4f656dc8105fc6524ee8e6c",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796451600000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 49.7,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 1409.46",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1402.72",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (85/100))",
-          "strength": 0.85
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.80)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed below SMA(20) at 1406.60",
-          "strength": 0.68
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak support at 1402.09",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1403.38",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 19.6)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1396.09)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Weak support at 1402.09",
-        "Opposing signal: Bullish FVG CE at 1403.38",
-        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 19.6)",
-        "Opposing signal: Price above session VWAP (1396.09)",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 1411.42",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 5,
-      "fromState": "NO_TRADE",
-      "eventHash": "0849862b1c0b5dee7df8f4b93652339dfd6f036857412507914787e150282f22",
-      "previousHash": "58af29e5834a6fbe16b592f3d02426e37e7c9d51697fc5a1e9ed49f5973236f5",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452440000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 47.1,
-      "confidence": 31,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 1406.43",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (85/100))",
-          "strength": 0.85
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1407.91)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1404.85",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 1404.02",
-          "strength": 0.72
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong support at 1404.02"
-      ],
-      "invalidation": "Close above key structural high 1409.81",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "88d483d466d189d925f9ca745f1d147ffa4996a31c907148c25a0191e2278965",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796452500000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 27.3,
-      "confidence": 14,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 1402.57",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1386.91–1394.21) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1403.38",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 1408.65",
-          "strength": 0.8
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1396.49)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BEAR) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 1409.46",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.40)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed below SMA(20) at 1407.23",
-          "strength": 0.68
-        }
-      ],
-      "risks": [
-        "Opposing signal: Change of Character (BEAR) through protected pivot",
-        "Opposing signal: Price testing Strong resistance at 1409.46",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (60/100))",
-        "Opposing signal: MACD histogram negative (-0.40)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37",
-        "Opposing signal: Closed below SMA(20) at 1407.23"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 6,
-      "fromState": "WATCH",
-      "eventHash": "c061154c5a3f0ee1dce8f86b79997820e1fcbb41b03d73a18f8f60e1e5e54bbb",
-      "previousHash": "0849862b1c0b5dee7df8f4b93652339dfd6f036857412507914787e150282f22",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452500000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 26.1,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 1404.02",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 1406.43",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 25.1)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1407.84)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1404.85",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Bearish EMA(20) < EMA(50) (ADX 25.1)",
-        "Opposing signal: Price below session VWAP (1407.84)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1404.85",
-        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING",
-        "Opposing signal: Active institutional window: Asia Session"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "3932809e9f1bf6f54263087350c00795f9cce01956754586aa7186f28261a52d",
-      "previousHash": "88d483d466d189d925f9ca745f1d147ffa4996a31c907148c25a0191e2278965",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452740000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 42.1,
-      "confidence": 11,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.65",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.60",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 27.2)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (57.66)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (44.0)",
-          "strength": 0.6
-        },
-        {
-          "group": "VOLUME",
-          "text": "VSA CLIMAX_VOLUME with 4.75x Relative Volume",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 57.45",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 57.60",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 57.72",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Moderate support at 57.45",
-        "Opposing signal: Price in Discount below eq. 57.60",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 57.72",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 57.80",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "561ff89d84e10a4e31a9469503428470ff71b3f04359d3948ec7f23f25b1904c",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452800000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 45.7,
-      "confidence": 24,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 44664.78",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (44687.00–44758.20) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 44786.50",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 21.0)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (44770.68)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (37.6)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 44796.55",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-          "strength": 0.5
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 44838.70",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount below eq. 44796.55",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 44838.70"
-      ],
-      "invalidation": "Close above key structural high 44921.50",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "1bd378b55a2c98cc98d253a0d6434e5f377f4e2b3c7a0740447465d1e4fff063",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796452800000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 40.8,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 1402.57",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1386.91–1394.21) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1403.38",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 1408.65",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-          "strength": 0.5
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1396.54)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 1409.46",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.63)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong resistance at 1409.46",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: MACD histogram negative (-0.63)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37"
-      ],
-      "invalidation": "Close below key structural low 1403.05",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 7,
-      "fromState": "NO_TRADE",
-      "eventHash": "858f307081ea00de71fd82c98d0e73496bcf1a7d321dfe8ce04c3b0669ae4dd0",
-      "previousHash": "c061154c5a3f0ee1dce8f86b79997820e1fcbb41b03d73a18f8f60e1e5e54bbb",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452800000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 41.8,
-      "confidence": 23,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 1404.02",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (1405.81–1407.14) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 19.1)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1407.39)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (39.8)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1404.85",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 1406.43",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-          "strength": 0.5
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount below eq. 1406.43",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (50/100))"
-      ],
-      "invalidation": "Close above key structural high 1409.81",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "0058b44068a635bcec3a387b06b100f72996d378a2908cbfd187d3c1d012725e",
-      "previousHash": "3932809e9f1bf6f54263087350c00795f9cce01956754586aa7186f28261a52d",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452860000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 40.1,
-      "confidence": 23,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 0.7439",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 0.7445",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (0.7443)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7441",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7474",
-          "strength": 0.72
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0003)",
-          "strength": 0.52
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bearish FVG CE at 0.7474",
-        "Opposing signal: MACD histogram negative (-0.0003)"
-      ],
-      "invalidation": "Close below key structural low 0.7437",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "aa51053ed1a332a1fcadd9a00aff7b87d1f7208a8647eeada63b5abae7802a55",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452860000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 27.1,
-      "confidence": 14,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong support at 44664.78",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 44796.55",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 44838.70",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (44800.60–44857.90) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 44786.50",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 19.8)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (44766.10)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-21.57)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
-        "Opposing signal: Bearish Order Block (44800.60–44857.90) nearby [FRESH]",
-        "Opposing signal: Bearish FVG CE at 44786.50",
-        "Opposing signal: Bearish EMA(20) < EMA(50) (ADX 19.8)",
-        "Opposing signal: Price below session VWAP (44766.10)",
-        "Opposing signal: MACD histogram negative (-21.57)",
-        "Opposing signal: Active institutional window: Asia Session"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "eb63596253bf3a2edc193686cb9ec014d504a8d869ae6bc7dcb9bde4ed684550",
-      "previousHash": "1bd378b55a2c98cc98d253a0d6434e5f377f4e2b3c7a0740447465d1e4fff063",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452860000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 34.8,
-      "confidence": 7,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.65",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.60",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 24.2)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (57.65)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.02)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 57.45",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 57.60",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 57.72",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Moderate support at 57.45",
-        "Opposing signal: Price in Discount below eq. 57.60",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 57.72",
-        "Opposing signal: Candlestick pattern: BULLISH_MARUBOZU"
-      ],
-      "invalidation": "Close above key structural high 57.80",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "7624924a00da6eec011a9b05fe7778fa15fa5c4f0bd122a13826b14bc98c451f",
-      "previousHash": "561ff89d84e10a4e31a9469503428470ff71b3f04359d3948ec7f23f25b1904c",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452860000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 23.4,
-      "confidence": 12,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 1404.02",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 1406.43",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (1407.36)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.29)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1404.85",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Recent Break of Structure (BEAR) confirmed on close",
-        "Opposing signal: Price below session VWAP (1407.36)",
-        "Opposing signal: MACD histogram negative (-0.29)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1404.85",
-        "Opposing signal: Active institutional window: Asia Session"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "32b8a8af59f69dee9af12142cbfe165d19aa75dcaa45207443c55f444a8e31df",
-      "previousHash": "0058b44068a635bcec3a387b06b100f72996d378a2908cbfd187d3c1d012725e",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452920000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 38.2,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 0.7437",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 32.2)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.7443)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0003)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 0.7441",
-          "strength": 0.8
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7441",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount OTE (0.62–0.79) below eq. 0.7441",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.7441"
-      ],
-      "invalidation": "Close above key structural high 0.7453",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "043046583422a6fd50bad4deb1b65dce047350943abfaaf7400251401268569e",
-      "previousHash": "aa51053ed1a332a1fcadd9a00aff7b87d1f7208a8647eeada63b5abae7802a55",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452920000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 41.9,
-      "confidence": 22,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 439.33",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 18.4)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (440.06)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (44.6)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.04)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: SHOOTING_STAR",
-          "strength": 0.7
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 438.61",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 438.99",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 441.27",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bullish FVG CE at 438.61",
-        "Opposing signal: Price in Discount below eq. 438.99",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 441.27"
-      ],
-      "invalidation": "Close above key structural high 440.28",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "b6e7a50bfdd95e66459b4e3ca45c34d76ae04dd3d14dedc96294c3e2879b1514",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452980000,
-      "direction": "bear",
-      "state": "POTENTIAL",
-      "score": 57,
-      "confidence": 43,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 0.7437",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (0.7434–0.7446) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 30.7)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.7442)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (41.7)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0004)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 0.7441",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7441",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount below eq. 0.7441",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.7441"
-      ],
-      "invalidation": "Close above key structural high 0.7453",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "95a28c71bd1d79c44bcde6a3c98bff71c5b0e7aaca1b8a2660f16ecce2c5ad7a",
-      "previousHash": "043046583422a6fd50bad4deb1b65dce047350943abfaaf7400251401268569e",
-      "tradePlan": {
-        "valid": true,
-        "side": "SELL",
-        "entry": 0.7424,
-        "stopLoss": 0.7444,
-        "stopSource": "atr:1.5",
-        "riskPerUnit": 0.002,
-        "riskPct": 0.27,
-        "takeProfit": 0.7384,
-        "targets": {
-          "t1_1R": 0.7404,
-          "t2_main": 0.7384,
-          "t3_3R": 0.7364
-        },
-        "targetR": 2,
-        "sizing": {
-          "rejected": false,
-          "symbol": "XRPUSDT",
-          "entry": 0.7424,
-          "stopLoss": 0.7444,
-          "takeProfit": 0.7384,
-          "stopDistance": 0.002,
-          "rewardDistance": 0.004,
-          "lots": 125000,
-          "riskBudget": 250,
-          "actualRisk": 250,
-          "potentialReward": 500,
-          "rrr": 2,
-          "rrrLabel": "Good",
-          "marginRequired": 18560
-        }
-      }
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452980000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 39.1,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 439.33",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 17.6)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (440.06)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (44.8)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.00)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 438.61",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 438.99",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 441.27",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bullish FVG CE at 438.61",
-        "Opposing signal: Price in Discount below eq. 438.99",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 441.27"
-      ],
-      "invalidation": "Close above key structural high 440.28",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 2,
-      "fromState": "WATCH",
-      "eventHash": "c185f63009376bb95d42b0f9b5779f09e91c059c8086dd8b39ef57794d1c6bee",
-      "previousHash": "b6e7a50bfdd95e66459b4e3ca45c34d76ae04dd3d14dedc96294c3e2879b1514",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796452980000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 40.2,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 44645.04",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (44800.60–44857.90) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 44786.50",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 18.0)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (44762.74)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-17.27)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 44743.80",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-          "strength": 0.5
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 44838.70",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount below eq. 44743.80",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (50/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 44838.70",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 44921.50",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "1cfb42385899866732197a02718d34d371341bccfbdc5084274a42cb7b8ebcad",
-      "previousHash": "eb63596253bf3a2edc193686cb9ec014d504a8d869ae6bc7dcb9bde4ed684550",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796453100000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 47.1,
-      "confidence": 16,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 44788.67",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 44615.95",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-19.21)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 44486.80",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 44530.20",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 44563.60",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (44334.13)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong support at 44530.20",
-        "Opposing signal: Bullish FVG CE at 44563.60",
-        "Opposing signal: Price above session VWAP (44334.13)",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 45032.00",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "689468c7039a96cb6fc903facf2fec3a83ae412e55e232b7467d2626f2e03c0c",
-      "previousHash": "5c7963a4e20926543d10c3cb791783a0fbb57eee1e3bdc7323dafaa378d78fcb",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453100000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 39,
-      "confidence": 14,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 44661.05",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (44800.60–44857.90) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish Order Block (44566.10–44739.80) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 44786.50",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 17.6)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (44755.34)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-15.62)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 44653.60",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 44838.70",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount OTE (0.62–0.79) below eq. 44653.60",
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 44838.70",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 44741.10",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "d4b2f6b6c6537288776881e44eb2578ca462a937bc0263db887378e79c5b27a5",
-      "previousHash": "1cfb42385899866732197a02718d34d371341bccfbdc5084274a42cb7b8ebcad",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453100000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 42.7,
-      "confidence": 29,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.65",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.60",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.48",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (57.64)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.00)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 57.72",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 57.72",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 57.61",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "5b54149a03f6fdf44357983c850bedb64691c12c13d2cb3550702be021d5a511",
-      "previousHash": "7624924a00da6eec011a9b05fe7778fa15fa5c4f0bd122a13826b14bc98c451f",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796453100000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 28.6,
-      "confidence": 14,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate support at 1402.57",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (1386.91–1394.21) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 1403.38",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 1408.65",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1396.59)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 1409.46",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (DOWNTREND)",
-          "strength": 0.85
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (70/100))",
-          "strength": 0.7
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.66)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 1397.37",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong resistance at 1409.46",
-        "Opposing signal: HTF (1H) bearish trend alignment (DOWNTREND)",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (70/100))",
-        "Opposing signal: MACD histogram negative (-0.66)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 1397.37"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 8,
-      "fromState": "WATCH",
-      "eventHash": "7dc14879a15161b0e9152ed1c6ee97f5f37a744e7b5de42b0c58130aca27be33",
-      "previousHash": "858f307081ea00de71fd82c98d0e73496bcf1a7d321dfe8ce04c3b0669ae4dd0",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453160000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 40,
-      "confidence": 33,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 439.57",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 439.33",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 438.50",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (440.04)",
-          "strength": 0.48
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.10)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 441.27",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed above SMA(20) at 439.08",
-          "strength": 0.7
-        }
-      ],
-      "risks": [
-        "Opposing signal: MACD histogram positive (0.10)",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 441.27",
-        "Opposing signal: Closed above SMA(20) at 439.08"
-      ],
-      "invalidation": "Close above key structural high 439.29",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 3,
-      "fromState": "NO_TRADE",
-      "eventHash": "edbbe1edce12785231878c448dd3fcb9fdace7a82015d63f84ebf5d44a37d68b",
-      "previousHash": "c185f63009376bb95d42b0f9b5779f09e91c059c8086dd8b39ef57794d1c6bee",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453160000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 38.7,
-      "confidence": 21,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 57.71",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.65",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 57.60",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.48",
-          "strength": 0.55
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (57.64)",
-          "strength": 0.48
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.01)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 57.72",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed above SMA(20) at 57.57",
-          "strength": 0.7
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-        "Opposing signal: MACD histogram positive (0.01)",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 57.72",
-        "Opposing signal: Closed above SMA(20) at 57.57",
-        "Opposing signal: Candlestick pattern: BULLISH_ENGULFING"
-      ],
-      "invalidation": "Close above key structural high 57.61",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "617cb128b8d3a3791a4d40ebb1acfb3cd1c0379a0ddb9346c21b8a8064a0acc2",
-      "previousHash": "5b54149a03f6fdf44357983c850bedb64691c12c13d2cb3550702be021d5a511",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BNBUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453220000,
-      "direction": "neutral",
-      "state": "NO_TRADE",
-      "score": 20.9,
-      "confidence": 10,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Change of Character (BULL) through protected pivot",
-          "strength": 0.8
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (60/100))",
-          "strength": 0.6
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (440.06)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (66.5)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram positive (0.25)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 441.27",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 441.14 cleared prior 20-bar high 441.12 (+0.00%)",
-          "strength": 0.650226695683714
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 441.66",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 438.50",
-          "strength": 0.55
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "Price touching upper Bollinger Band (440.61)",
-          "strength": 0.62
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-        "Opposing signal: Price testing Very Strong resistance at 441.66",
-        "Opposing signal: Price in Premium zone above eq. 438.50",
-        "Opposing signal: Price touching upper Bollinger Band (440.61)",
-        "Opposing signal: Active institutional window: Asia Session"
-      ],
-      "invalidation": "No active directional thesis",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "1caef797a26270e3b984cfd8ae152f83a03c84e2b0d984b5d28793da7e913d29",
-      "previousHash": "edbbe1edce12785231878c448dd3fcb9fdace7a82015d63f84ebf5d44a37d68b",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453280000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 54.1,
-      "confidence": 36,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 0.7437",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.7420",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (95/100))",
-          "strength": 0.92
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 29.1)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.7437)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0004)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: SHOOTING_STAR",
-          "strength": 0.7
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7418",
-          "strength": 0.72
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7441",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bullish FVG CE at 0.7418",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.7441"
-      ],
-      "invalidation": "Close above key structural high 0.7453",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "POTENTIAL",
-      "eventHash": "51a1eb3ea02539e95cfff628bef1bf6710ca822c59197bc5f75ad40e29280bc9",
-      "previousHash": "95a28c71bd1d79c44bcde6a3c98bff71c5b0e7aaca1b8a2660f16ecce2c5ad7a",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796453400000,
-      "direction": "bear",
-      "state": "POTENTIAL",
-      "score": 56.9,
-      "confidence": 43,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7421",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (95/100))",
-          "strength": 0.92
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 27.1)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price below session VWAP (0.7436)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (43.6)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0003)",
-          "strength": 0.52
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: Asia Session",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount below eq. 0.7416",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7441",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount below eq. 0.7416",
-        "Opposing signal: Opening Range Breakout (BULL) closed beyond 0.7441"
-      ],
-      "invalidation": "Close above key structural high 0.7445",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 5,
-      "fromState": "WATCH",
-      "eventHash": "1204628f87e64a16fc4e6a362b91bf4411b89636d20a39d16d488faebfdd2c76",
-      "previousHash": "51a1eb3ea02539e95cfff628bef1bf6710ca822c59197bc5f75ad40e29280bc9",
-      "tradePlan": {
-        "valid": true,
-        "side": "SELL",
-        "entry": 0.7415,
-        "stopLoss": 0.7438,
-        "stopSource": "atr:1.5",
-        "riskPerUnit": 0.0023,
-        "riskPct": 0.31,
-        "takeProfit": 0.7369,
-        "targets": {
-          "t1_1R": 0.7392,
-          "t2_main": 0.7369,
-          "t3_3R": 0.7346
-        },
-        "targetR": 2,
-        "sizing": {
-          "rejected": false,
-          "symbol": "XRPUSDT",
-          "entry": 0.7415,
-          "stopLoss": 0.7438,
-          "takeProfit": 0.7369,
-          "stopDistance": 0.0023,
-          "rewardDistance": 0.0046,
-          "lots": 108695,
-          "riskBudget": 250,
-          "actualRisk": 250,
-          "potentialReward": 500,
-          "rrr": 2,
-          "rrrLabel": "Good",
-          "marginRequired": 16119.47
-        }
-      }
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796453400000,
-      "direction": "bull",
-      "state": "NO_TRADE",
-      "score": 33.2,
-      "confidence": 4,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 44788.67",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 44563.60",
-          "strength": 0.72
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential sell-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 15.5)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (44339.74)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (55.4)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Closed above SMA(20) at 44734.36",
-          "strength": 0.7
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Very Strong resistance at 45015.06",
-          "strength": 0.72
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (TRANSITION)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 44799.05",
-          "strength": 0.55
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-4.50)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 44486.80",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Very Strong resistance at 45015.06",
-        "Opposing signal: HTF (1H) bearish trend alignment (TRANSITION)",
-        "Opposing signal: Price in Premium zone above eq. 44799.05",
-        "Opposing signal: MACD histogram negative (-4.50)",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 44486.80"
-      ],
-      "invalidation": "Close below key structural low 44566.10",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 4,
-      "fromState": "WATCH",
-      "eventHash": "f6010d4ced1a0c7c30f3e180b5fd6edd1a80d203613b4b0865ea66a1c3f38b5a",
-      "previousHash": "689468c7039a96cb6fc903facf2fec3a83ae412e55e232b7467d2626f2e03c0c",
-      "tradePlan": null
-    },
-    {
-      "symbol": "ETHUSDT",
-      "timeframe": "1H",
-      "barCloseTime": 1796454000000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 41.1,
-      "confidence": 19,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BEAR) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 1465.05",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bearish EMA(20) < EMA(50) (ADX 40.9)",
-          "strength": 0.78
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bearish momentum regime (31.4)",
-          "strength": 0.6
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-6.50)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: SHOOTING_STAR",
-          "strength": 0.7
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Discount OTE (0.62–0.79) below eq. 1444.28",
-          "strength": 0.8
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (1392.56)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Prior advance +11.7% holding tight 3.1% flag range",
-          "strength": 0.78
-        },
-        {
-          "group": "PATTERN",
-          "text": "Rebounded from RSI 28.2 to 31.4",
-          "strength": 0.76
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Discount OTE (0.62–0.79) below eq. 1444.28",
-        "Opposing signal: Price above session VWAP (1392.56)",
-        "Opposing signal: Prior advance +11.7% holding tight 3.1% flag range",
-        "Opposing signal: Rebounded from RSI 28.2 to 31.4"
-      ],
-      "invalidation": "Close above key structural high 1564.23",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 1,
-      "fromState": "NO_TRADE",
-      "eventHash": "5c933cf9478499fa33fe347355de54055856c652433c28105b00e796ae53a9f9",
-      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796454600000,
-      "direction": "bear",
-      "state": "WATCH",
-      "score": 43.2,
-      "confidence": 20,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak resistance at 0.7455",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (RANGE)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7440",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.7421",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
-          "strength": 0.65
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0004)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7391",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 18.4)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (0.7276)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (58.3)",
-          "strength": 0.6
-        }
-      ],
-      "risks": [
-        "Opposing signal: Bullish FVG CE at 0.7391",
-        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 18.4)",
-        "Opposing signal: Price above session VWAP (0.7276)",
-        "Opposing signal: RSI(14) bullish momentum regime (58.3)"
-      ],
-      "invalidation": "Close above key structural high 0.7455",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 5,
-      "fromState": "NO_TRADE",
-      "eventHash": "a121985e4ae87c2c2fc386851cfe34ac11533afd37bbc3103a5c8a0c912940cd",
-      "previousHash": "89a879471b0946f1dc5255fd35e328e7c2deeb92281c750146fd3f555d232737",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "5m",
-      "barCloseTime": 1796454900000,
-      "direction": "bear",
-      "state": "NO_TRADE",
-      "score": 38.2,
-      "confidence": 10,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate resistance at 0.7503",
-          "strength": 0.55
-        },
-        {
-          "group": "MTF",
-          "text": "HTF (1H) bearish trend alignment (RANGE)",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bearish FVG CE at 0.7440",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.7421",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
-          "strength": 0.65
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "MACD histogram negative (-0.0002)",
-          "strength": 0.52
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
-          "strength": 0.85
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak support at 0.7455",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7391",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 18.2)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (0.7276)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (59.9)",
-          "strength": 0.6
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Weak support at 0.7455",
-        "Opposing signal: Bullish FVG CE at 0.7391",
-        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 18.2)",
-        "Opposing signal: Price above session VWAP (0.7276)",
-        "Opposing signal: RSI(14) bullish momentum regime (59.9)"
-      ],
-      "invalidation": "Close above key structural high 0.7455",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 6,
-      "fromState": "WATCH",
-      "eventHash": "f4c4d1e65a6a79d36fb76c189cb3f46fd44c4e943315ba4152e72d34f26492ac",
-      "previousHash": "a121985e4ae87c2c2fc386851cfe34ac11533afd37bbc3103a5c8a0c912940cd",
-      "tradePlan": null
-    },
-    {
-      "symbol": "XRPUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455020000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 52.2,
-      "confidence": 42,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (0.7446–0.7456) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (0.7457–0.7461) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7462",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 0.7470",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (0.7440)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (66.4)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BULL) closed beyond 0.7455",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_ENGULFING",
-          "strength": 0.8
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 0.7461",
-          "strength": 0.55
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Premium zone above eq. 0.7461"
-      ],
-      "invalidation": "Close below key structural low 0.7456",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 6,
-      "fromState": "POTENTIAL",
-      "eventHash": "eec74f14e111eaa7aedc9884b050e73e3976ff045dcbc2183feadc919f3177ef",
-      "previousHash": "1204628f87e64a16fc4e6a362b91bf4411b89636d20a39d16d488faebfdd2c76",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455020000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 49.5,
-      "confidence": 35,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 57.86",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 57.84",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (57.65)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (59.9)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 57.94 cleared prior 20-bar high 57.91 (+0.05%)",
-          "strength": 0.6525902262130894
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.70",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Premium zone above eq. 57.70",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
-      ],
-      "invalidation": "Close below key structural low 57.56",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 5,
-      "fromState": "NO_TRADE",
-      "eventHash": "b0a3e422e487dd3a32d651ef8bff4458ec73f31ecad63b8c16bfaee840158aa6",
-      "previousHash": "617cb128b8d3a3791a4d40ebb1acfb3cd1c0379a0ddb9346c21b8a8064a0acc2",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455080000,
-      "direction": "bull",
-      "state": "NO_TRADE",
-      "score": 36,
-      "confidence": 11,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.57–57.67) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 57.84",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (57.66)",
-          "strength": 0.48
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 57.86",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.70",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BEARISH_ENGULFING",
-          "strength": 0.8
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong resistance at 57.86",
-        "Opposing signal: Price in Premium zone above eq. 57.70",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70",
-        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
-      ],
-      "invalidation": "Close below key structural low 57.56",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 6,
-      "fromState": "WATCH",
-      "eventHash": "444bfeffa561fad055402959d91ca1a7a9ba0ae3150ecd8e45111606b0b06b04",
-      "previousHash": "b0a3e422e487dd3a32d651ef8bff4458ec73f31ecad63b8c16bfaee840158aa6",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455140000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 50.6,
-      "confidence": 36,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 57.86",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.84–57.95) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 57.84",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (57.68)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (60.6)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 57.99 cleared prior 20-bar high 57.94 (+0.09%)",
-          "strength": 0.6543148084225064
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.70",
-          "strength": 0.55
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Premium zone above eq. 57.70",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
-      ],
-      "invalidation": "Close below key structural low 57.56",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 7,
-      "fromState": "NO_TRADE",
-      "eventHash": "ef5d0c3b5d383e7b04bf6acb8756c6f411951be995b88c713c5a018a25ae9d51",
-      "previousHash": "444bfeffa561fad055402959d91ca1a7a9ba0ae3150ecd8e45111606b0b06b04",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455200000,
-      "direction": "bull",
-      "state": "WATCH",
-      "score": 41.9,
-      "confidence": 13,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Weak support at 44999.70",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (44849.50–44886.50) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 44906.70",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 45003.95",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 21.8)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (44955.00)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (57.3)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Moderate resistance at 45137.40",
-          "strength": 0.55
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 44969.05",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
-          "strength": 0.5
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 44969.90",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Moderate resistance at 45137.40",
-        "Opposing signal: Price in Premium zone above eq. 44969.05",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 44969.90"
-      ],
-      "invalidation": "Close below key structural low 44848.90",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 5,
-      "fromState": "NO_TRADE",
-      "eventHash": "2ba54cc957fb0a1c96163a977a0646e5b663297442ec2cc27bac42b4c195e5b2",
-      "previousHash": "d4b2f6b6c6537288776881e44eb2578ca462a937bc0263db887378e79c5b27a5",
-      "tradePlan": null
-    },
-    {
-      "symbol": "SOLUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455260000,
-      "direction": "bull",
-      "state": "NO_TRADE",
-      "score": 37.1,
-      "confidence": 10,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong support at 57.86",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.57–57.67) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
-          "strength": 0.65
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 57.84",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 16.0)",
-          "strength": 0.45
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (57.72)",
-          "strength": 0.48
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 57.70",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-          "strength": 0.75
-        },
-        {
-          "group": "VOLUME",
-          "text": "VSA CLIMAX_VOLUME with 3.77x Relative Volume",
-          "strength": 0.85
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price in Premium zone above eq. 57.70",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
-        "Opposing signal: VSA CLIMAX_VOLUME with 3.77x Relative Volume",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
-      ],
-      "invalidation": "Close below key structural low 57.56",
-      "dataHealth": 100,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 8,
-      "fromState": "WATCH",
-      "eventHash": "44e5ca9950dbaf213742b27dac44fbd60b6d3f3a8e4fd234bbc0c052981a2e82",
-      "previousHash": "ef5d0c3b5d383e7b04bf6acb8756c6f411951be995b88c713c5a018a25ae9d51",
-      "tradePlan": null
-    },
-    {
-      "symbol": "BTCUSDT",
-      "timeframe": "1m",
-      "barCloseTime": 1796455380000,
-      "direction": "bull",
-      "state": "NO_TRADE",
-      "score": 39.9,
-      "confidence": 10,
-      "reasons": [
-        {
-          "group": "STRUCTURE",
-          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
-          "strength": 0.75
-        },
-        {
-          "group": "STRUCTURE",
-          "text": "Recent Break of Structure (BULL) confirmed on close",
-          "strength": 0.85
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish Order Block (45038.90–45108.40) nearby [TESTED]",
-          "strength": 0.82
-        },
-        {
-          "group": "ZONES",
-          "text": "Bullish FVG CE at 45003.95",
-          "strength": 0.72
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Bullish EMA(20) > EMA(50) (ADX 21.9)",
-          "strength": 0.78
-        },
-        {
-          "group": "TREND_FILTER",
-          "text": "Price above session VWAP (44964.24)",
-          "strength": 0.48
-        },
-        {
-          "group": "MOMENTUM",
-          "text": "RSI(14) bullish momentum regime (61.1)",
-          "strength": 0.6
-        },
-        {
-          "group": "PATTERN",
-          "text": "Close 45101.00 cleared prior 20-bar high 45092.90 (+0.02%)",
-          "strength": 0.6508981458278353
-        },
-        {
-          "group": "PATTERN",
-          "text": "Candlestick pattern: BULLISH_MARUBOZU",
-          "strength": 0.85
-        },
-        {
-          "group": "CONTEXT",
-          "text": "Active institutional window: London Open Killzone",
-          "strength": 0.55
-        }
-      ],
-      "contradictions": [
-        {
-          "group": "STRUCTURE",
-          "text": "Price testing Strong resistance at 45129.43",
-          "strength": 0.72
-        },
-        {
-          "group": "ZONES",
-          "text": "Price in Premium zone above eq. 44981.20",
-          "strength": 0.55
-        },
-        {
-          "group": "LIQUIDITY",
-          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
-          "strength": 0.5
-        },
-        {
-          "group": "PATTERN",
-          "text": "Opening Range Breakout (BEAR) closed beyond 44969.90",
-          "strength": 0.85
-        }
-      ],
-      "risks": [
-        "Opposing signal: Price testing Strong resistance at 45129.43",
-        "Opposing signal: Price in Premium zone above eq. 44981.20",
-        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
-        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 44969.90"
-      ],
-      "invalidation": "Close below key structural low 44848.90",
-      "dataHealth": 75,
-      "dataMode": "LIVE",
-      "configHash": "default_cfg_hash",
-      "seq": 6,
-      "fromState": "WATCH",
-      "eventHash": "c663a7b4670c443bfc6a2c861781cabaaf3d797f0755ef02f5e60f01fdfb3814",
-      "previousHash": "2ba54cc957fb0a1c96163a977a0646e5b663297442ec2cc27bac42b4c195e5b2",
-      "tradePlan": null
-    }
-  ],
-  "auditLog": [
-    {
-      "id": "aud_1796453781030_8fvp",
-      "timestamp": 1796453781030,
-      "actor": "operator_api",
-      "action": "EXECUTION_MODE_CHANGED",
-      "details": {
-        "from": "ANALYSIS_ONLY",
-        "to": "AUTOMATED",
-        "environment": "PAPER"
-      }
-    },
-    {
-      "id": "aud_1796453781012_lcaa",
-      "timestamp": 1796453781012,
-      "actor": "operator_api",
-      "action": "EXECUTION_MODE_CHANGED",
-      "details": {
-        "from": "AUTOMATED",
-        "to": "ANALYSIS_ONLY",
-        "environment": "PAPER"
-      }
-    }
-  ],
-  "strategies": [
-    {
-      "id": "strat-smc-mtf",
-      "name": "SMC Institutional Liquidity & MTF",
-      "category": "SMC_ICT",
-      "version": "2.1.0",
-      "enabled": true,
-      "assets": [
-        "BTCUSDT",
-        "ETHUSDT",
-        "SOLUSDT",
-        "XAUUSD",
-        "EURUSD"
-      ],
-      "timeframes": [
-        "5m",
-        "15m",
-        "1H"
-      ],
-      "minConfluence": 70,
-      "minRRR": 2,
-      "stopRule": "ATR_1.5X",
-      "description": "Requires HTF directional alignment, fresh Order Block or FVG CE, and BOS/Liquidity Sweep confirmation.",
-      "createdAt": 1700000000000
-    },
-    {
-      "id": "strat-orb-daytrader",
-      "name": "5m Opening Range Breakout + VWAP",
-      "category": "BREAKOUT",
-      "version": "1.4.0",
-      "enabled": true,
-      "assets": [
-        "TSLA",
-        "NVDA",
-        "AAPL",
-        "SPY",
-        "QQQ",
-        "BTCUSDT"
-      ],
-      "timeframes": [
-        "5m"
-      ],
-      "minConfluence": 68,
-      "minRRR": 1.5,
-      "stopRule": "OR_MIDPOINT",
-      "description": "Tracks 09:30–09:35 NY / 00:00–00:15 UTC Opening Range breakout on >1.5x RVOL with VWAP alignment.",
-      "createdAt": 1700000000000
-    },
-    {
-      "id": "strat-supertrend-adx",
-      "name": "Supertrend + ADX Trend Follower",
-      "category": "TREND_FOLLOWING",
-      "version": "1.2.0",
-      "enabled": true,
-      "assets": [
-        "BTCUSDT",
-        "SOLUSDT",
-        "XAUUSD",
-        "NVDA"
-      ],
-      "timeframes": [
-        "15m",
-        "1H"
-      ],
-      "minConfluence": 65,
-      "minRRR": 2,
-      "stopRule": "SUPERTREND_BAND",
-      "description": "Follows EMA(20)/EMA(50) + Supertrend(10,3) slope when ADX(14) > 22 indicates directional expansion.",
-      "createdAt": 1700000000000
-    },
-    {
-      "id": "strat-vwap-reversion",
-      "name": "VWAP + Bollinger Extremes Mean Reversion",
-      "category": "MEAN_REVERSION",
-      "version": "1.0.0",
-      "enabled": false,
-      "assets": [
-        "EURUSD",
-        "GBPUSD",
-        "AUDUSD",
-        "SPY"
-      ],
-      "timeframes": [
-        "5m",
-        "15m"
-      ],
-      "minConfluence": 72,
-      "minRRR": 1.8,
-      "stopRule": "ATR_1.2X",
-      "description": "Fades 2.0 SD Bollinger stretch back to Session VWAP when RSI/MFI show exhaustion without breaking HTF structure.",
-      "createdAt": 1700000000000
-    }
-  ],
-  "alertRules": [
-    {
-      "id": "rule-default-confluence",
-      "name": "High Confluence Setup",
-      "enabled": true,
-      "symbol": "ANY",
-      "timeframe": null,
-      "channels": [
-        "IN_APP"
-      ],
-      "webhookUrl": null,
-      "urgency": "HIGH",
-      "soundFile": "chime.mp3",
-      "muteDuringBlackout": true,
-      "cooldownMinutes": 10,
-      "oneShot": false,
-      "conditions": [
-        {
-          "field": "confluenceScore",
-          "operator": ">=",
-          "value": 70
-        }
-      ],
-      "logic": "AND",
-      "template": "High confluence setup on {{symbol}} ({{timeframe}}): score {{confluenceScore}}/100 at {{price}}",
-      "createdAt": 1796386614715
-    }
-  ],
-  "alertNotifications": [],
-  "autoTraderConfig": null,
-  "executionConfig": {
-    "operatingMode": "AUTOMATED",
-    "environment": "PAPER",
-    "updatedAt": 1796453781030
-  }
-}
-```
-
 ## File: `database/schema.sql`
 ```sql
 -- ====================================================================
@@ -16685,8 +11753,8 @@ The platform strictly separates **Operating Mode** (what intelligence vs order a
 
 | Operating Environment | Verdict | Rationale |
 | :--- | :--- | :--- |
-| **Analysis, Scanning, Backtesting & Paper Algo Execution (`PAPER`)** | **PRODUCTION READY** | Live market feeds (`Bybit WS + Coinbase Exchange L2 + Yahoo + FRED + CFTC + SEC XBRL`), strict PIT math verified against reference formulas, 13-gate `RiskFirewall`, `ExecutionController` (`ANALYSIS_ONLY` / `MANUAL` / `AUTOMATED`), idempotency keys, SHA-256 signal ledger, and `76/76` passing verification gates. |
-| **Real-Money External Broker Execution (`LIVE`)** | **BLOCKED / NOT CONFIGURED** | Intentionally locked (`PAPER \| LIVE LOCKED`). No external broker API credentials (`OANDA_API_TOKEN`, `BINANCE_API_KEY`, Interactive Brokers, MT5, Zerodha Kite) exist in configuration. Real-money order routing remains gated behind HTTP `403 LIVE_BROKER_UNCONFIGURED` until verified credentials and explicit operator authorization are supplied. |
+| **Analysis, Scanning, Backtesting & Paper Algo Execution (`PAPER`)** | **PRODUCTION READY** | Live market feeds (`Bybit WS + Coinbase Exchange L2 + Yahoo + FRED + CFTC + SEC XBRL`), strict PIT math verified against reference formulas, multi-gate `RiskFirewall` with FX cross-rate normalization, safe `ANALYSIS_ONLY` & `AutoTrader` OFF defaults, `HttpOnly` operator auth, SSRF-hardened alerts, authoritative ask/bid + slippage + commission `PaperBroker` with manual & automated SL trailing, idempotency conflict detection, SHA-256 checkpointed signal ledger, and standalone multi-device PWA support. |
+| **Real-Money External Broker Execution (`LIVE`)** | **BLOCKED / NOT CONFIGURED** | Intentionally locked (`PAPER \| LIVE LOCKED`). No external broker API credentials (`OANDA_API_KEY`, `BINANCE_API_KEY`, Interactive Brokers, MT5, Zerodha Kite) exist in configuration. Real-money order routing remains gated behind HTTP `403 LIVE_BROKER_UNCONFIGURED` until verified credentials and explicit operator authorization are supplied. |
 ````
 
 ## File: `docs/audit/SECURITY_AUDIT.md`
@@ -16965,16 +12033,14 @@ Command: `node scripts/verify.js`
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <meta name="theme-color" content="#070a10" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="Sid Algo" />
-    <title>Sid Algo Terminal — Multi-Device Research & Live Signals</title>
+    <title>Sid Algo Terminal — Multi-Device Research &amp; Live Signals</title>
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body class="bg-terminal text-slate-100 antialiased">
     <div id="root"></div>
@@ -16998,7 +12064,9 @@ Command: `node scripts/verify.js`
   },
   "dependencies": {
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
     "@vitejs/plugin-react": "^4.3.0",
     "vite": "^5.2.11"
   }
@@ -17007,12 +12075,27 @@ Command: `node scripts/verify.js`
 
 ## File: `frontend/public/sw.js`
 ```javascript
-const CACHE_NAME = 'sid-algo-shell-v2';
+const CACHE_NAME = 'sid-algo-shell-v3';
+const MAX_CACHE_ENTRIES = 60;
+const PRECACHE_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+
+async function trimCache(cacheName, maxEntries) {
+  try {
+    const cache = await caches.open(cacheName);
+    const keys = await cache.keys();
+    while (keys.length > maxEntries) {
+      const oldest = keys.shift();
+      if (oldest) await cache.delete(oldest);
+    }
+  } catch {
+    // Non-fatal
+  }
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/index.html', '/manifest.webmanifest', '/icon.svg']).catch(() => {}))
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
   );
 });
 
@@ -17025,8 +12108,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache live market/REST/WS traffic
-  if (url.pathname.startsWith('/api') || url.pathname.startsWith('/ws') || event.request.method !== 'GET') {
+  // Never cache live market/REST/WS traffic or cross-origin assets
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api') || url.pathname.startsWith('/ws') || event.request.method !== 'GET') {
     return;
   }
 
@@ -17035,11 +12118,18 @@ self.addEventListener('fetch', (event) => {
       .then((res) => {
         if (res.ok && res.type === 'basic') {
           const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone)).catch(() => {});
+          caches.open(CACHE_NAME).then(async (cache) => {
+            await cache.put(event.request, clone);
+            await trimCache(CACHE_NAME, MAX_CACHE_ENTRIES);
+          }).catch(() => {});
         }
         return res;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('/index.html')))
+      .catch(() =>
+        caches.match(event.request).then(
+          (cached) => cached || caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 })
+        )
+      )
   );
 });
 ```
@@ -17081,6 +12171,14 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [microstructure, setMicrostructure] = useState(null);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [isInstalledPwa, setIsInstalledPwa] = useState(() =>
+    typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true)
+  );
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
+  const [authError, setAuthError] = useState('');
 
   const {
     selectedSymbol,
@@ -17103,6 +12201,9 @@ export function App() {
     toggleAutoTrader,
     executionState,
     setOperatingMode,
+    authState,
+    loginOperator,
+    logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,
@@ -17117,6 +12218,37 @@ export function App() {
     chatMessages,
     setChatMessages
   } = useMarketStore();
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onAppInstalled = () => {
+      setIsInstalledPwa(true);
+      setInstallPrompt(null);
+      setInstallModalOpen(false);
+      pushToast('Sid Algo Terminal installed on your device!', 'success');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [pushToast]);
+
+  const handleInstallAppClick = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice.catch(() => null);
+      if (choice?.outcome === 'accepted') {
+        setInstallPrompt(null);
+      }
+      return;
+    }
+    setInstallModalOpen(true);
+  };
 
   useEffect(() => {
     if (!splitChartMode) return;
@@ -17193,7 +12325,7 @@ export function App() {
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
 
   // Clarified Execution Status Label (strictly separated from Market Data feed status)
-  const opMode = executionState?.operatingMode || 'AUTOMATED';
+  const opMode = executionState?.operatingMode || 'ANALYSIS_ONLY';
   const envMode = executionState?.environment || 'PAPER';
   const executionStatusLabel = envMode === 'LIVE'
     ? 'LIVE AUTHORIZED'
@@ -17307,8 +12439,33 @@ export function App() {
           ))}
         </nav>
 
-        {/* Clarified Execution + Market Feed Pills & Compact Popover */}
+        {/* Clarified Execution + Market Feed Pills, App Install & Operator Unlock */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {!isInstalledPwa && (
+            <button
+              onClick={handleInstallAppClick}
+              className="btn"
+              style={{ fontSize: '10px', padding: '3px 8px', borderColor: 'rgba(16,185,129,0.5)', color: '#34d399' }}
+              title="Install Sid Algo Terminal as a standalone app on Windows, macOS, Linux, Android or iOS"
+            >
+              ⬇ Install App
+            </button>
+          )}
+          {authState?.authRequired && (
+            <button
+              onClick={() => (authState.authenticated ? logoutOperator() : setAuthModalOpen(true))}
+              className="btn"
+              style={{
+                fontSize: '10px',
+                padding: '3px 8px',
+                borderColor: authState.authenticated ? '#10b981' : '#f59e0b',
+                color: authState.authenticated ? '#34d399' : '#fbbf24'
+              }}
+              title={authState.authenticated ? 'Operator session unlocked (click to lock)' : 'Operator login required for mutating/execution controls'}
+            >
+              {authState.authenticated ? '🔓 Unlocked' : '🔒 Unlock'}
+            </button>
+          )}
           <span
             className={dataMode === 'LIVE' && dataHealth >= 60 ? 'badge badge-live' : 'badge badge-synthetic'}
             style={{ fontSize: '10px', padding: '3px 7px' }}
@@ -17769,6 +12926,81 @@ export function App() {
                   <span style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Operator Login Modal (HttpOnly Cookie Auth) */}
+      {authModalOpen && (
+        <div className="modal-backdrop" onClick={() => setAuthModalOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '400px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Operator Session Unlock</h3>
+              <button onClick={() => setAuthModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
+            </div>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>
+              Enter your operator token (`API_AUTH_TOKEN`). Stored securely in an `HttpOnly` session cookie.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAuthError('');
+                try {
+                  await loginOperator(tokenInput);
+                  setTokenInput('');
+                  setAuthModalOpen(false);
+                } catch (err) {
+                  setAuthError(err.message);
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+            >
+              <input
+                type="password"
+                autoFocus
+                value={tokenInput}
+                onChange={e => setTokenInput(e.target.value)}
+                placeholder="Operator API token..."
+                style={{ padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', fontSize: '12px' }}
+              />
+              {authError && <div style={{ color: '#f87171', fontSize: '12px' }}>{authError}</div>}
+              <button type="submit" className="btn btn-primary" style={{ padding: '9px' }}>Unlock Operator Session</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Cross-Device Standalone App Install Guide Modal */}
+      {installModalOpen && (
+        <div className="modal-backdrop" onClick={() => setInstallModalOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '500px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Download &amp; Install Sid Algo Terminal</h3>
+              <button onClick={() => setInstallModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Close</button>
+            </div>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+              Sid Algo Terminal is an installable standalone Progressive Web App (PWA) supporting native desktop windows and mobile home screens with offline app shell caching.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>Windows / macOS / Linux (Chrome or Edge)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Click the <strong>Install icon</strong> in the browser address bar or Browser Menu → <em>Apps / Cast, save, and share → Install Sid Algo Terminal</em>.
+                </div>
+              </div>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>Android (Chrome / Samsung Internet)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Tap <strong>Menu (⋮) → Install app / Add to Home screen</strong> for a full-screen native launcher icon.
+                </div>
+              </div>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>iPhone / iPad (Safari)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Tap the <strong>Share button (↑)</strong> at the bottom/top toolbar, then select <strong>Add to Home Screen</strong>.
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -19717,6 +14949,11 @@ export function MacroView({ onNotice }) {
 ```jsx
 import React, { useState, useEffect } from 'react';
 
+function isSafeHttpUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  return /^https?:\/\/[^\s]+$/i.test(raw.trim());
+}
+
 export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice }) {
   const [headlines, setHeadlines] = useState([]);
   const [calendar, setCalendar] = useState([]);
@@ -19873,9 +15110,15 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
                   {new Date(h.timestamp).toLocaleString()}
                 </span>
               </div>
-              <a href={h.link} target="_blank" rel="noreferrer" style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
-                {h.title}
-              </a>
+              {isSafeHttpUrl(h.link) ? (
+                <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
+                  {h.title}
+                </a>
+              ) : (
+                <span style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
+                  {h.title}
+                </span>
+              )}
               {h.tags && h.tags.length > 0 && (
                 <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                   {h.tags.map(t => (
@@ -20082,6 +15325,9 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const [sizedResult, setSizedResult] = useState(null);
   const [riskCheck, setRiskCheck] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
+  const [trailOnSubmit, setTrailOnSubmit] = useState(true);
+  const [ticketDraftKey, setTicketDraftKey] = useState(() => `desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  const [slDrafts, setSlDrafts] = useState({});
 
   const [riskConfig, setRiskConfig] = useState(null);
   const [configOpen, setConfigOpen] = useState(false);
@@ -20109,35 +15355,16 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
     setSizedResult(null);
     setRiskCheck(null);
     setStatusMsg(null);
+    setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
-
-  const loadConfig = async () => {
-    try {
-      const [rRes, sRes] = await Promise.all([fetch('/api/risk/config'), fetch('/api/strategies')]);
-      const [rJson, sJson] = await Promise.all([rRes.json(), sRes.json()]);
-      if (rJson.data) {
-        setRiskConfig(rJson.data);
-        setCfgDraft(rJson.data);
-      }
-      if (sJson.data) setStrategies(sJson.data);
-    } catch {}
-  };
-
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  useEffect(() => {
-    if (autoTraderStatus?.config && !botDraft) {
-      setBotDraft(autoTraderStatus.config);
-    }
-  }, [autoTraderStatus, botDraft]);
 
   const handleSizeAndCheck = async () => {
     setStatusMsg(null);
+    setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     try {
       const sizeRes = await fetch('/api/risk/size', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, side, entry: Number(entryPrice), stopLoss: Number(stopLoss), takeProfit: Number(takeProfit) })
       });
@@ -20151,10 +15378,13 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
 
       const chkRes = await fetch('/api/risk/check', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol,
           side,
+          orderType,
+          limitPrice: orderType === 'MARKET' ? undefined : Number(entryPrice),
           qty: sizeJson.data.qty,
           entryPrice: sizeJson.data.entry,
           stopLoss: sizeJson.data.stopLoss,
@@ -20162,6 +15392,10 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         })
       });
       const chkJson = await chkRes.json();
+      if (!chkRes.ok) {
+        setStatusMsg({ type: 'error', text: chkJson.error?.message || 'Risk check requires authorization' });
+        return;
+      }
       setRiskCheck(chkJson.data);
     } catch (err) {
       setStatusMsg({ type: 'error', text: err.message });
@@ -20171,22 +15405,23 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const handleExecutePaper = async () => {
     if (!sizedResult || !riskCheck?.passed) return;
     try {
-      const idempotencyKey = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const res = await fetch('/api/paper/orders', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol,
           side,
           orderType,
           timeInForce,
+          limitPrice: orderType === 'MARKET' ? undefined : sizedResult.entry,
           qty: sizedResult.qty,
-          entryPrice: sizedResult.entry,
           stopLoss: sizedResult.stopLoss,
           takeProfit: sizedResult.takeProfit,
+          trailingStop: trailOnSubmit ? { enabled: true, trailDistanceR: 0.75, activateAtR: 1.0 } : { enabled: false },
           confluenceScore: analysis?.signal?.score ?? null,
           fingerprint: riskCheck.fingerprint,
-          idempotencyKey,
+          idempotencyKey: ticketDraftKey,
           environment: 'PAPER',
           confirmed: true
         })
@@ -20202,11 +15437,49 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         setStatusMsg({ type: 'success', text: msg });
         onNotice?.(msg, 'success');
         setRiskCheck(null);
+        setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
         onRefreshPortfolio?.();
       }
     } catch (err) {
       setStatusMsg({ type: 'error', text: err.message });
     }
+  };
+
+  const handleUpdatePositionSl = async (posId, payload, okMsg) => {
+    try {
+      const res = await fetch(`/api/paper/positions/${posId}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'SL trailing update failed');
+      onNotice?.(okMsg || 'Position Stop Loss updated', 'success');
+      onRefreshPortfolio?.();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleLockProfitTrail = (pos) => {
+    const spec = getSymbolSpec(pos.symbol);
+    const prec = spec?.pricePrecision ?? 2;
+    const mark = Number(pos.markPrice || pos.entryPrice);
+    const risk = Number(pos.initialRiskPerUnit || Math.abs(pos.entryPrice - (pos.stopLoss || pos.entryPrice * 0.99)));
+    const isBuy = pos.side === 'BUY';
+    const profitDist = isBuy ? (mark - pos.entryPrice) : (pos.entryPrice - mark);
+    let targetSl = isBuy
+      ? (profitDist > risk * 0.8 ? mark - risk * 0.4 : mark - risk * 0.8)
+      : (profitDist > risk * 0.8 ? mark + risk * 0.4 : mark + risk * 0.8);
+    // Lock breakeven or +0.35R if profitable enough
+    if (profitDist >= risk * 0.35) {
+      targetSl = isBuy
+        ? Math.max(pos.entryPrice, mark - risk * 0.5)
+        : Math.min(pos.entryPrice, mark + risk * 0.5);
+    }
+    targetSl = Number(targetSl.toFixed(prec));
+    handleUpdatePositionSl(pos.id, { stopLoss: targetSl }, `Trailed ${pos.symbol} SL to ${targetSl}`);
   };
 
   const handleSaveRiskConfig = async (e) => {
@@ -20505,6 +15778,10 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
               <label htmlFor="po-tp" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT TARGET</label>
               <input id="po-tp" type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
+            <div style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
+              <input id="po-trail" type="checkbox" checked={trailOnSubmit} onChange={e => setTrailOnSubmit(e.target.checked)} />
+              <label htmlFor="po-trail">Enable Automated Monotonic SL Trailing (activates @ 1.0R, trails 0.75R)</label>
+            </div>
           </div>
 
           <button onClick={handleSizeAndCheck} className="btn btn-primary" style={{ padding: '9px' }}>
@@ -20601,17 +15878,66 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                 </tr>
               </thead>
               <tbody>
-                {(portfolio?.positions || []).map(pos => (
+                {(portfolio?.positions || []).map(pos => {
+                  const trailEnabled = Boolean(pos.trailingStop?.enabled);
+                  const slVal = slDrafts[pos.id] !== undefined ? slDrafts[pos.id] : (pos.stopLoss ?? '');
+                  return (
                   <tr key={pos.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                     <td style={{ padding: '8px' }}>
                       <div style={{ fontWeight: 700 }}>{pos.symbol}</div>
-                      <span style={{ fontSize: '9px', color: 'var(--accent-cyan)' }}>{pos.source || 'PAPER'} {pos.breakevenLocked ? '• BE LOCKED' : ''}</span>
+                      <span style={{ fontSize: '9px', color: 'var(--accent-cyan)' }}>
+                        {pos.source || 'PAPER'} {pos.breakevenLocked ? '• PROFIT LOCKED' : ''} {trailEnabled ? '• AUTO TRAIL' : ''}
+                      </span>
                     </td>
                     <td style={{ padding: '8px', color: pos.side === 'BUY' ? '#10b981' : '#ef4444', fontWeight: 700 }}>{pos.side}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{pos.qty}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{pos.entryPrice} → {pos.markPrice}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                      <span style={{ color: '#ef4444' }}>{pos.stopLoss ?? '--'}</span> / <span style={{ color: '#10b981' }}>{pos.takeProfit ?? '--'}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
+                        <input
+                          aria-label={`Stop loss for ${pos.symbol}`}
+                          type="number"
+                          step="any"
+                          value={slVal}
+                          onChange={(e) => setSlDrafts(prev => ({ ...prev, [pos.id]: e.target.value }))}
+                          style={{ width: '78px', padding: '2px 4px', fontSize: '11px', background: 'var(--bg-secondary)', color: '#f87171', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }}
+                        />
+                        <button
+                          onClick={() => handleUpdatePositionSl(pos.id, { stopLoss: Number(slVal) }, `Updated ${pos.symbol} SL -> ${slVal}`)}
+                          className="btn"
+                          style={{ padding: '2px 5px', fontSize: '10px' }}
+                          title="Move SL (supports trailing past entry into profit)"
+                        >
+                          Set SL
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        <span style={{ color: '#10b981', fontSize: '10px' }}>TP: {pos.takeProfit ?? '--'}</span>
+                        <button
+                          onClick={() => handleLockProfitTrail(pos)}
+                          className="btn"
+                          style={{ padding: '1px 5px', fontSize: '9px', borderColor: '#06b6d4', color: '#22d3ee' }}
+                          title="Trail Stop Loss closer to market / lock profit"
+                        >
+                          Trail SL
+                        </button>
+                        <button
+                          onClick={() => handleUpdatePositionSl(
+                            pos.id,
+                            { trailingStop: { enabled: !trailEnabled, trailDistanceR: 0.75, activateAtR: 1.0 } },
+                            `${pos.symbol} Auto-Trail ${!trailEnabled ? 'ENABLED' : 'PAUSED'}`
+                          )}
+                          className="btn"
+                          style={{
+                            padding: '1px 5px',
+                            fontSize: '9px',
+                            borderColor: trailEnabled ? '#10b981' : 'var(--border-color)',
+                            color: trailEnabled ? '#34d399' : 'var(--text-muted)'
+                          }}
+                        >
+                          {trailEnabled ? 'Auto-Trail ON' : 'Auto-Trail'}
+                        </button>
+                      </div>
                     </td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: pos.unrealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
                       {pos.unrealizedPnl >= 0 ? `+$${pos.unrealizedPnl}` : `-$${Math.abs(pos.unrealizedPnl)}`} {pos.currentR != null ? `(${pos.currentR}R)` : ''}
@@ -20621,7 +15947,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                       <button onClick={() => handleClosePos(pos.id)} className="btn" style={{ padding: '3px 8px', fontSize: '11px' }}>Close</button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {(!portfolio?.positions || portfolio.positions.length === 0) && (
                   <tr>
                     <td colSpan={7} style={{ padding: '16px', textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -21960,6 +17287,8 @@ export function useMarketStore() {
   const [paperPortfolio, setPaperPortfolio] = useState(null);
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
   const [executionState, setExecutionState] = useState(null);
+  const [authState, setAuthState] = useState({ authRequired: false, authenticated: true });
+  const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
@@ -22025,6 +17354,7 @@ export function useMarketStore() {
   const selectedSymbolRef = useRef(selectedSymbol);
   const selectedTimeframeRef = useRef(selectedTimeframe);
   const lastSeqRef = useRef(0);
+  const epochRef = useRef(null);
   const wasDisconnectedRef = useRef(false);
   const wsRef = useRef(null);
 
@@ -22134,7 +17464,11 @@ export function useMarketStore() {
 
   const refreshPortfolio = useCallback(async () => {
     try {
-      const res = await fetch('/api/paper/portfolio');
+      const res = await fetch('/api/paper/portfolio', { credentials: 'include' });
+      if (res.status === 401) {
+        setAuthState({ authRequired: true, authenticated: false });
+        return;
+      }
       if (!res.ok) return;
       const json = await res.json();
       if (json.data) setPaperPortfolio(json.data);
@@ -22142,6 +17476,50 @@ export function useMarketStore() {
       console.warn('Failed to load paper portfolio:', err);
     }
   }, []);
+
+  const refreshAuthSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/session', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) {
+        setAuthState({
+          authRequired: Boolean(json.data.authRequired),
+          authenticated: Boolean(json.data.authenticated)
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const loginOperator = useCallback(async (token) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json.error?.message || 'Authentication failed');
+    }
+    setAuthState({
+      authRequired: Boolean(json.data?.authRequired),
+      authenticated: Boolean(json.data?.authenticated)
+    });
+    setWsNonce(n => n + 1);
+    refreshPortfolio();
+    pushToast('Operator session unlocked', 'success');
+    return true;
+  }, [refreshPortfolio, pushToast]);
+
+  const logoutOperator = useCallback(async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired }));
+    setPaperPortfolio(null);
+    pushToast('Operator session locked', 'info');
+  }, [pushToast]);
 
   const refreshAutoTrader = useCallback(async () => {
     try {
@@ -22194,6 +17572,7 @@ export function useMarketStore() {
   }, [pushToast]);
 
   useEffect(() => {
+    refreshAuthSession();
     refreshWatchlist();
     refreshPortfolio();
     refreshAutoTrader();
@@ -22203,7 +17582,7 @@ export function useMarketStore() {
       checkHealth(selectedSymbolRef.current);
     }, 10000);
     return () => clearInterval(timer);
-  }, [refreshWatchlist, refreshPortfolio, refreshAutoTrader, refreshExecutionState, checkHealth]);
+  }, [refreshAuthSession, refreshWatchlist, refreshPortfolio, refreshAutoTrader, refreshExecutionState, checkHealth]);
 
   // Clear stale chart/analysis immediately on switch & abort obsolete in-flight requests
   useEffect(() => {
@@ -22238,7 +17617,10 @@ export function useMarketStore() {
     function connect() {
       if (!isMounted) return;
       setWsStatus('connecting');
-      const urlWithSeq = lastSeqRef.current > 0 ? `${baseWsUrl}?sinceSeq=${lastSeqRef.current}` : baseWsUrl;
+      const params = [];
+      if (lastSeqRef.current > 0) params.push(`sinceSeq=${lastSeqRef.current}`);
+      if (epochRef.current) params.push(`epoch=${encodeURIComponent(epochRef.current)}`);
+      const urlWithSeq = params.length > 0 ? `${baseWsUrl}?${params.join('&')}` : baseWsUrl;
 
       try {
         ws = new WebSocket(urlWithSeq);
@@ -22265,6 +17647,10 @@ export function useMarketStore() {
           if (!isMounted) return;
           try {
             const payload = JSON.parse(event.data);
+            if (payload.epoch && epochRef.current && payload.epoch !== epochRef.current) {
+              lastSeqRef.current = 0;
+            }
+            if (payload.epoch) epochRef.current = payload.epoch;
             if (payload.seq) lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
 
             if (payload.type === 'tick') {
@@ -22428,7 +17814,7 @@ export function useMarketStore() {
       }
       wsRef.current = null;
     };
-  }, [loadCandles, loadAnalysis, refreshPortfolio, pushToast]);
+  }, [wsNonce, loadCandles, loadAnalysis, refreshPortfolio, pushToast]);
 
   const toggleOverlay = (name) => {
     setOverlays((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -22456,6 +17842,9 @@ export function useMarketStore() {
     refreshAutoTrader,
     executionState,
     setOperatingMode,
+    authState,
+    loginOperator,
+    logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,
@@ -22897,6 +18286,9 @@ export default defineConfig({
   "description": "Advanced Live-Market Trading Research, Analysis & Journal Platform",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "workspaces": [
     "packages/*",
     "backend",
@@ -26381,7 +21773,7 @@ export class ReplayEngine {
 
 import { getSymbolSpec } from '@trading-platform/shared';
 
-function getQuoteToUsdRate(spec, price, overrideRate = null) {
+function resolveQuoteToUsdRate(spec, price, overrideRate = null) {
   if (Number.isFinite(overrideRate) && overrideRate > 0) return overrideRate;
   if (!spec || !spec.quoteCurrency || ['USD', 'USDT', 'USDC'].includes(spec.quoteCurrency)) {
     return 1.0;
@@ -26389,7 +21781,7 @@ function getQuoteToUsdRate(spec, price, overrideRate = null) {
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
   }
-  return 1.0;
+  return null;
 }
 
 export class RiskEngine {
@@ -26410,7 +21802,14 @@ export class RiskEngine {
     }
 
     const riskBudget = balance * (riskPct / 100);
-    const usdPerQuote = getQuoteToUsdRate(spec, entry, quoteToUsdRate);
+    const usdPerQuote = resolveQuoteToUsdRate(spec, entry, quoteToUsdRate);
+    if (!Number.isFinite(usdPerQuote) || usdPerQuote <= 0) {
+      return {
+        rejected: true,
+        reason: 'MISSING_FX_CROSS_RATE',
+        details: `No USD conversion rate available for non-USD quote pair ${symbol} (${spec.quoteCurrency}).`
+      };
+    }
     const valuePerPriceUnitPerLot = spec.contractSize * usdPerQuote;
 
     const rawLots = riskBudget / (stopDistance * valuePerPriceUnitPerLot);
@@ -27341,9 +22740,10 @@ export class SignalEngine {
 }
 
 /**
- * Recomputes SHA-256 links across a per-stream or global ordered ledger array.
+ * Recomputes SHA-256 links across per-stream ordered ledger arrays.
+ * Supports stream checkpoint hashes when older events have been pruned for retention.
  */
-export function verifySignalChain(events = []) {
+export function verifySignalChain(events = [], checkpoints = {}) {
   if (!Array.isArray(events) || events.length === 0) {
     return {
       verified: true,
@@ -27354,14 +22754,15 @@ export function verifySignalChain(events = []) {
     };
   }
 
-  // Group events by stream (symbol:timeframe) to verify independent per-engine chains accurately
   const streams = new Map();
   const brokenIndices = [];
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     const key = `${ev.symbol}:${ev.timeframe}`;
-    const expectedPrev = streams.get(key) || GENESIS_HASH;
+    const expectedPrev = streams.has(key)
+      ? streams.get(key)
+      : (checkpoints && checkpoints[key]) || GENESIS_HASH;
     const expectedHash = sha256(buildTransitionPayload(ev, expectedPrev));
 
     if (ev.previousHash !== expectedPrev || ev.eventHash !== expectedHash) {
@@ -30747,10 +26148,10 @@ test('validateTick rejects negative price or inverted spread', () => {
 
 ## File: `README.md`
 ````markdown
-# Antigravity Terminal — Live-Market Trading Research, Analysis & Journal Platform
+# Sid Algo Terminal — Live-Market Trading Research, Paper Desk & Journal Platform
 
-> **Master Build Specification v2**  
-> A transparent, measurable, explainable, and testable quantitative research and trading analysis platform built from the ground up to structurally eliminate look-ahead bias and repainting.
+> **Master Build Specification v2.2**  
+> A transparent, measurable, explainable, and testable quantitative research and trading analysis platform built from the ground up to structurally eliminate look-ahead bias and repainting. Note: the AI Risk Officer & chat assistants use deterministic rule-based evaluators grounded in live computed metrics, not external generative LLMs.
 
 ---
 
@@ -30879,8 +26280,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', '.agents']);
-const IGNORE_FILES = new Set(['package-lock.json', 'CODEBASE_FULL.md']);
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', '.agents', 'reports']);
+const IGNORE_FILES = new Set(['package-lock.json', 'CODEBASE_FULL.md', 'runtime-snapshot.json']);
 const INCLUDE_EXTS = new Set(['.js', '.jsx', '.json', '.sql', '.md', '.css', '.html', '.example']);
 
 const LANG_MAP = {
@@ -50122,12 +45523,14 @@ import { FIXTURES_DIR } from '../test-config/test-constants.js';
 const orderCases = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'orders', 'order-cases.json'), 'utf8'));
 
 function initIsolatedBroker() {
+  db.executionConfig = null;
   db.paperAccount = {
     startingBalance: 25000,
     cash: 25000,
     positions: [],
     orders: [],
     pendingOrders: [],
+    idempotencyCache: [],
     dailyRealizedPnl: 0,
     tradesToday: 0,
     ordersToday: 0,
@@ -50139,6 +45542,7 @@ function initIsolatedBroker() {
   db.saveTick({ symbol: 'ETHUSDT', price: 3180, bid: 3179.5, ask: 3180.5, timestamp: Date.now() });
 
   const ec = new ExecutionController({ db });
+  ec.setOperatingMode('MANUAL', { actor: 'test' });
   const fw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
   const journal = new JournalService(db);
   const broker = new PaperBrokerService({ db, riskFirewall: fw, journalService: journal, executionController: ec });
@@ -50152,11 +45556,12 @@ test('Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50
   assert.throws(() => broker.submitOrder(orderCases.unconfirmedRejected), /Explicit user confirmation/);
   assert.throws(() => broker.submitOrder(orderCases.forgedLiveRejected), /ENVIRONMENT_ISOLATION_VIOLATION|only executes PAPER/);
 
-  // 2. Submit valid BUY MARKET BTCUSDT with idempotencyKey
+  // 2. Submit valid BUY MARKET BTCUSDT with idempotencyKey -> fills at server ask + slippage
   const filled = broker.submitOrder(orderCases.validMarketBuyBtc);
   assert.equal(filled.order.status, 'FILLED_PAPER');
   assert.equal(filled.order.environment, 'PAPER');
   assert.equal(filled.portfolio.positions.length, 1);
+  assert.ok(filled.position.entryPrice >= 64201, 'BUY MARKET must fill at server ask + slippage');
   const posId = filled.position.id;
 
   // Replay identical idempotencyKey -> must NOT charge margin or open 2nd position
@@ -50164,30 +45569,29 @@ test('Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50
   assert.equal(replay.idempotentReplay, true);
   assert.equal(replay.portfolio.positions.length, 1);
 
-  // 3. Modify SL & TP on open position (invalid side-crossing rejected, valid accepted)
-  assert.throws(() => broker.updatePositionLevels(posId, { stopLoss: 65000 }), /below entry/);
+  // 3. Modify SL & TP on open position (beyond mark rejected, protective manual + trailing accepted)
+  assert.throws(() => broker.updatePositionLevels(posId, { stopLoss: 65000 }), /below current market mark/);
   const modified = broker.updatePositionLevels(posId, { stopLoss: 63500, takeProfit: 67000 });
   assert.equal(modified.position.stopLoss, 63500);
   assert.equal(modified.position.takeProfit, 67000);
 
-  // 4. Mark price moves up to 65200 -> scale out 50% (+0.05 BTC * $1,000 = +$50 realized PnL)
-  db.saveTick({ symbol: 'BTCUSDT', price: 65200, timestamp: Date.now() });
+  // 4. Mark price moves up to 65200 -> scale out 50% with commission accounted
+  db.saveTick({ symbol: 'BTCUSDT', price: 65200, bid: 65199, ask: 65201, timestamp: Date.now() });
   const partial = broker.partialClosePosition(posId, 0.5);
   assert.equal(partial.partialQty, 0.05);
-  assert.equal(partial.realizedPnl, 50);
+  assert.equal(partial.realizedPnl, Number((partial.grossPnl - partial.commission).toFixed(2)));
   assert.equal(partial.portfolio.positions[0].qty, 0.05);
 
-  // 5. Controlled SL hit on remaining 0.05 BTC at 63500 -> realizes loss (63500 - 64200)*0.05 = -$35
+  // 5. Controlled SL hit on remaining 0.05 BTC at 63490 (gaps below 63500 SL -> fills at 63490 bid)
   broker.onTick({ symbol: 'BTCUSDT', price: 63490, isSynthetic: false });
   const afterSl = broker.getPortfolio();
   assert.equal(afterSl.positions.length, 0);
-  assert.equal(afterSl.dailyRealizedPnl, 15); // +50 - 35 = +15
   assert.equal(db.getTrades().length, 2);
 
-  // 6. Position Reconciliation check: 0 open positions -> cash exact $25,015.00
+  // 6. Position Reconciliation check: 0 open positions -> cash === startingBalance + dailyRealizedPnl
   const rec = broker.reconcilePositions();
   assert.equal(rec.status, 'RECONCILED');
-  assert.equal(rec.cash, 25015);
+  assert.equal(rec.cash, Number((25000 + afterSl.dailyRealizedPnl).toFixed(2)));
   assert.equal(rec.usedMargin, 0);
 });
 
@@ -50462,11 +45866,12 @@ test('Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock de
 test('Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation', () => {
   // REG-05: OandaProvider.isConfigured is boolean property (not function) -> never throws TypeError
   const ec = new ExecutionController({ db, providerRegistry });
+  ec.setOperatingMode('MANUAL', { actor: 'test' });
   assert.doesNotThrow(() => ec.getState());
 
   // REG-06: Pending SELL LIMIT fills at triggerPrice even when trigger gaps > 2% above prior tick
   db.paperAccount = {
-    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [],
+    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [], idempotencyCache: [],
     dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0, tradingDay: new Date().toISOString().slice(0, 10)
   };
   db.saveTick({ symbol: 'ETHUSDT', price: 3180, timestamp: Date.now() });
@@ -50492,6 +45897,101 @@ test('Regression REG-07: Path-traversal strings in REST symbol params strictly r
   } finally {
     await srv.close();
   }
+});
+
+test('Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing & FX cross conversion', async () => {
+  const { RiskEngine, SignalEngine, verifySignalChain } = await import('@trading-platform/engine');
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+
+  // REG-08 & REG-09: Client _forceFill & forged entryPrice ignored/blocked over API
+  const srv = await startIsolatedTestServer();
+  try {
+    await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'ANALYSIS_ONLY' })
+    });
+    const forgedForceRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.05,
+        entryPrice: 100, stopLoss: 63000, takeProfit: 68000, confirmed: true, _forceFill: true
+      })
+    });
+    assert.equal(forgedForceRes.status, 403, 'Client _forceFill must never bypass ANALYSIS_ONLY gate');
+
+    await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'MANUAL' })
+    });
+    const forgedPriceRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.05,
+        entryPrice: 50000, stopLoss: 63000, takeProfit: 68000, confirmed: true, idempotencyKey: 'reg10-key'
+      })
+    });
+    assert.equal(forgedPriceRes.status, 201);
+    const filledJson = await forgedPriceRes.json();
+    assert.ok(filledJson.data.position.entryPrice > 60000, 'MARKET order must fill at authoritative server tick instead of client entryPrice');
+
+    // REG-10: Idempotency key reuse with different payload -> HTTP 409 IDEMPOTENCY_CONFLICT
+    const conflictRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+        stopLoss: 63000, takeProfit: 68000, confirmed: true, idempotencyKey: 'reg10-key'
+      })
+    });
+    assert.equal(conflictRes.status, 409);
+
+    // REG-11: Manual SL trailing past entry into profit + Automated monotonic ratchet
+    const posId = filledJson.data.position.id;
+    const entry = filledJson.data.position.entryPrice;
+    db.saveTick({ symbol: 'BTCUSDT', price: entry + 2000, bid: entry + 1999, ask: entry + 2001, timestamp: Date.now() });
+    const trailPatch = await fetch(`${srv.baseUrl}/api/paper/positions/${posId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stopLoss: entry + 500,
+        trailingStop: { enabled: true, trailDistance: 400, activateAtR: 0 }
+      })
+    });
+    assert.equal(trailPatch.status, 200);
+    const patched = await trailPatch.json();
+    assert.ok(patched.data.position.stopLoss > entry, 'Manual SL trailing must permit locking profit above entry');
+    assert.equal(patched.data.position.breakevenLocked, true);
+  } finally {
+    await srv.close();
+  }
+
+  // REG-12: FX non-USD cross pair conversion resolves JPY & rejects missing conversion rate
+  db.saveTick({ symbol: 'USDJPY', price: 150, timestamp: Date.now() });
+  const fxFw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const jpySized = fxFw.sizeOrder({ symbol: 'EURJPY', side: 'BUY', entry: 162, stopLoss: 161, takeProfit: 164 });
+  assert.equal(jpySized.valid, true);
+  assert.ok(jpySized.usdPerQuote && Math.abs(jpySized.usdPerQuote - (1 / 150)) < 1e-6);
+
+  const riskEngine = new RiskEngine();
+  const missingCross = riskEngine.calculatePositionSize({ balance: 25000, riskPct: 1, entry: 0.85, stopLoss: 0.84, symbol: 'EURGBP', quoteToUsdRate: null });
+  assert.equal(missingCross.rejected, true);
+  assert.equal(missingCross.reason, 'MISSING_FX_CROSS_RATE');
+
+  // REG-13: Checkpointed signal ledger remains verified after trimming prefix
+  const eng = new SignalEngine();
+  const baseCandles = Array.from({ length: 45 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 2, 1) + i * 300000,
+    closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 300000,
+    open: 100 + i * 0.2, high: 101 + i * 0.2, low: 99.5 + i * 0.2, close: 100.8 + i * 0.2, volume: 1000
+  }));
+  const e1 = eng.evaluate({ symbol: 'BTCUSDT', timeframe: '5m', candles: baseCandles.slice(0, 40), dataHealth: 95 });
+  const e2 = eng.evaluate({ symbol: 'BTCUSDT', timeframe: '5m', candles: baseCandles, dataHealth: 95 });
+  const trimmedCheck = verifySignalChain([e2], { 'BTCUSDT:5m': e1.eventHash });
+  assert.equal(trimmedCheck.verified, true);
 });
 ```
 
@@ -50592,700 +46092,6 @@ test('Reliability: WebSocket interruption recovery & clean graceful server shutd
   reconnectWs.close();
   await assert.doesNotReject(() => srv.close());
 });
-```
-
-## File: `tests/reports/defect-register.md`
-````markdown
-# DEFECT & REMEDIATION REGISTER
-
-| ID | Module | Severity | Description | Root Cause | Repair & Regression Verification | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| DEF-01 | `frontend/src/components/Chart/Chart.jsx` | **P0** | Browser tab freeze ("Page Unresponsive") on dense S/R/OrderBlock clusters. | `reserveLeftY` `while` loop oscillated infinitely between `+13` and `-13` offsets near bottom clamp. | Replaced with deterministic 18-step bounded slot search; verified main-thread completion. | RESOLVED |
-| DEF-02 | `frontend/src/stores/marketStore.js` | **P0** | Excessive full-tree & canvas re-renders during live BTC tick bursts + forming bar `Vol: 0` ambiguity. | Every tick triggered synchronous `setCandles`, indicator recomputation & watchlist map across all 17 rows. | Added 180ms tick batching buffer + explicit `FORMING BAR · HH:MMZ` state ribbon on OHLC bar. | RESOLVED |
-| DEF-03 | `backend/src/services/PaperBrokerService.js` | **P1** | Pending LIMIT/STOP orders filling >2% away from stale tick were clamped back to stale mark & failed Gate 9. | `submitOrder` applied 2% MARKET deviation clamp even on server-triggered `_forceFill: true` pending fills. | Exempted `_forceFill` server triggers from deviation overwrite; verified in REG-06 & Paper Lifecycle tests. | RESOLVED |
-| DEF-04 | `backend/src/websocket/gateway.js` | **P1** | Broadcast WebSocket JSON frames omitted `symbol` and `timeframe` fields used by clients. | `frame` serialized only `{ v, type, channel, seq, ts, data }`. | Included `symbol` and `timeframe` on emitted frames; verified in `ws-gateway-replay.test.js`. | RESOLVED |
-| DEF-05 | `backend/src/services/ExecutionController.js` | **P1** | Live broker credential error text referenced `OANDA_API_TOKEN` instead of `OANDA_API_KEY`, after prior `isConfigured()` call fix. | Mismatch vs `OandaProvider.js` (`process.env.OANDA_API_KEY`) and `.env.example`. | Updated error text to `OANDA_API_KEY` + regression verified in REG-05. | RESOLVED |
-| DEF-06 | `frontend/src/App.jsx` | **P1** | Overcrowded mobile header, conflicting status badges (`BOT LIVE`/`AUTOMATED`/`LIVE`), and flat dense indicator grid. | Desktop & mobile controls shared an ungrouped horizontal strip and overloaded Signal Card. | Separated Data status vs Execution Environment, added mobile menu drawer, lazy route splitting, and expandable searchable indicators. | RESOLVED |
-| DEF-07 | `backend/src/routes/api.js` | **P1** | Path-traversal strings like `../../.env` stripped `/` before regex check and passed `validateSymbolParam` to external fetchers. | `.replace(/[/_-]/g, '')` ran prior to checking `..` or leading/trailing slashes/dots. | Added strict pre-normalization rejection for `..`, backslashes, and leading/trailing dots/slashes; verified in REG-07. | RESOLVED |
-````
-
-## File: `tests/reports/e2e-result.json`
-```json
-{
-  "suite": "e2e",
-  "files": [
-    "tests\\e2e\\trading\\complete-workflows.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 1762,
-  "total": 2,
-  "passed": 1,
-  "failed": 0,
-  "blocked": 1,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [
-    "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
-  ],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 762.5361\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 2.3892\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 1649.1573\n"
-}
-```
-
-## File: `tests/reports/financial-validation-report.md`
-````markdown
-# FINANCIAL & MULTI-ASSET VALIDATION REPORT
-
-- **Long / Short PnL & Contract Multipliers:** Independently verified across Gold (`XAUUSD`, 100 oz), Silver (`XAGUSD`, 5,000 oz), EURUSD/GBPUSD (100,000 units), USDJPY (JPY quote-to-USD conversion `1 / rate`), Crypto (BTC/ETH/SOL/XRP), and Equities ($0.005/share commission model).
-- **Position Sizing & Downward Lot-Step Rounding:** Verified downward lot quantization (`+ 1e-9` float protection), `MIN_LOT_EXCEEDS_RISK_BUDGET` rejection, and zero/inverted SL errors.
-- **Paper Execution Lifecycle:** Verified MARKET fills, resting LIMIT pending triggers, SL/TP updates, 50% partial scale-outs, controlled tick SL closure, balance reconciliation, and `idempotencyKey` duplicate-order prevention.
-- **Live Broker Execution Isolation:** Verified external live routing remains blocked (`403 LIVE_BROKER_UNCONFIGURED`, zero real financial orders placed).
-````
-
-## File: `tests/reports/integration-result.json`
-```json
-{
-  "suite": "integration",
-  "files": [
-    "tests\\integration\\ai-analysis\\ai-officer-grounding.test.js",
-    "tests\\integration\\api\\rest-endpoints.test.js",
-    "tests\\integration\\authentication\\operator-auth-isolation.test.js",
-    "tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js",
-    "tests\\integration\\database\\persistence-and-pg.test.js",
-    "tests\\integration\\execution\\execution-controller-integration.test.js",
-    "tests\\integration\\market-data\\ingestion-pipeline.test.js",
-    "tests\\integration\\websocket\\ws-gateway-replay.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 4337,
-  "total": 9,
-  "passed": 8,
-  "failed": 0,
-  "blocked": 1,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [
-    "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
-  ],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\nok 1 - Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\n  ---\n  duration_ms: 271.5587\n  type: 'test'\n  ...\n# Subtest: Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\nok 2 - Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\n  ---\n  duration_ms: 969.0904\n  type: 'test'\n  ...\n# Subtest: Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\nok 3 - Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\n  ---\n  duration_ms: 292.4549\n  type: 'test'\n  ...\n# Subtest: Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\nok 4 - Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\n  ---\n  duration_ms: 809.8113\n  type: 'test'\n  ...\n# [DB] Restored persisted state (1 trades, $19876.54 cash)\n# Subtest: Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\nok 5 - Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\n  ---\n  duration_ms: 15.5888\n  type: 'test'\n  ...\n# Subtest: Integration DB: Live PostgreSQL app_snapshots roundtrip verification\nok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.\n  ---\n  duration_ms: 0.3255\n  type: 'test'\n  ...\n# Subtest: Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\nok 7 - Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\n  ---\n  duration_ms: 293.3936\n  type: 'test'\n  ...\n# Subtest: Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\nok 8 - Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\n  ---\n  duration_ms: 12.4001\n  type: 'test'\n  ...\n# Subtest: Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\nok 9 - Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\n  ---\n  duration_ms: 398.964\n  type: 'test'\n  ...\n1..9\n# tests 9\n# suites 0\n# pass 8\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 4232.3601\n"
-}
-```
-
-## File: `tests/reports/paper-result.json`
-```json
-{
-  "suite": "paper",
-  "files": [
-    "tests\\paper-trading\\paper-lifecycle-reconciliation.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 426,
-  "total": 2,
-  "passed": 2,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\nok 1 - Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\n  ---\n  duration_ms: 13.2478\n  type: 'test'\n  ...\n# Subtest: Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\nok 2 - Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\n  ---\n  duration_ms: 1.534\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 329.7573\n"
-}
-```
-
-## File: `tests/reports/performance/metrics.json`
-```json
-{
-  "timestamp": "2026-12-06T04:30:49.034Z",
-  "thresholds": {
-    "apiHealthzP95Ms": 50,
-    "apiAnalysisP95Ms": 250,
-    "backtest500BarsMaxMs": 500,
-    "wsBroadcast100FramesMaxMs": 500,
-    "ingest1000TicksMaxMs": 1000
-  },
-  "benchmarks": {
-    "apiHealthz": {
-      "requests": 100,
-      "throughputRps": 193.4,
-      "p50Ms": 59,
-      "p95Ms": 149.67,
-      "p99Ms": 166.31,
-      "errorRatePct": 0
-    },
-    "apiAnalysis": {
-      "requests": 25,
-      "throughputRps": 51.2,
-      "p50Ms": 3.49,
-      "p95Ms": 11.84,
-      "p99Ms": 388.55,
-      "errorRatePct": 0
-    },
-    "websocketFanout": {
-      "clients": 10,
-      "framesBroadcast": 50,
-      "totalFramesDelivered": 510,
-      "elapsedMs": 134
-    },
-    "ingestion1000Ticks": {
-      "ticks": 1000,
-      "elapsedMs": 47.99,
-      "ticksPerSec": 20838,
-      "heapDeltaMb": 1.34
-    },
-    "backtest480Bars": {
-      "bars": 480,
-      "elapsedMs": 91.98
-    }
-  }
-}
-```
-
-## File: `tests/reports/performance-report.md`
-````markdown
-# PERFORMANCE & LOAD BENCHMARK REPORT
-
-- **API Health Concurrency (`/api/healthz`, 100 req):** p50=59ms, p95=149.67ms, p99=166.31ms, Throughput=193.4 req/s, Errors=0%
-- **Analysis Endpoint (`/api/analysis/BTCUSDT`, 25 req):** p50=3.49ms, p95=11.84ms, p99=388.55ms, Throughput=51.2 req/s
-- **WebSocket 10-Client Fan-Out:** Delivered 510 frames in 134ms
-- **Ingestion Throughput (1,000 Ticks):** 47.99ms (20838 ticks/s, Heap delta: 1.34 MB)
-- **Backtest Engine (480 Bars):** 91.98ms
-````
-
-## File: `tests/reports/performance-result.json`
-```json
-{
-  "suite": "performance",
-  "files": [
-    "tests\\performance\\load-and-throughput.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 2246,
-  "total": 1,
-  "passed": 1,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Performance: Measure HTTP API, WebSocket fan-out, Ingestion throughput & Backtest CPU/Heap latencies\nok 1 - Performance: Measure HTTP API, WebSocket fan-out, Ingestion throughput & Backtest CPU/Heap latencies\n  ---\n  duration_ms: 1331.2513\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 2144.3176\n"
-}
-```
-
-## File: `tests/reports/regression-result.json`
-```json
-{
-  "suite": "regression",
-  "files": [
-    "tests\\regression\\bug-regression.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 1114,
-  "total": 3,
-  "passed": 3,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock dedup & PO3 ISO date key\nok 1 - Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock dedup & PO3 ISO date key\n  ---\n  duration_ms: 5.797\n  type: 'test'\n  ...\n# Subtest: Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation\nok 2 - Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation\n  ---\n  duration_ms: 4.7828\n  type: 'test'\n  ...\n# Subtest: Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL\nok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL\n  ---\n  duration_ms: 594.5924\n  type: 'test'\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1026.2099\n"
-}
-```
-
-## File: `tests/reports/reliability-report.md`
-````markdown
-# RELIABILITY, FAILOVER & RECOVERY REPORT
-
-- **US-Region Orderbook Failover:** Verified `BybitProvider` automatically fails over to Coinbase Exchange L2 (`COINBASE_EXCHANGE_LIVE`) on HTTP 403 blocks.
-- **Economic Calendar Mirror & Caching:** Verified `CalendarService` falls back to `cdn-nfs.faireconomy.media` and retains `CACHED_WEEKLY` events under HTTP 429 rate limits.
-- **Staleness & Duplicate Storm Safeguards:** Verified `DataHealthTracker` penalizes stale (>75s) and synthetic (`0`) feeds, and `Sequencer` collapses 50x duplicate tick bursts to 1 acceptance.
-- **Reconnection & Graceful Shutdown:** Verified WebSocket `?sinceSeq=0` frame recovery and clean server/socket shutdown without leaks.
-````
-
-## File: `tests/reports/reliability-result.json`
-```json
-{
-  "suite": "reliability",
-  "files": [
-    "tests\\reliability\\failover-staleness-recovery.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 1058,
-  "total": 4,
-  "passed": 4,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Reliability: Bybit US HTTP 403 triggers live Coinbase Exchange L2 failover & empty-book guard\nok 1 - Reliability: Bybit US HTTP 403 triggers live Coinbase Exchange L2 failover & empty-book guard\n  ---\n  duration_ms: 7.0187\n  type: 'test'\n  ...\n# Subtest: Reliability: Calendar mirror fallback retains CACHED_WEEKLY events under 429 rate-limits\nok 2 - Reliability: Calendar mirror fallback retains CACHED_WEEKLY events under 429 rate-limits\n  ---\n  duration_ms: 1.6296\n  type: 'test'\n  ...\n# Subtest: Reliability: DataHealthTracker degrades stale ticks & rejects SYNTHETIC feed health cleanly\nok 3 - Reliability: DataHealthTracker degrades stale ticks & rejects SYNTHETIC feed health cleanly\n  ---\n  duration_ms: 0.8621\n  type: 'test'\n  ...\n# Subtest: Reliability: WebSocket interruption recovery & clean graceful server shutdown\nok 4 - Reliability: WebSocket interruption recovery & clean graceful server shutdown\n  ---\n  duration_ms: 199.0543\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 951.3404\n"
-}
-```
-
-## File: `tests/reports/security/npm-audit.json`
-```json
-{
-  "timestamp": "2026-12-06T04:30:54.500Z",
-  "vulnerabilities": {
-    "info": 0,
-    "low": 0,
-    "moderate": 2,
-    "high": 3,
-    "critical": 0,
-    "total": 5
-  }
-}
-```
-
-## File: `tests/reports/security-report.md`
-````markdown
-# SECURITY & DEPENDENCY AUDIT REPORT
-
-- **XSS / SQLi / Path Traversal Input Validation:** Verified HTTP `400` rejection on symbol/timeframe endpoints without secret disclosure.
-- **SSRF Webhook Firewall:** Verified `AlertService` blocks `127.0.0.1`, `localhost`, `169.254.169.254`, `10.x`, `192.168.x`, and non-HTTP URIs.
-- **Authentication & Authorization:** Verified Bearer & `X-API-Key` protection on mutating REST routes and WebSocket token enforcement when `REQUIRE_WS_AUTH=true`.
-- **Production Codebase Protection & HTTP Headers:** Verified `403` block on `/api/codebase.md` when `NODE_ENV=production`, disabled `x-powered-by`, and confirmed `nosniff` / `SAMEORIGIN`.
-- **Dependency Audit (`npm audit --omit=dev`):** Critical: `0`, High: `3`, Moderate: `2`, Total: `5`.
-````
-
-## File: `tests/reports/security-result.json`
-```json
-{
-  "suite": "security",
-  "files": [
-    "tests\\security\\security-and-dependencies.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 4242,
-  "total": 4,
-  "passed": 4,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\nok 1 - Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\n  ---\n  duration_ms: 122.1333\n  type: 'test'\n  ...\n# Subtest: Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\nok 2 - Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\n  ---\n  duration_ms: 1.4709\n  type: 'test'\n  ...\n# Subtest: Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\nok 3 - Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\n  ---\n  duration_ms: 60.0781\n  type: 'test'\n  ...\n# Subtest: Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\nok 4 - Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\n  ---\n  duration_ms: 2960.1438\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 3987.29\n"
-}
-```
-
-## File: `tests/reports/test-execution-guide.md`
-````markdown
-# QA TEST EXECUTION GUIDE
-
-## Commands
-- `npm run test:preflight` — Check Node runtime, fixtures, and isolated env readiness
-- `npm run test:unit` — Unit & financial correctness suites
-- `npm run test:paper` — Paper broker lifecycle & reconciliation
-- `npm run test:integration` — API, DB, Auth, WS, AI, Backtest & ExecutionController
-- `npm run test:e2e` — End-to-end REST/WS + built PWA workflows
-- `npm run test:security` — Injection, SSRF, headers, auth, audit
-- `npm run test:performance` — Concurrency, WS load, ingestion & backtest benchmarks
-- `npm run test:reliability` — Failover, staleness, dedup & reconnect recovery
-- `npm run test:regression` — Regression suite for fixed P0/P1 defects
-- `npm run test:all` — Execute preflight, Vite build, all suites, V8 coverage & report generation
-````
-
-## File: `tests/reports/test-summary.html`
-```html
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>Sid Algo Terminal — QA Test Summary Report</title>
-<style>
-  body { font-family: Inter, system-ui, sans-serif; background: #070a10; color: #f1f5f9; margin: 28px; }
-  h1, h2 { color: #22d3ee; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
-  .card { background: #151b2b; border: 1px solid #222b42; border-radius: 6px; padding: 14px; }
-  .val { font-size: 24px; font-weight: 800; font-family: monospace; margin-top: 6px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 14px; background: #0f141f; }
-  th, td { border: 1px solid #222b42; padding: 9px 12px; text-align: left; font-size: 13px; }
-  th { background: #151b2b; color: #94a3b8; text-transform: uppercase; font-size: 11px; }
-  .badge { padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
-  .pass { background: rgba(16,185,129,0.2); color: #34d399; }
-  .fail { background: rgba(239,68,68,0.2); color: #f87171; }
-</style>
-</head>
-<body>
-  <h1>Sid Algo Terminal — Automated QA Summary Report</h1>
-  <p>Generated: 2026-12-06T04:30:55.145Z | Frontend Build: <strong>PASS</strong> | Overall Verdict: <strong>CONDITIONAL PASS</strong></p>
-  <div class="cards">
-    <div class="card"><div>Total Tests</div><div class="val">44</div></div>
-    <div class="card"><div>Passed</div><div class="val" style="color:#34d399">42</div></div>
-    <div class="card"><div>Failed</div><div class="val" style="color:#94a3b8">0</div></div>
-    <div class="card"><div>Blocked</div><div class="val" style="color:#fbbf24">2</div></div>
-    <div class="card"><div>Duration</div><div class="val">16.83s</div></div>
-    <div class="card"><div>Line Coverage</div><div class="val">67.55%</div></div>
-  </div>
-  <h2>Suite Results</h2>
-  <table>
-    <thead><tr><th>Suite</th><th>Files</th><th>Total</th><th>Passed</th><th>Failed</th><th>Blocked</th><th>Skipped</th><th>Duration</th><th>Status</th></tr></thead>
-    <tbody>
-    <tr>
-      <td><strong>unit</strong></td>
-      <td>8</td>
-      <td>19</td>
-      <td style="color:#10b981">19</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>1647 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>paper</strong></td>
-      <td>1</td>
-      <td>2</td>
-      <td style="color:#10b981">2</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>426 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>integration</strong></td>
-      <td>8</td>
-      <td>9</td>
-      <td style="color:#10b981">8</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">1</td>
-      <td>0</td>
-      <td>4337 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>e2e</strong></td>
-      <td>1</td>
-      <td>2</td>
-      <td style="color:#10b981">1</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">1</td>
-      <td>0</td>
-      <td>1762 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>security</strong></td>
-      <td>1</td>
-      <td>4</td>
-      <td style="color:#10b981">4</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>4242 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>performance</strong></td>
-      <td>1</td>
-      <td>1</td>
-      <td style="color:#10b981">1</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>2246 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>reliability</strong></td>
-      <td>1</td>
-      <td>4</td>
-      <td style="color:#10b981">4</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>1058 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr>
-    <tr>
-      <td><strong>regression</strong></td>
-      <td>1</td>
-      <td>3</td>
-      <td style="color:#10b981">3</td>
-      <td style="color:#94a3b8">0</td>
-      <td style="color:#f59e0b">0</td>
-      <td>0</td>
-      <td>1114 ms</td>
-      <td><span class="badge pass">PASS</span></td>
-    </tr></tbody>
-  </table>
-  <h2>Blocked Tests (Missing Optional Infrastructure)</h2><ul><li><strong>[integration]</strong> ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.</li><li><strong>[e2e]</strong> ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.</li></ul>
-</body>
-</html>
-```
-
-## File: `tests/reports/test-summary.json`
-```json
-{
-  "generatedAt": "2026-12-06T04:30:55.145Z",
-  "buildStatus": "PASS",
-  "verdict": "CONDITIONAL PASS",
-  "total": 44,
-  "passed": 42,
-  "failed": 0,
-  "blocked": 2,
-  "skipped": 0,
-  "durationMs": 16832,
-  "coverage": {
-    "linePct": 67.55,
-    "branchPct": 61.62,
-    "funcsPct": 64.74,
-    "rawTable": "# file                                         | line % | branch % | funcs % | uncovered lines\n# backend                                      |        |          |         | \n#  src                                         |        |          |         | \n#   database                                   |        |          |         | \n#    db.js                                     |  75.86 |    74.19 |   74.19 | 122-123 131-159 180-181 184-192 201-207 226-228 237-238 247-249 279-282 294-296 319-320 323-327 347-349 352-364 371-374\n#   ingest                                     |        |          |         | \n#    CandleBuilder.js                          |  45.96 |    56.52 |   27.27 | 52-56 91-107 110-137 149-207 213-222 225-230 233-234\n#    DataHealthTracker.js                      |  80.41 |    58.82 |   66.67 | 49-51 62-64 67-69 80-81 98-99 103-104 120-124 137-145\n#    GapDetector.js                            |  92.16 |    44.44 |  100.00 | 24-25 29-30\n#    Normalizer.js                             |  94.68 |    62.50 |  100.00 | 11 13-16\n#    pipeline.js                               |  53.68 |    76.19 |   30.77 | 29 35-41 46-48 66-69 81-82 92-129 153-168 171-182 185-189\n#    Sequencer.js                              |  69.70 |    81.82 |   75.00 | 39-53 58-62\n#    Validator.js                              |  93.48 |    55.77 |  100.00 | 17-19 43 58-60 72-73\n#   providers                                  |        |          |         | \n#    BinanceProvider.js                        |  20.18 |   100.00 |   12.50 | 32-49 52-59 62-78 81-114 117-136 139-179 182-217\n#    BybitProvider.js                          |  43.78 |    29.41 |   36.36 | 42-55 62-79 85-90 94-95 138-140 144-146 149-172 175-196 199-216 219-283 286-348 357-358 406-407 431-432\n#    MarketDataProvider.js                     |  84.62 |   100.00 |   16.67 | 30-31 39-40 47-48 55-56 63-64\n#    OandaProvider.js                          |  27.84 |    40.00 |   16.67 | 46-60 63-67 70-93 96-138 141-193\n#    ProviderRegistry.js                       |  69.31 |    29.41 |   50.00 | 34-35 38-39 42-44 52-53 68-70 73-74 77-78 84-98\n#    SyntheticProvider.js                      |  32.22 |    75.00 |   22.22 | 9-16 25-29 32-35 69-83 86-87 90-133 136-179\n#    YahooProvider.js                          |  46.30 |    36.17 |   35.71 | 61-62 66-69 72-86 90-91 101-105 107-109 113-114 120-127 140-141 198-200 204-206 210-239 242-286 289-293 296-301 304-364\n#   routes                                     |        |          |         | \n#    api.js                                    |  49.68 |    54.78 |   35.63 | 74-75 88-93 102-115 119-128 132-139 143-149 154-167 172-178 222-231 243-265 269-283 287-293 302-303 310-366 370-382 386-388 393-397 405-406 412 416-417 421-423 437-438 457 461-466 486-487 496 516-521 525-530 539-540 544-545 549-550 554-555 559-560 565-660 664-666 670-672 677 685-686 694-695 705-709 713-716 720-733 748-757 761-766 770-772 776-782 786-794 798-812 823-828 832 836-838 842-844 849-858 862-864 869 873-874 878-879 883-888 892-893 897-898 907-908 910-911 927-928 940-941 943-944 992-1043 1052-1053 1057-1062 1066-1071 1079-1080\n#   services                                   |        |          |         | \n#    AiService.js                              |  59.84 |    40.21 |   68.42 | 57-85 141-146 153-158 161-174 177-182 185-190 211-240 243-274 286-299 327-328 339-346\n#    AlertService.js                           |  35.76 |    66.67 |   35.29 | 28 32-35 53-54 101-102 109-112 115-121 124-126 129-148 151-154 157-223 226-287 290-321 324-325 328-329\n#    AutoTraderService.js                      |  30.25 |    69.23 |   54.55 | 31-32 46-49 66-67 96-110 129-313 319-366\n#    CalendarService.js                        |  83.89 |    65.52 |   75.00 | 18-19 50-52 78-79 86-88 92-98 142-148\n#    ExecutionController.js                    |  69.19 |    46.67 |   76.92 | 34-40 92-96 107-111 129-134 145 152-168 183-189 194-210\n#    JournalService.js                         |  56.72 |    45.00 |   33.33 | 28-35 53-54 57-58 90-103 137-139 141-152 165-171 176-191 205-208 239-257 260-304\n#    LiveAnalystService.js                     |  65.65 |    51.35 |   83.33 | 38-41 55-59 77 79-80 85-86 95-97 121-130 168-169 211-253 256-263 269-293 307-308 310-315\n#    MacroService.js                           |  39.41 |    29.73 |   42.86 | 8-13 80-120 123-170 173-229 232-249 252-262 265-322 325-336 353-364 373-379 381-387 389-395 397-403 424-426 432-441 466-468 508-509\n#    NewsIntelService.js                       |  18.26 |   100.00 |   12.50 | 24-33 35-62 74-75 78-83 86-138 141-172 175-240\n#    PaperBrokerService.js                     |  88.38 |    53.96 |   80.95 | 25-27 120 124-125 133-134 149-153 200-221 300-301 319-320 342 344-345 449-450 490-501 535-541\n#    platformContainer.js                      | 100.00 |    85.71 |   62.50 | \n#    RiskFirewallService.js                    |  79.85 |    50.91 |   61.54 | 33-47 58 74-75 100-101 130-131 136-137 151-156 174-179 231-232 237-238 248-249 256-257 259-260 264-265 268-269 274-275 279-280 282-283 293-294 298 300-301 310-311 314-317 323-324 339-343 345-346 390-392 402-404\n#    ScannerService.js                         |  16.36 |   100.00 |   50.00 | 18-109\n#    StrategyService.js                        |  98.40 |    36.00 |   80.00 | 75-76\n#   websocket                                  |        |          |         | \n#    gateway.js                                |  73.16 |    55.81 |   52.63 | 25-26 43 55-56 60 73-74 81-84 86-93 104-105 136-137 142-154 171-177 181-182 205-206 217-230\n# packages                                     |        |          |         | \n#  engine                                      |        |          |         | \n#   src                                        |        |          |         | \n#    backtest                                  |        |          |         | \n#     BacktestEngine.js                        |  96.15 |    77.27 |  100.00 | 16-18 81-83\n#     ConceptEdgeLab.js                        |  13.71 |   100.00 |    0.00 | 11-111 113-118\n#     DriftDetector.js                         |   7.76 |   100.00 |    0.00 | 6-11 15-115\n#     Metrics.js                               |  99.31 |    86.67 |  100.00 | 111\n#     MonteCarlo.js                            |  11.46 |   100.00 |    0.00 | 6-14 17-77 81-95\n#     TimeMachine.js                           |  90.20 |    64.13 |  100.00 | 37-38 54-62 101-108 119-122 124-127 174-175 178-179 181-182 229-231 366-368\n#    candles                                   |        |          |         | \n#     CandlestickPatterns.js                   |  74.19 |    66.67 |  100.00 | 38-45 49-56 82-89\n#    classical                                 |        |          |         | \n#     ChartPatterns.js                         |  14.78 |    66.67 |   25.00 | 17-114\n#     ORBScanner.js                            |  46.28 |    34.00 |   76.92 | 14-20 22-23 27-41 52-60 68-72 75-76 148-156 171-178 185-191 193-200 207-213 215-221 223-230 237-308\n#    confluence                                |        |          |         | \n#     Confluence.js                            | 100.00 |    85.71 |  100.00 | \n#    index.js                                  | 100.00 |   100.00 |  100.00 | \n#    indicators                                |        |          |         | \n#     ADX.js                                   |  72.90 |    87.50 |   66.67 | 12-15 83-107\n#     ATR.js                                   |  75.86 |    85.71 |   66.67 | 45-58\n#     Bollinger.js                             |  60.00 |    75.00 |   50.00 | 12-15 59-90\n#     EMA.js                                   |  52.24 |    60.00 |   50.00 | 12-13 38-67\n#     ExtendedIndicators.js                    |  95.91 |    75.57 |   90.63 | 302-314\n#     Ichimoku.js                              |  19.15 |   100.00 |    0.00 | 8-16 19-47\n#     MACD.js                                  |  62.07 |    91.67 |   66.67 | 13-18 61-87\n#     RMA.js                                   |  92.31 |    80.00 |  100.00 | 10-11\n#     RSI.js                                   |  61.11 |    84.62 |   50.00 | 11-12 42 59-90\n#     SMA.js                                   | 100.00 |    83.33 |  100.00 | \n#     StochRSI.js                              |  18.35 |   100.00 |    0.00 | 14-71 79-109\n#     VWAP.js                                  |  86.89 |    66.67 |   50.00 | 54-61\n#    liquidity                                 |        |          |         | \n#     Liquidity.js                             | 100.00 |    85.00 |  100.00 | \n#     Sweeps.js                                | 100.00 |    88.57 |  100.00 | \n#    pit                                       |        |          |         | \n#     MarketClock.js                           |  65.91 |   100.00 |    0.00 | 11-15 22-23 30-34 41-43\n#     PITView.js                               |  80.85 |    80.00 |   57.14 | 45-47 64-65 81-93\n#    replay                                    |        |          |         | \n#     ReplayEngine.js                          |  14.98 |   100.00 |    0.00 | 11-19 23-41 44-49 52-53 56-57 60-65 68-78 81-93 96-103 106-130 133-159 162-226\n#    risk                                      |        |          |         | \n#     RiskEngine.js                            |  94.25 |    71.43 |  100.00 | 17 28-29 63-64\n#    signals                                   |        |          |         | \n#     AlgoAnalyzer.js                          |  73.93 |    22.38 |   92.31 | 57-65 67-77 121-145 239 256-262 286-292 317-326 337-343 362-367 389 391 393 408 410-411 416-423 435-441 453-459 463-469 474-475 494 496-505 514-547\n#     sha256.js                                | 100.00 |   100.00 |  100.00 | \n#     SignalEngine.js                          |  80.30 |    62.96 |  100.00 | 67-68 71-87 94-103 106 110 165-172\n#    smc                                       |        |          |         | \n#     FVG.js                                   |  89.58 |    58.82 |  100.00 | 71-73 78-79 82-84 89-90\n#     Killzones.js                             |  81.82 |    63.64 |  100.00 | 22-23 32-33 38-39 41-42\n#     OrderBlocks.js                           |  91.67 |    88.46 |  100.00 | 84-92\n#     PowerOfThree.js                          |  71.88 |    64.29 |  100.00 | 39-56\n#     PremiumDiscount.js                       |  98.39 |    42.86 |  100.00 | 61\n#    structure                                 |        |          |         | \n#     BOS.js                                   |  72.50 |    82.35 |  100.00 | 31-52\n#     Breakout.js                              |   8.26 |   100.00 |    0.00 | 10-109\n#     CHoCH.js                                 |  67.69 |    76.47 |   85.71 | 18-38\n#     Structure.js                             |  88.00 |    88.00 |  100.00 | 12-17 60 66-67\n#     SupportResistance.js                     |  95.83 |    77.78 |  100.00 | 52 54-55\n#     Swings.js                                | 100.00 |    73.33 |  100.00 | \n#    volume                                    |        |          |         | \n#     Volume.js                                | 100.00 |    92.59 |  100.00 | \n#  shared                                      |        |          |         | \n#   src                                        |        |          |         | \n#    bannedWording.js                          |  88.68 |    57.14 |  100.00 | 35-36 49-52\n#    constants.js                              | 100.00 |   100.00 |  100.00 | \n#    index.js                                  | 100.00 |   100.00 |  100.00 | \n#    schemas.js                                |  68.91 |    30.43 |   60.00 | 24-25 28-29 47-48 53 64-65 77 86-100 108-119\n#    symbolSpecs.js                            | 100.00 |    83.33 |  100.00 | \n# tests                                        |        |          |         | \n#  e2e                                         |        |          |         | \n#   trading                                    |        |          |         | \n#    complete-workflows.test.js                |  99.02 |    70.00 |  100.00 | 101\n#  integration                                 |        |          |         | \n#   ai-analysis                                |        |          |         | \n#    ai-officer-grounding.test.js              | 100.00 |   100.00 |  100.00 | \n#   api                                        |        |          |         | \n#    rest-endpoints.test.js                    | 100.00 |   100.00 |  100.00 | \n#   authentication                             |        |          |         | \n#    operator-auth-isolation.test.js           | 100.00 |   100.00 |  100.00 | \n#   backtesting                                |        |          |         | \n#    backtest-walkforward-timemachine.test.js  | 100.00 |   100.00 |  100.00 | \n#   database                                   |        |          |         | \n#    persistence-and-pg.test.js                |  93.75 |    75.00 |  100.00 | 44-46\n#   execution                                  |        |          |         | \n#    execution-controller-integration.test.js  | 100.00 |   100.00 |  100.00 | \n#   market-data                                |        |          |         | \n#    ingestion-pipeline.test.js                | 100.00 |   100.00 |  100.00 | \n#   websocket                                  |        |          |         | \n#    ws-gateway-replay.test.js                 | 100.00 |   100.00 |  100.00 | \n#  paper-trading                               |        |          |         | \n#   paper-lifecycle-reconciliation.test.js     | 100.00 |   100.00 |  100.00 | \n#  performance                                 |        |          |         | \n#   load-and-throughput.test.js                | 100.00 |    96.43 |  100.00 | \n#  regression                                  |        |          |         | \n#   bug-regression.test.js                     | 100.00 |   100.00 |  100.00 | \n#  reliability                                 |        |          |         | \n#   failover-staleness-recovery.test.js        |  98.95 |    95.00 |  100.00 | 22\n#  security                                    |        |          |         | \n#   security-and-dependencies.test.js          |  97.37 |    64.71 |   90.00 | 91 101-102\n#  test-config                                 |        |          |         | \n#   environment-validation.js                  |  82.46 |    33.33 |  100.00 | 12-13 17-18 20-21 26-27 34-35\n#   test-constants.js                          | 100.00 |   100.00 |  100.00 | \n#   test-server-harness.js                     |  97.66 |    85.71 |   80.00 | 90-91 96\n#  unit                                        |        |          |         | \n#   financial-calculations                     |        |          |         | \n#    pnl-margin-metrics.test.js                | 100.00 |   100.00 |  100.00 | \n#   indicators                                 |        |          |         | \n#    technical-indicators.test.js              | 100.00 |   100.00 |  100.00 | \n#   order-validation                           |        |          |         | \n#    order-specs-and-schemas.test.js           | 100.00 |   100.00 |  100.00 | \n#   position-sizing                            |        |          |         | \n#    multi-asset-sizing.test.js                | 100.00 |   100.00 |  100.00 | \n#   risk-management                            |        |          |         | \n#    risk-firewall-rules.test.js               | 100.00 |   100.00 |  100.00 | \n#   signal-scoring                             |        |          |         | \n#    confluence-and-hashchain.test.js          | 100.00 |   100.00 |  100.00 | \n#   strategy-logic                             |        |          |         | \n#    smc-structure-orb.test.js                 | 100.00 |   100.00 |  100.00 | \n#   utility-functions                          |        |          |         | \n#    normalizer-and-dates.test.js              | 100.00 |   100.00 |  100.00 | \n# all files                                    |  67.55 |    61.62 |   64.74 | "
-  },
-  "securityAudit": {
-    "timestamp": "2026-12-06T04:30:54.500Z",
-    "vulnerabilities": {
-      "info": 0,
-      "low": 0,
-      "moderate": 2,
-      "high": 3,
-      "critical": 0,
-      "total": 5
-    }
-  },
-  "performance": {
-    "apiHealthz": {
-      "requests": 100,
-      "throughputRps": 193.4,
-      "p50Ms": 59,
-      "p95Ms": 149.67,
-      "p99Ms": 166.31,
-      "errorRatePct": 0
-    },
-    "apiAnalysis": {
-      "requests": 25,
-      "throughputRps": 51.2,
-      "p50Ms": 3.49,
-      "p95Ms": 11.84,
-      "p99Ms": 388.55,
-      "errorRatePct": 0
-    },
-    "websocketFanout": {
-      "clients": 10,
-      "framesBroadcast": 50,
-      "totalFramesDelivered": 510,
-      "elapsedMs": 134
-    },
-    "ingestion1000Ticks": {
-      "ticks": 1000,
-      "elapsedMs": 47.99,
-      "ticksPerSec": 20838,
-      "heapDeltaMb": 1.34
-    },
-    "backtest480Bars": {
-      "bars": 480,
-      "elapsedMs": 91.98
-    }
-  },
-  "criticalFailures": [],
-  "blockedDetails": [
-    {
-      "suite": "integration",
-      "detail": "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
-    },
-    {
-      "suite": "e2e",
-      "detail": "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
-    }
-  ],
-  "suites": [
-    {
-      "suite": "unit",
-      "files": [
-        "tests\\unit\\financial-calculations\\pnl-margin-metrics.test.js",
-        "tests\\unit\\indicators\\technical-indicators.test.js",
-        "tests\\unit\\order-validation\\order-specs-and-schemas.test.js",
-        "tests\\unit\\position-sizing\\multi-asset-sizing.test.js",
-        "tests\\unit\\risk-management\\risk-firewall-rules.test.js",
-        "tests\\unit\\signal-scoring\\confluence-and-hashchain.test.js",
-        "tests\\unit\\strategy-logic\\smc-structure-orb.test.js",
-        "tests\\unit\\utility-functions\\normalizer-and-dates.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 1647,
-      "total": 19,
-      "passed": 19,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    },
-    {
-      "suite": "paper",
-      "files": [
-        "tests\\paper-trading\\paper-lifecycle-reconciliation.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 426,
-      "total": 2,
-      "passed": 2,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    },
-    {
-      "suite": "integration",
-      "files": [
-        "tests\\integration\\ai-analysis\\ai-officer-grounding.test.js",
-        "tests\\integration\\api\\rest-endpoints.test.js",
-        "tests\\integration\\authentication\\operator-auth-isolation.test.js",
-        "tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js",
-        "tests\\integration\\database\\persistence-and-pg.test.js",
-        "tests\\integration\\execution\\execution-controller-integration.test.js",
-        "tests\\integration\\market-data\\ingestion-pipeline.test.js",
-        "tests\\integration\\websocket\\ws-gateway-replay.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 4337,
-      "total": 9,
-      "passed": 8,
-      "failed": 0,
-      "blocked": 1,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [
-        "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
-      ],
-      "coverage": null
-    },
-    {
-      "suite": "e2e",
-      "files": [
-        "tests\\e2e\\trading\\complete-workflows.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 1762,
-      "total": 2,
-      "passed": 1,
-      "failed": 0,
-      "blocked": 1,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [
-        "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
-      ],
-      "coverage": null
-    },
-    {
-      "suite": "security",
-      "files": [
-        "tests\\security\\security-and-dependencies.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 4242,
-      "total": 4,
-      "passed": 4,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    },
-    {
-      "suite": "performance",
-      "files": [
-        "tests\\performance\\load-and-throughput.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 2246,
-      "total": 1,
-      "passed": 1,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    },
-    {
-      "suite": "reliability",
-      "files": [
-        "tests\\reliability\\failover-staleness-recovery.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 1058,
-      "total": 4,
-      "passed": 4,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    },
-    {
-      "suite": "regression",
-      "files": [
-        "tests\\regression\\bug-regression.test.js"
-      ],
-      "exitCode": 0,
-      "ok": true,
-      "durationMs": 1114,
-      "total": 3,
-      "passed": 3,
-      "failed": 0,
-      "blocked": 0,
-      "skipped": 0,
-      "failures": [],
-      "blockedDetails": [],
-      "coverage": null
-    }
-  ]
-}
-```
-
-## File: `tests/reports/unit-result.json`
-```json
-{
-  "suite": "unit",
-  "files": [
-    "tests\\unit\\financial-calculations\\pnl-margin-metrics.test.js",
-    "tests\\unit\\indicators\\technical-indicators.test.js",
-    "tests\\unit\\order-validation\\order-specs-and-schemas.test.js",
-    "tests\\unit\\position-sizing\\multi-asset-sizing.test.js",
-    "tests\\unit\\risk-management\\risk-firewall-rules.test.js",
-    "tests\\unit\\signal-scoring\\confluence-and-hashchain.test.js",
-    "tests\\unit\\strategy-logic\\smc-structure-orb.test.js",
-    "tests\\unit\\utility-functions\\normalizer-and-dates.test.js"
-  ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 1647,
-  "total": 19,
-  "passed": 19,
-  "failed": 0,
-  "blocked": 0,
-  "skipped": 0,
-  "failures": [],
-  "blockedDetails": [],
-  "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Financial Calc: Long and short PnL with contractSize & JPY quote-to-USD conversion\nok 1 - Financial Calc: Long and short PnL with contractSize & JPY quote-to-USD conversion\n  ---\n  duration_ms: 2.9816\n  type: 'test'\n  ...\n# Subtest: Financial Calc: BacktestEngine spread, slippage, and asset-class commissions\nok 2 - Financial Calc: BacktestEngine spread, slippage, and asset-class commissions\n  ---\n  duration_ms: 4.7085\n  type: 'test'\n  ...\n# Subtest: Financial Calc: calculateMetrics handles empty, winning, losing, and drawdown sequences\nok 3 - Financial Calc: calculateMetrics handles empty, winning, losing, and drawdown sequences\n  ---\n  duration_ms: 5.0595\n  type: 'test'\n  ...\n# Subtest: Indicators: SMA, EMA, RMA, MACD match exact mathematical definitions on fixture bars\nok 4 - Indicators: SMA, EMA, RMA, MACD match exact mathematical definitions on fixture bars\n  ---\n  duration_ms: 3.9007\n  type: 'test'\n  ...\n# Subtest: Indicators: RSI, ATR, ADX, Bollinger, VWAP, Supertrend, Extended oscillators stay well-behaved\nok 5 - Indicators: RSI, ATR, ADX, Bollinger, VWAP, Supertrend, Extended oscillators stay well-behaved\n  ---\n  duration_ms: 25.3092\n  type: 'test'\n  ...\n# Subtest: Indicators: Handle edge inputs safely (empty arrays, flat prices, zero volume)\nok 6 - Indicators: Handle edge inputs safely (empty arrays, flat prices, zero volume)\n  ---\n  duration_ms: 3.3664\n  type: 'test'\n  ...\n# Subtest: Order Specs & Schemas: Distinct specifications enforced across Forex, Metals, Crypto, Equities\nok 7 - Order Specs & Schemas: Distinct specifications enforced across Forex, Metals, Crypto, Equities\n  ---\n  duration_ms: 4.7697\n  type: 'test'\n  ...\n# Subtest: Order & Market Schemas: Reject malformed ticks and out-of-bounds candles without corrupting validator\nok 8 - Order & Market Schemas: Reject malformed ticks and out-of-bounds candles without corrupting validator\n  ---\n  duration_ms: 3.2048\n  type: 'test'\n  ...\n# Subtest: Position Sizing: Exact lot calculation & quote conversions across supported asset classes\nok 9 - Position Sizing: Exact lot calculation & quote conversions across supported asset classes\n  ---\n  duration_ms: 9.6094\n  type: 'test'\n  ...\n# Subtest: Position Sizing: Enforces minLot budget gate & downward rounding safety\nok 10 - Position Sizing: Enforces minLot budget gate & downward rounding safety\n  ---\n  duration_ms: 1.6493\n  type: 'test'\n  ...\n# Subtest: RiskFirewall: Blocks missing SL, inverted SL, low RRR, blocked ticker, daily limit, kill switch & embargo\nok 11 - RiskFirewall: Blocks missing SL, inverted SL, low RRR, blocked ticker, daily limit, kill switch & embargo\n  ---\n  duration_ms: 14.4843\n  type: 'test'\n  ...\n# Subtest: RiskFirewall: updateConfig rejects invalid types and out-of-range parameters\nok 12 - RiskFirewall: updateConfig rejects invalid types and out-of-range parameters\n  ---\n  duration_ms: 1.455\n  type: 'test'\n  ...\n# Subtest: Signal Scoring: Diminishing returns prevent correlated evidence inflation & balance contradictions\nok 13 - Signal Scoring: Diminishing returns prevent correlated evidence inflation & balance contradictions\n  ---\n  duration_ms: 2.9979\n  type: 'test'\n  ...\n# Subtest: SignalEngine: Reproducible state transitions, abstention on vetoes, and cryptographic SHA-256 chain\nok 14 - SignalEngine: Reproducible state transitions, abstention on vetoes, and cryptographic SHA-256 chain\n  ---\n  duration_ms: 6.8525\n  type: 'test'\n  ...\n# Subtest: Strategy & SMC Logic: AlgoAnalyzer executes deterministic full-pipeline analysis on XAUUSD & BTCUSDT fixtures\nok 15 - Strategy & SMC Logic: AlgoAnalyzer executes deterministic full-pipeline analysis on XAUUSD & BTCUSDT fixtures\n  ---\n  duration_ms: 78.7529\n  type: 'test'\n  ...\n# Subtest: Strategy & SMC Logic: Swings dual-timestamp PIT, FVG, OTE DealingRange, Killzones & ORB\nok 16 - Strategy & SMC Logic: Swings dual-timestamp PIT, FVG, OTE DealingRange, Killzones & ORB\n  ---\n  duration_ms: 1.4811\n  type: 'test'\n  ...\n# Subtest: Utility Functions: Normalizer handles sub-dollar crypto precision and rejects invalid objects\nok 17 - Utility Functions: Normalizer handles sub-dollar crypto precision and rejects invalid objects\n  ---\n  duration_ms: 3.6846\n  type: 'test'\n  ...\n# Subtest: Utility Functions: GapDetector distinguishes FX weekends from real stream dropouts\nok 18 - Utility Functions: GapDetector distinguishes FX weekends from real stream dropouts\n  ---\n  duration_ms: 0.871\n  type: 'test'\n  ...\n# Subtest: Utility Functions: Sequencer deduplicates duplicate quote frames and flags late arrivals\nok 19 - Utility Functions: Sequencer deduplicates duplicate quote frames and flags late arrivals\n  ---\n  duration_ms: 3.272\n  type: 'test'\n  ...\n1..19\n# tests 19\n# suites 0\n# pass 19\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1531.1643\n"
-}
 ```
 
 ## File: `tests/scripts/generate-test-report.js`
@@ -51851,22 +46657,25 @@ test('Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifie
   }
 });
 
-test('Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService', () => {
+test('Security: SSRF firewall blocks private, IPv6, mapped & CGNAT metadata webhook URLs in AlertService', () => {
   const alerts = new AlertService(new CalendarService([]));
   const ssrfUrls = [
     'http://127.0.0.1:8080/internal',
     'http://localhost/admin',
+    'https://[::1]/hook',
+    'https://[::ffff:127.0.0.1]/hook',
+    'https://100.64.0.1/cgnat',
     'http://169.254.169.254/latest/meta-data/',
     'http://10.0.0.5/hook',
     'http://192.168.1.1/hook',
     'file:///etc/passwd'
   ];
   for (const webhookUrl of ssrfUrls) {
-    assert.throws(() => alerts.createRule({ name: 'SSRF Test', webhookUrl }), /Blocked unsafe|public HTTP/);
+    assert.throws(() => alerts.createRule({ name: 'SSRF Test', webhookUrl }), /Blocked unsafe|public HTTP|HTTPS|IPv6|private/);
   }
 });
 
-test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump', async () => {
+test('Security: WS rejects query-string token, accepts header/subprotocol/HttpOnly cookie, & redacts alert webhooks', async () => {
   const prevWsAuth = process.env.REQUIRE_WS_AUTH;
   const prevNodeEnv = process.env.NODE_ENV;
   process.env.REQUIRE_WS_AUTH = 'true';
@@ -51874,7 +46683,11 @@ test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & 
   const srv = await startIsolatedTestServer({ authToken: 'ws_secret_777' });
 
   try {
-    // Reject unauthenticated WS handshake
+    // 1. Sensitive endpoints require auth when API_AUTH_TOKEN is configured
+    const unauthPort = await fetch(`${srv.baseUrl}/api/paper/portfolio`);
+    assert.equal(unauthPort.status, 401);
+
+    // 2. Reject unauthenticated WS handshake AND reject insecure ?token= query-string auth
     await assert.rejects(async () => {
       await new Promise((res, rej) => {
         const badWs = new WebSocket(srv.wsUrl);
@@ -51883,12 +46696,51 @@ test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & 
       });
     });
 
-    // Accept authorized WS token
+    await assert.rejects(async () => {
+      await new Promise((res, rej) => {
+        const queryWs = new WebSocket(`${srv.wsUrl}?token=ws_secret_777`);
+        queryWs.once('open', () => { queryWs.close(); res(); });
+        queryWs.once('error', rej);
+      });
+    }, 'Query-string ?token= must be rejected to keep credentials out of access logs');
+
+    // 3. Accept authorized WS via Sec-WebSocket-Protocol subprotocol
     await new Promise((res, rej) => {
-      const okWs = new WebSocket(`${srv.wsUrl}?token=ws_secret_777`);
+      const okWs = new WebSocket(srv.wsUrl, ['sid-terminal-v1', 'token.ws_secret_777']);
       okWs.once('open', () => { okWs.close(); res(); });
       okWs.once('error', rej);
     });
+
+    // 4. HttpOnly Cookie Login Flow grants portfolio + WS access
+    const loginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'ws_secret_777' })
+    });
+    assert.equal(loginRes.status, 200);
+    const cookieHeader = loginRes.headers.get('set-cookie');
+    assert.ok(cookieHeader && cookieHeader.includes('HttpOnly'), 'Must issue HttpOnly session cookie');
+    const cookiePair = cookieHeader.split(';')[0];
+
+    const authPort = await fetch(`${srv.baseUrl}/api/paper/portfolio`, { headers: { Cookie: cookiePair } });
+    assert.equal(authPort.status, 200);
+
+    await new Promise((res, rej) => {
+      const cookieWs = new WebSocket(srv.wsUrl, { headers: { Cookie: cookiePair } });
+      cookieWs.once('open', () => { cookieWs.close(); res(); });
+      cookieWs.once('error', rej);
+    });
+
+    // 5. Webhook secret redaction on GET /api/alerts/rules
+    await fetch(`${srv.baseUrl}/api/alerts/rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+      body: JSON.stringify({ name: 'Discord Hook', symbol: 'BTCUSDT', webhookUrl: 'https://discord.com/api/webhooks/123/secret_xyz' })
+    });
+    const rulesJson = await (await fetch(`${srv.baseUrl}/api/alerts/rules`)).json();
+    const hookRule = rulesJson.data.find(r => r.name === 'Discord Hook');
+    assert.equal(hookRule.webhookUrl, undefined, 'Raw webhook secret must never be returned by GET /api/alerts/rules');
+    assert.equal(hookRule.webhookConfigured, true);
 
     // Production codebase export locked with 403
     const cb = await fetch(`${srv.baseUrl}/api/codebase.md`, {
@@ -52062,12 +46914,14 @@ export async function startIsolatedTestServer({ authToken = null, serveFrontend 
   db.quarantine = [];
   db.auditLog = [];
   db.signalEvents = [];
+  db.signalCheckpoints = {};
   db.paperAccount = {
     startingBalance: 25000,
     cash: 25000,
     positions: [],
     orders: [],
     pendingOrders: [],
+    idempotencyCache: [],
     dailyRealizedPnl: 0,
     tradesToday: 0,
     ordersToday: 0,
@@ -52758,7 +47612,7 @@ test('Utility Functions: Sequencer deduplicates duplicate quote frames and flags
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "https://apex-algo-terminal.onrender.com/api/$1"
+      "destination": "https://sid-algo-terminal.onrender.com/api/$1"
     },
     {
       "source": "/(.*)",

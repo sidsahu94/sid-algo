@@ -40,22 +40,25 @@ test('Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifie
   }
 });
 
-test('Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService', () => {
+test('Security: SSRF firewall blocks private, IPv6, mapped & CGNAT metadata webhook URLs in AlertService', () => {
   const alerts = new AlertService(new CalendarService([]));
   const ssrfUrls = [
     'http://127.0.0.1:8080/internal',
     'http://localhost/admin',
+    'https://[::1]/hook',
+    'https://[::ffff:127.0.0.1]/hook',
+    'https://100.64.0.1/cgnat',
     'http://169.254.169.254/latest/meta-data/',
     'http://10.0.0.5/hook',
     'http://192.168.1.1/hook',
     'file:///etc/passwd'
   ];
   for (const webhookUrl of ssrfUrls) {
-    assert.throws(() => alerts.createRule({ name: 'SSRF Test', webhookUrl }), /Blocked unsafe|public HTTP/);
+    assert.throws(() => alerts.createRule({ name: 'SSRF Test', webhookUrl }), /Blocked unsafe|public HTTP|HTTPS|IPv6|private/);
   }
 });
 
-test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump', async () => {
+test('Security: WS rejects query-string token, accepts header/subprotocol/HttpOnly cookie, & redacts alert webhooks', async () => {
   const prevWsAuth = process.env.REQUIRE_WS_AUTH;
   const prevNodeEnv = process.env.NODE_ENV;
   process.env.REQUIRE_WS_AUTH = 'true';
@@ -63,7 +66,11 @@ test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & 
   const srv = await startIsolatedTestServer({ authToken: 'ws_secret_777' });
 
   try {
-    // Reject unauthenticated WS handshake
+    // 1. Sensitive endpoints require auth when API_AUTH_TOKEN is configured
+    const unauthPort = await fetch(`${srv.baseUrl}/api/paper/portfolio`);
+    assert.equal(unauthPort.status, 401);
+
+    // 2. Reject unauthenticated WS handshake AND reject insecure ?token= query-string auth
     await assert.rejects(async () => {
       await new Promise((res, rej) => {
         const badWs = new WebSocket(srv.wsUrl);
@@ -72,12 +79,51 @@ test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & 
       });
     });
 
-    // Accept authorized WS token
+    await assert.rejects(async () => {
+      await new Promise((res, rej) => {
+        const queryWs = new WebSocket(`${srv.wsUrl}?token=ws_secret_777`);
+        queryWs.once('open', () => { queryWs.close(); res(); });
+        queryWs.once('error', rej);
+      });
+    }, 'Query-string ?token= must be rejected to keep credentials out of access logs');
+
+    // 3. Accept authorized WS via Sec-WebSocket-Protocol subprotocol
     await new Promise((res, rej) => {
-      const okWs = new WebSocket(`${srv.wsUrl}?token=ws_secret_777`);
+      const okWs = new WebSocket(srv.wsUrl, ['sid-terminal-v1', 'token.ws_secret_777']);
       okWs.once('open', () => { okWs.close(); res(); });
       okWs.once('error', rej);
     });
+
+    // 4. HttpOnly Cookie Login Flow grants portfolio + WS access
+    const loginRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'ws_secret_777' })
+    });
+    assert.equal(loginRes.status, 200);
+    const cookieHeader = loginRes.headers.get('set-cookie');
+    assert.ok(cookieHeader && cookieHeader.includes('HttpOnly'), 'Must issue HttpOnly session cookie');
+    const cookiePair = cookieHeader.split(';')[0];
+
+    const authPort = await fetch(`${srv.baseUrl}/api/paper/portfolio`, { headers: { Cookie: cookiePair } });
+    assert.equal(authPort.status, 200);
+
+    await new Promise((res, rej) => {
+      const cookieWs = new WebSocket(srv.wsUrl, { headers: { Cookie: cookiePair } });
+      cookieWs.once('open', () => { cookieWs.close(); res(); });
+      cookieWs.once('error', rej);
+    });
+
+    // 5. Webhook secret redaction on GET /api/alerts/rules
+    await fetch(`${srv.baseUrl}/api/alerts/rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
+      body: JSON.stringify({ name: 'Discord Hook', symbol: 'BTCUSDT', webhookUrl: 'https://discord.com/api/webhooks/123/secret_xyz' })
+    });
+    const rulesJson = await (await fetch(`${srv.baseUrl}/api/alerts/rules`)).json();
+    const hookRule = rulesJson.data.find(r => r.name === 'Discord Hook');
+    assert.equal(hookRule.webhookUrl, undefined, 'Raw webhook secret must never be returned by GET /api/alerts/rules');
+    assert.equal(hookRule.webhookConfigured, true);
 
     // Production codebase export locked with 403
     const cb = await fetch(`${srv.baseUrl}/api/codebase.md`, {

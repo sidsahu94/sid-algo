@@ -41,6 +41,8 @@ export function useMarketStore() {
   const [paperPortfolio, setPaperPortfolio] = useState(null);
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
   const [executionState, setExecutionState] = useState(null);
+  const [authState, setAuthState] = useState({ authRequired: false, authenticated: true });
+  const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
@@ -106,6 +108,7 @@ export function useMarketStore() {
   const selectedSymbolRef = useRef(selectedSymbol);
   const selectedTimeframeRef = useRef(selectedTimeframe);
   const lastSeqRef = useRef(0);
+  const epochRef = useRef(null);
   const wasDisconnectedRef = useRef(false);
   const wsRef = useRef(null);
 
@@ -215,7 +218,11 @@ export function useMarketStore() {
 
   const refreshPortfolio = useCallback(async () => {
     try {
-      const res = await fetch('/api/paper/portfolio');
+      const res = await fetch('/api/paper/portfolio', { credentials: 'include' });
+      if (res.status === 401) {
+        setAuthState({ authRequired: true, authenticated: false });
+        return;
+      }
       if (!res.ok) return;
       const json = await res.json();
       if (json.data) setPaperPortfolio(json.data);
@@ -223,6 +230,50 @@ export function useMarketStore() {
       console.warn('Failed to load paper portfolio:', err);
     }
   }, []);
+
+  const refreshAuthSession = useCallback(async () => {
+    try {
+      const res = await fetch('/api/auth/session', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) {
+        setAuthState({
+          authRequired: Boolean(json.data.authRequired),
+          authenticated: Boolean(json.data.authenticated)
+        });
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const loginOperator = useCallback(async (token) => {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token })
+    });
+    const json = await res.json();
+    if (!res.ok) {
+      throw new Error(json.error?.message || 'Authentication failed');
+    }
+    setAuthState({
+      authRequired: Boolean(json.data?.authRequired),
+      authenticated: Boolean(json.data?.authenticated)
+    });
+    setWsNonce(n => n + 1);
+    refreshPortfolio();
+    pushToast('Operator session unlocked', 'success');
+    return true;
+  }, [refreshPortfolio, pushToast]);
+
+  const logoutOperator = useCallback(async () => {
+    await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
+    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired }));
+    setPaperPortfolio(null);
+    pushToast('Operator session locked', 'info');
+  }, [pushToast]);
 
   const refreshAutoTrader = useCallback(async () => {
     try {
@@ -275,6 +326,7 @@ export function useMarketStore() {
   }, [pushToast]);
 
   useEffect(() => {
+    refreshAuthSession();
     refreshWatchlist();
     refreshPortfolio();
     refreshAutoTrader();
@@ -284,7 +336,7 @@ export function useMarketStore() {
       checkHealth(selectedSymbolRef.current);
     }, 10000);
     return () => clearInterval(timer);
-  }, [refreshWatchlist, refreshPortfolio, refreshAutoTrader, refreshExecutionState, checkHealth]);
+  }, [refreshAuthSession, refreshWatchlist, refreshPortfolio, refreshAutoTrader, refreshExecutionState, checkHealth]);
 
   // Clear stale chart/analysis immediately on switch & abort obsolete in-flight requests
   useEffect(() => {
@@ -319,7 +371,10 @@ export function useMarketStore() {
     function connect() {
       if (!isMounted) return;
       setWsStatus('connecting');
-      const urlWithSeq = lastSeqRef.current > 0 ? `${baseWsUrl}?sinceSeq=${lastSeqRef.current}` : baseWsUrl;
+      const params = [];
+      if (lastSeqRef.current > 0) params.push(`sinceSeq=${lastSeqRef.current}`);
+      if (epochRef.current) params.push(`epoch=${encodeURIComponent(epochRef.current)}`);
+      const urlWithSeq = params.length > 0 ? `${baseWsUrl}?${params.join('&')}` : baseWsUrl;
 
       try {
         ws = new WebSocket(urlWithSeq);
@@ -346,6 +401,10 @@ export function useMarketStore() {
           if (!isMounted) return;
           try {
             const payload = JSON.parse(event.data);
+            if (payload.epoch && epochRef.current && payload.epoch !== epochRef.current) {
+              lastSeqRef.current = 0;
+            }
+            if (payload.epoch) epochRef.current = payload.epoch;
             if (payload.seq) lastSeqRef.current = Math.max(lastSeqRef.current, payload.seq);
 
             if (payload.type === 'tick') {
@@ -509,7 +568,7 @@ export function useMarketStore() {
       }
       wsRef.current = null;
     };
-  }, [loadCandles, loadAnalysis, refreshPortfolio, pushToast]);
+  }, [wsNonce, loadCandles, loadAnalysis, refreshPortfolio, pushToast]);
 
   const toggleOverlay = (name) => {
     setOverlays((prev) => ({ ...prev, [name]: !prev[name] }));
@@ -537,6 +596,9 @@ export function useMarketStore() {
     refreshAutoTrader,
     executionState,
     setOperatingMode,
+    authState,
+    loginOperator,
+    logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,

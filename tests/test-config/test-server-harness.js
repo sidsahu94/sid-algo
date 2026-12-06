@@ -29,12 +29,14 @@ export async function startIsolatedTestServer({ authToken = null, serveFrontend 
   db.quarantine = [];
   db.auditLog = [];
   db.signalEvents = [];
+  db.signalCheckpoints = {};
   db.paperAccount = {
     startingBalance: 25000,
     cash: 25000,
     positions: [],
     orders: [],
     pendingOrders: [],
+    idempotencyCache: [],
     dailyRealizedPnl: 0,
     tradesToday: 0,
     ordersToday: 0,

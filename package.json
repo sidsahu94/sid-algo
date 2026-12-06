@@ -4,6 +4,9 @@
   "description": "Advanced Live-Market Trading Research, Analysis & Journal Platform",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "workspaces": [
     "packages/*",
     "backend",

@@ -1,5 +1,10 @@
 import React, { useState, useEffect } from 'react';
 
+function isSafeHttpUrl(raw) {
+  if (typeof raw !== 'string') return false;
+  return /^https?:\/\/[^\s]+$/i.test(raw.trim());
+}
+
 export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice }) {
   const [headlines, setHeadlines] = useState([]);
   const [calendar, setCalendar] = useState([]);
@@ -156,9 +161,15 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
                   {new Date(h.timestamp).toLocaleString()}
                 </span>
               </div>
-              <a href={h.link} target="_blank" rel="noreferrer" style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
-                {h.title}
-              </a>
+              {isSafeHttpUrl(h.link) ? (
+                <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
+                  {h.title}
+                </a>
+              ) : (
+                <span style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
+                  {h.title}
+                </span>
+              )}
               {h.tags && h.tags.length > 0 && (
                 <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                   {h.tags.map(t => (

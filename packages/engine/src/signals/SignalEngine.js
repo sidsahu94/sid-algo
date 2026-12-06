@@ -158,9 +158,10 @@ export class SignalEngine {
 }
 
 /**
- * Recomputes SHA-256 links across a per-stream or global ordered ledger array.
+ * Recomputes SHA-256 links across per-stream ordered ledger arrays.
+ * Supports stream checkpoint hashes when older events have been pruned for retention.
  */
-export function verifySignalChain(events = []) {
+export function verifySignalChain(events = [], checkpoints = {}) {
   if (!Array.isArray(events) || events.length === 0) {
     return {
       verified: true,
@@ -171,14 +172,15 @@ export function verifySignalChain(events = []) {
     };
   }
 
-  // Group events by stream (symbol:timeframe) to verify independent per-engine chains accurately
   const streams = new Map();
   const brokenIndices = [];
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i];
     const key = `${ev.symbol}:${ev.timeframe}`;
-    const expectedPrev = streams.get(key) || GENESIS_HASH;
+    const expectedPrev = streams.has(key)
+      ? streams.get(key)
+      : (checkpoints && checkpoints[key]) || GENESIS_HASH;
     const expectedHash = sha256(buildTransitionPayload(ev, expectedPrev));
 
     if (ev.previousHash !== expectedPrev || ev.eventHash !== expectedHash) {

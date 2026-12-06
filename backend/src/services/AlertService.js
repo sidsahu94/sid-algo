@@ -5,34 +5,83 @@
  */
 
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { getSymbolSpec } from '@trading-platform/shared';
 
 const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
 
-function isSafeWebhookUrl(rawUrl) {
-  if (typeof rawUrl !== 'string' || !/^https?:\/\//i.test(rawUrl)) return false;
-  if (process.env.ALLOW_LOCAL_WEBHOOKS === 'true') return true;
-  try {
-    const u = new URL(rawUrl);
-    const host = u.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '127.0.0.1' ||
-      host === '::1' ||
-      host === '0.0.0.0' ||
-      host.startsWith('10.') ||
-      host.startsWith('192.168.') ||
-      host.startsWith('169.254.') ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal')
-    ) {
-      return false;
+export function isPrivateOrReservedIp(rawIp) {
+  let ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!ip) return true;
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice(7);
+    if (net.isIPv4(mapped)) {
+      ip = mapped;
+    } else {
+      const hexParts = mapped.split(':');
+      if (hexParts.length === 2) {
+        const hi = parseInt(hexParts[0], 16);
+        const lo = parseInt(hexParts[1], 16);
+        if (Number.isFinite(hi) && Number.isFinite(lo)) {
+          ip = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        }
+      }
     }
-    return true;
+  }
+
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a >= 224) return true; // Multicast / reserved
+    return false;
+  }
+
+  if (net.isIPv6(ip)) {
+    const noZone = ip.split('%')[0];
+    if (noZone === '::' || noZone === '::1') return true;
+    if (noZone.startsWith('fe80:') || noZone.startsWith('fc') || noZone.startsWith('fd')) return true;
+    return false;
+  }
+
+  return false;
+}
+
+export function isSafeWebhookUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  let u;
+  try {
+    u = new URL(rawUrl);
   } catch {
     return false;
   }
+  const allowInsecure = process.env.ALLOW_INSECURE_WEBHOOKS === 'true' || process.env.ALLOW_LOCAL_WEBHOOKS === 'true';
+  if (u.protocol !== 'https:' && !(allowInsecure && u.protocol === 'http:')) {
+    return false;
+  }
+  if (process.env.ALLOW_LOCAL_WEBHOOKS === 'true') return true;
+
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host === 'localtest.me' ||
+    host.endsWith('.localtest.me')
+  ) {
+    return false;
+  }
+  if (net.isIP(host) && isPrivateOrReservedIp(host)) {
+    return false;
+  }
+  return true;
 }
 
 export class AlertService {
@@ -236,10 +285,11 @@ export class AlertService {
           latencyMs: 1
         });
       } else if (ch === 'WEBHOOK') {
+        const ts = Date.now();
         const payload = JSON.stringify(alertItem);
-        const signature = crypto.createHmac('sha256', signingSecret).update(payload).digest('hex');
+        const signature = crypto.createHmac('sha256', signingSecret).update(`${ts}.${payload}`).digest('hex');
 
-        if (!rule.webhookUrl) {
+        if (!rule.webhookUrl || !isSafeWebhookUrl(rule.webhookUrl)) {
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -252,15 +302,26 @@ export class AlertService {
         }
 
         const started = Date.now();
-        fetch(rule.webhookUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Alert-Signature': `sha256=${signature}`
-          },
-          body: payload,
-          signal: AbortSignal.timeout(4000)
-        }).then((res) => {
+        (async () => {
+          const parsedUrl = new URL(rule.webhookUrl);
+          const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+          if (process.env.ALLOW_LOCAL_WEBHOOKS !== 'true' && !net.isIP(host)) {
+            const addrs = await dns.lookup(host, { all: true });
+            if (!addrs.length || addrs.some(a => isPrivateOrReservedIp(a.address))) {
+              throw new Error(`DNS SSRF block: resolved private/reserved IP for ${host}`);
+            }
+          }
+          const res = await fetch(rule.webhookUrl, {
+            method: 'POST',
+            redirect: 'manual',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Alert-Timestamp': String(ts),
+              'X-Alert-Signature': `sha256=${signature}`
+            },
+            body: payload,
+            signal: AbortSignal.timeout(4000)
+          });
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -270,7 +331,7 @@ export class AlertService {
             latencyMs: Date.now() - started,
             signature
           });
-        }).catch((err) => {
+        })().catch((err) => {
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',

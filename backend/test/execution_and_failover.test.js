@@ -11,12 +11,14 @@ import { providerRegistry } from '../src/providers/ProviderRegistry.js';
 import { db } from '../src/database/db.js';
 
 function resetPaperState() {
+  db.executionConfig = null;
   db.paperAccount = {
     startingBalance: 25000,
     cash: 25000,
     positions: [],
     orders: [],
     pendingOrders: [],
+    idempotencyCache: [],
     dailyRealizedPnl: 0,
     tradesToday: 0,
     ordersToday: 0,
@@ -27,10 +29,11 @@ function resetPaperState() {
 }
 
 test('ExecutionController: PAPER vs LIVE isolation and unconfigured LIVE block', () => {
+  db.executionConfig = null;
   const ec = new ExecutionController({ db, providerRegistry });
   const initState = ec.getState();
   assert.equal(initState.environment, 'PAPER');
-  assert.equal(initState.operatingMode, 'AUTOMATED');
+  assert.equal(initState.operatingMode, 'ANALYSIS_ONLY');
   assert.equal(initState.liveAuthorized, false);
   assert.equal(initState.hasVerifiedLiveBroker, false);
 
@@ -64,6 +67,8 @@ test('ExecutionController + PaperBroker + AutoTrader: ANALYSIS_ONLY / MANUAL / A
   const journalService = new JournalService(db);
   const paperBroker = new PaperBrokerService({ db, riskFirewall, journalService, executionController: ec });
   const autoTrader = new AutoTraderService({ db, riskFirewall, paperBroker, executionController: ec });
+  assert.equal(autoTrader.getConfig().enabled, false, 'AutoTrader must default to OFF');
+  autoTrader.setEnabled(true);
 
   // 1. ANALYSIS_ONLY blocks manual and auto orders
   ec.setOperatingMode('ANALYSIS_ONLY');

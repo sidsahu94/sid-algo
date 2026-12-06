@@ -14,16 +14,20 @@ export class AutoTraderService {
     this.broadcast = broadcast || (() => {});
 
     this.config = {
-      enabled: process.env.AUTOTRADER_ENABLED !== 'false',
+      enabled: process.env.AUTOTRADER_ENABLED === 'true',
       minScore: 68,
       minConfidence: 50,
       minRRR: 1.5,
       minHealthScore: 70,
-      requireConfirmedState: false, // Allows CONFIRMED (and strong POTENTIAL >= minScore) on closed bars
+      requireConfirmedState: false,
       requireLiveData: true,
       maxOpenBotPositions: 3,
       cooldownMinutes: 15,
       moveToBreakevenAtR: 1.0,
+      breakevenBufferR: 0.05,
+      trailingEnabled: true,
+      trailStartAtR: 1.5,
+      trailDistanceR: 0.75,
       timeframes: ['5m', '15m']
     };
 
@@ -56,7 +60,8 @@ export class AutoTraderService {
     const allowed = [
       'enabled', 'minScore', 'minConfidence', 'minRRR', 'minHealthScore',
       'requireConfirmedState', 'requireLiveData', 'maxOpenBotPositions',
-      'cooldownMinutes', 'moveToBreakevenAtR'
+      'cooldownMinutes', 'moveToBreakevenAtR', 'breakevenBufferR',
+      'trailingEnabled', 'trailStartAtR', 'trailDistanceR'
     ];
     for (const key of allowed) {
       if (updates[key] !== undefined) {
@@ -313,11 +318,11 @@ export class AutoTraderService {
   }
 
   /**
-   * Manages trailing breakeven protection on live ticks for auto-executed positions.
+   * Manages +1R breakeven lock (with spread/commission buffer) AND dynamic monotonic Trailing Stop Loss beyond entry!
    */
   onTick(tick) {
     if (!this.config.enabled || !tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
-    if (this.config.moveToBreakevenAtR <= 0) return;
+    if (this.config.moveToBreakevenAtR <= 0 && !this.config.trailingEnabled) return;
 
     const sym = tick.symbol;
     const acct = this.db.paperAccount;
@@ -325,34 +330,64 @@ export class AutoTraderService {
 
     let moved = false;
     for (const pos of acct.positions) {
-      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || pos.breakevenLocked || !pos.stopLoss) continue;
-      const initRisk = Math.abs(pos.entryPrice - pos.stopLoss);
+      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || !pos.stopLoss) continue;
+      const initRisk = pos.initialRiskPerUnit || Math.abs(pos.entryPrice - pos.stopLoss);
       if (initRisk <= 0) continue;
 
       const isLong = pos.side === 'BUY';
       const favorable = isLong ? (tick.price - pos.entryPrice) : (pos.entryPrice - tick.price);
-      if (favorable >= initRisk * this.config.moveToBreakevenAtR) {
-        // Lock stop loss at entry price (preserving initialRisk for accurate R-multiple calculation)
-        pos.initialRiskPerUnit = pos.initialRiskPerUnit || initRisk;
-        pos.stopLoss = pos.entryPrice;
-        pos.breakevenLocked = true;
-        this.stats.breakevenMoves += 1;
-        moved = true;
 
-        this._recordAudit('AUTO_BREAKEVEN_LOCKED', {
-          positionId: pos.id,
-          symbol: sym,
-          newStopLoss: pos.entryPrice
-        });
-        this._recordDecision({
-          symbol: sym,
-          timeframe: 'tick',
-          action: 'BREAKEVEN_LOCKED',
-          side: pos.side,
-          entry: pos.entryPrice,
-          stopLoss: pos.entryPrice,
-          reason: `Moved stop to entry (${pos.entryPrice}) after reaching +${this.config.moveToBreakevenAtR}R`
-        });
+      // 1. Breakeven Lock with slight positive fee buffer (+0.05R)
+      if (this.config.moveToBreakevenAtR > 0 && !pos.breakevenLocked && favorable >= initRisk * this.config.moveToBreakevenAtR) {
+        pos.initialRiskPerUnit = initRisk;
+        const buf = initRisk * (this.config.breakevenBufferR ?? 0.05);
+        const beStop = isLong ? pos.entryPrice + buf : pos.entryPrice - buf;
+        const improved = isLong ? (beStop > pos.stopLoss && beStop < tick.price) : (beStop < pos.stopLoss && beStop > tick.price);
+        if (improved) {
+          pos.stopLoss = Number(beStop.toFixed(6));
+          pos.breakevenLocked = true;
+          pos.slMoved = true;
+          this.stats.breakevenMoves += 1;
+          moved = true;
+
+          this._recordAudit('AUTO_BREAKEVEN_LOCKED', { positionId: pos.id, symbol: sym, newStopLoss: pos.stopLoss });
+          this._recordDecision({
+            symbol: sym,
+            timeframe: 'tick',
+            action: 'BREAKEVEN_LOCKED',
+            side: pos.side,
+            entry: pos.entryPrice,
+            stopLoss: pos.stopLoss,
+            reason: `Moved stop to ${pos.stopLoss} (+${this.config.breakevenBufferR ?? 0.05}R buffer) after reaching +${this.config.moveToBreakevenAtR}R`
+          });
+        }
+      }
+
+      // 2. Monotonic Profit-Locking Trailing Stop once price exceeds trailStartAtR
+      if (this.config.trailingEnabled) {
+        const startR = this.config.trailStartAtR ?? 1.5;
+        const distR = this.config.trailDistanceR ?? 0.75;
+        const peakPrice = isLong ? Math.max(pos.mfePrice || tick.price, tick.price) : Math.min(pos.maePrice || tick.price, tick.price);
+        const peakFavorable = isLong ? (peakPrice - pos.entryPrice) : (pos.entryPrice - peakPrice);
+
+        if (peakFavorable >= initRisk * startR) {
+          const desiredSl = isLong
+            ? peakPrice - initRisk * distR
+            : peakPrice + initRisk * distR;
+          const strictImprove = isLong
+            ? (desiredSl > pos.stopLoss && desiredSl < tick.price)
+            : (desiredSl < pos.stopLoss && desiredSl > tick.price);
+          if (strictImprove) {
+            pos.initialRiskPerUnit = initRisk;
+            pos.stopLoss = Number(desiredSl.toFixed(6));
+            pos.breakevenLocked = true;
+            pos.slMoved = true;
+            this.stats.trailingMoves = (this.stats.trailingMoves || 0) + 1;
+            moved = true;
+
+            this._recordAudit('AUTO_TRAILING_SL_MOVED', { positionId: pos.id, symbol: sym, newStopLoss: pos.stopLoss });
+          }
+        }
       }
     }
 

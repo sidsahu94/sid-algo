@@ -12,11 +12,13 @@ services:
       - key: NODE_ENV
         value: production
       - key: AUTOTRADER_ENABLED
-        value: "true"
+        value: "false"
       - key: ENABLE_SYNTHETIC_FALLBACK
         value: "false"
       - key: ENABLE_CODEBASE_EXPORT
         value: "false"
+      - key: API_AUTH_TOKEN
+        generateValue: true
       - key: SEC_USER_AGENT
         value: "SidAlgoTerminal ops@sid-algo.app"
       - key: DATABASE_URL

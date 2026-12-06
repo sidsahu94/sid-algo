@@ -33,6 +33,14 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [microstructure, setMicrostructure] = useState(null);
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [isInstalledPwa, setIsInstalledPwa] = useState(() =>
+    typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true)
+  );
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
+  const [authError, setAuthError] = useState('');
 
   const {
     selectedSymbol,
@@ -55,6 +63,9 @@ export function App() {
     toggleAutoTrader,
     executionState,
     setOperatingMode,
+    authState,
+    loginOperator,
+    logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,
@@ -69,6 +80,37 @@ export function App() {
     chatMessages,
     setChatMessages
   } = useMarketStore();
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onAppInstalled = () => {
+      setIsInstalledPwa(true);
+      setInstallPrompt(null);
+      setInstallModalOpen(false);
+      pushToast('Sid Algo Terminal installed on your device!', 'success');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onAppInstalled);
+    };
+  }, [pushToast]);
+
+  const handleInstallAppClick = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice.catch(() => null);
+      if (choice?.outcome === 'accepted') {
+        setInstallPrompt(null);
+      }
+      return;
+    }
+    setInstallModalOpen(true);
+  };
 
   useEffect(() => {
     if (!splitChartMode) return;
@@ -145,7 +187,7 @@ export function App() {
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
 
   // Clarified Execution Status Label (strictly separated from Market Data feed status)
-  const opMode = executionState?.operatingMode || 'AUTOMATED';
+  const opMode = executionState?.operatingMode || 'ANALYSIS_ONLY';
   const envMode = executionState?.environment || 'PAPER';
   const executionStatusLabel = envMode === 'LIVE'
     ? 'LIVE AUTHORIZED'
@@ -259,8 +301,33 @@ export function App() {
           ))}
         </nav>
 
-        {/* Clarified Execution + Market Feed Pills & Compact Popover */}
+        {/* Clarified Execution + Market Feed Pills, App Install & Operator Unlock */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {!isInstalledPwa && (
+            <button
+              onClick={handleInstallAppClick}
+              className="btn"
+              style={{ fontSize: '10px', padding: '3px 8px', borderColor: 'rgba(16,185,129,0.5)', color: '#34d399' }}
+              title="Install Sid Algo Terminal as a standalone app on Windows, macOS, Linux, Android or iOS"
+            >
+              ⬇ Install App
+            </button>
+          )}
+          {authState?.authRequired && (
+            <button
+              onClick={() => (authState.authenticated ? logoutOperator() : setAuthModalOpen(true))}
+              className="btn"
+              style={{
+                fontSize: '10px',
+                padding: '3px 8px',
+                borderColor: authState.authenticated ? '#10b981' : '#f59e0b',
+                color: authState.authenticated ? '#34d399' : '#fbbf24'
+              }}
+              title={authState.authenticated ? 'Operator session unlocked (click to lock)' : 'Operator login required for mutating/execution controls'}
+            >
+              {authState.authenticated ? '🔓 Unlocked' : '🔒 Unlock'}
+            </button>
+          )}
           <span
             className={dataMode === 'LIVE' && dataHealth >= 60 ? 'badge badge-live' : 'badge badge-synthetic'}
             style={{ fontSize: '10px', padding: '3px 7px' }}
@@ -721,6 +788,81 @@ export function App() {
                   <span style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Operator Login Modal (HttpOnly Cookie Auth) */}
+      {authModalOpen && (
+        <div className="modal-backdrop" onClick={() => setAuthModalOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '400px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Operator Session Unlock</h3>
+              <button onClick={() => setAuthModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
+            </div>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>
+              Enter your operator token (`API_AUTH_TOKEN`). Stored securely in an `HttpOnly` session cookie.
+            </p>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setAuthError('');
+                try {
+                  await loginOperator(tokenInput);
+                  setTokenInput('');
+                  setAuthModalOpen(false);
+                } catch (err) {
+                  setAuthError(err.message);
+                }
+              }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+            >
+              <input
+                type="password"
+                autoFocus
+                value={tokenInput}
+                onChange={e => setTokenInput(e.target.value)}
+                placeholder="Operator API token..."
+                style={{ padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', fontSize: '12px' }}
+              />
+              {authError && <div style={{ color: '#f87171', fontSize: '12px' }}>{authError}</div>}
+              <button type="submit" className="btn btn-primary" style={{ padding: '9px' }}>Unlock Operator Session</button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Cross-Device Standalone App Install Guide Modal */}
+      {installModalOpen && (
+        <div className="modal-backdrop" onClick={() => setInstallModalOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '500px' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Download &amp; Install Sid Algo Terminal</h3>
+              <button onClick={() => setInstallModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Close</button>
+            </div>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+              Sid Algo Terminal is an installable standalone Progressive Web App (PWA) supporting native desktop windows and mobile home screens with offline app shell caching.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>Windows / macOS / Linux (Chrome or Edge)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Click the <strong>Install icon</strong> in the browser address bar or Browser Menu → <em>Apps / Cast, save, and share → Install Sid Algo Terminal</em>.
+                </div>
+              </div>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>Android (Chrome / Samsung Internet)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Tap <strong>Menu (⋮) → Install app / Add to Home screen</strong> for a full-screen native launcher icon.
+                </div>
+              </div>
+              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                <strong>iPhone / iPad (Safari)</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
+                  Tap the <strong>Share button (↑)</strong> at the bottom/top toolbar, then select <strong>Add to Home Screen</strong>.
+                </div>
+              </div>
             </div>
           </div>
         </div>

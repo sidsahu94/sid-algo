@@ -16,6 +16,9 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const [sizedResult, setSizedResult] = useState(null);
   const [riskCheck, setRiskCheck] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
+  const [trailOnSubmit, setTrailOnSubmit] = useState(true);
+  const [ticketDraftKey, setTicketDraftKey] = useState(() => `desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+  const [slDrafts, setSlDrafts] = useState({});
 
   const [riskConfig, setRiskConfig] = useState(null);
   const [configOpen, setConfigOpen] = useState(false);
@@ -43,35 +46,16 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
     setSizedResult(null);
     setRiskCheck(null);
     setStatusMsg(null);
+    setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
-
-  const loadConfig = async () => {
-    try {
-      const [rRes, sRes] = await Promise.all([fetch('/api/risk/config'), fetch('/api/strategies')]);
-      const [rJson, sJson] = await Promise.all([rRes.json(), sRes.json()]);
-      if (rJson.data) {
-        setRiskConfig(rJson.data);
-        setCfgDraft(rJson.data);
-      }
-      if (sJson.data) setStrategies(sJson.data);
-    } catch {}
-  };
-
-  useEffect(() => {
-    loadConfig();
-  }, []);
-
-  useEffect(() => {
-    if (autoTraderStatus?.config && !botDraft) {
-      setBotDraft(autoTraderStatus.config);
-    }
-  }, [autoTraderStatus, botDraft]);
 
   const handleSizeAndCheck = async () => {
     setStatusMsg(null);
+    setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
     try {
       const sizeRes = await fetch('/api/risk/size', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, side, entry: Number(entryPrice), stopLoss: Number(stopLoss), takeProfit: Number(takeProfit) })
       });
@@ -85,10 +69,13 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
 
       const chkRes = await fetch('/api/risk/check', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol,
           side,
+          orderType,
+          limitPrice: orderType === 'MARKET' ? undefined : Number(entryPrice),
           qty: sizeJson.data.qty,
           entryPrice: sizeJson.data.entry,
           stopLoss: sizeJson.data.stopLoss,
@@ -96,6 +83,10 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         })
       });
       const chkJson = await chkRes.json();
+      if (!chkRes.ok) {
+        setStatusMsg({ type: 'error', text: chkJson.error?.message || 'Risk check requires authorization' });
+        return;
+      }
       setRiskCheck(chkJson.data);
     } catch (err) {
       setStatusMsg({ type: 'error', text: err.message });
@@ -105,22 +96,23 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const handleExecutePaper = async () => {
     if (!sizedResult || !riskCheck?.passed) return;
     try {
-      const idempotencyKey = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const res = await fetch('/api/paper/orders', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol,
           side,
           orderType,
           timeInForce,
+          limitPrice: orderType === 'MARKET' ? undefined : sizedResult.entry,
           qty: sizedResult.qty,
-          entryPrice: sizedResult.entry,
           stopLoss: sizedResult.stopLoss,
           takeProfit: sizedResult.takeProfit,
+          trailingStop: trailOnSubmit ? { enabled: true, trailDistanceR: 0.75, activateAtR: 1.0 } : { enabled: false },
           confluenceScore: analysis?.signal?.score ?? null,
           fingerprint: riskCheck.fingerprint,
-          idempotencyKey,
+          idempotencyKey: ticketDraftKey,
           environment: 'PAPER',
           confirmed: true
         })
@@ -136,11 +128,49 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
         setStatusMsg({ type: 'success', text: msg });
         onNotice?.(msg, 'success');
         setRiskCheck(null);
+        setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
         onRefreshPortfolio?.();
       }
     } catch (err) {
       setStatusMsg({ type: 'error', text: err.message });
     }
+  };
+
+  const handleUpdatePositionSl = async (posId, payload, okMsg) => {
+    try {
+      const res = await fetch(`/api/paper/positions/${posId}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'SL trailing update failed');
+      onNotice?.(okMsg || 'Position Stop Loss updated', 'success');
+      onRefreshPortfolio?.();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleLockProfitTrail = (pos) => {
+    const spec = getSymbolSpec(pos.symbol);
+    const prec = spec?.pricePrecision ?? 2;
+    const mark = Number(pos.markPrice || pos.entryPrice);
+    const risk = Number(pos.initialRiskPerUnit || Math.abs(pos.entryPrice - (pos.stopLoss || pos.entryPrice * 0.99)));
+    const isBuy = pos.side === 'BUY';
+    const profitDist = isBuy ? (mark - pos.entryPrice) : (pos.entryPrice - mark);
+    let targetSl = isBuy
+      ? (profitDist > risk * 0.8 ? mark - risk * 0.4 : mark - risk * 0.8)
+      : (profitDist > risk * 0.8 ? mark + risk * 0.4 : mark + risk * 0.8);
+    // Lock breakeven or +0.35R if profitable enough
+    if (profitDist >= risk * 0.35) {
+      targetSl = isBuy
+        ? Math.max(pos.entryPrice, mark - risk * 0.5)
+        : Math.min(pos.entryPrice, mark + risk * 0.5);
+    }
+    targetSl = Number(targetSl.toFixed(prec));
+    handleUpdatePositionSl(pos.id, { stopLoss: targetSl }, `Trailed ${pos.symbol} SL to ${targetSl}`);
   };
 
   const handleSaveRiskConfig = async (e) => {
@@ -439,6 +469,10 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
               <label htmlFor="po-tp" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT TARGET</label>
               <input id="po-tp" type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
+            <div style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
+              <input id="po-trail" type="checkbox" checked={trailOnSubmit} onChange={e => setTrailOnSubmit(e.target.checked)} />
+              <label htmlFor="po-trail">Enable Automated Monotonic SL Trailing (activates @ 1.0R, trails 0.75R)</label>
+            </div>
           </div>
 
           <button onClick={handleSizeAndCheck} className="btn btn-primary" style={{ padding: '9px' }}>
@@ -535,17 +569,66 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                 </tr>
               </thead>
               <tbody>
-                {(portfolio?.positions || []).map(pos => (
+                {(portfolio?.positions || []).map(pos => {
+                  const trailEnabled = Boolean(pos.trailingStop?.enabled);
+                  const slVal = slDrafts[pos.id] !== undefined ? slDrafts[pos.id] : (pos.stopLoss ?? '');
+                  return (
                   <tr key={pos.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                     <td style={{ padding: '8px' }}>
                       <div style={{ fontWeight: 700 }}>{pos.symbol}</div>
-                      <span style={{ fontSize: '9px', color: 'var(--accent-cyan)' }}>{pos.source || 'PAPER'} {pos.breakevenLocked ? '• BE LOCKED' : ''}</span>
+                      <span style={{ fontSize: '9px', color: 'var(--accent-cyan)' }}>
+                        {pos.source || 'PAPER'} {pos.breakevenLocked ? '• PROFIT LOCKED' : ''} {trailEnabled ? '• AUTO TRAIL' : ''}
+                      </span>
                     </td>
                     <td style={{ padding: '8px', color: pos.side === 'BUY' ? '#10b981' : '#ef4444', fontWeight: 700 }}>{pos.side}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{pos.qty}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{pos.entryPrice} → {pos.markPrice}</td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
-                      <span style={{ color: '#ef4444' }}>{pos.stopLoss ?? '--'}</span> / <span style={{ color: '#10b981' }}>{pos.takeProfit ?? '--'}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px' }}>
+                        <input
+                          aria-label={`Stop loss for ${pos.symbol}`}
+                          type="number"
+                          step="any"
+                          value={slVal}
+                          onChange={(e) => setSlDrafts(prev => ({ ...prev, [pos.id]: e.target.value }))}
+                          style={{ width: '78px', padding: '2px 4px', fontSize: '11px', background: 'var(--bg-secondary)', color: '#f87171', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }}
+                        />
+                        <button
+                          onClick={() => handleUpdatePositionSl(pos.id, { stopLoss: Number(slVal) }, `Updated ${pos.symbol} SL -> ${slVal}`)}
+                          className="btn"
+                          style={{ padding: '2px 5px', fontSize: '10px' }}
+                          title="Move SL (supports trailing past entry into profit)"
+                        >
+                          Set SL
+                        </button>
+                      </div>
+                      <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        <span style={{ color: '#10b981', fontSize: '10px' }}>TP: {pos.takeProfit ?? '--'}</span>
+                        <button
+                          onClick={() => handleLockProfitTrail(pos)}
+                          className="btn"
+                          style={{ padding: '1px 5px', fontSize: '9px', borderColor: '#06b6d4', color: '#22d3ee' }}
+                          title="Trail Stop Loss closer to market / lock profit"
+                        >
+                          Trail SL
+                        </button>
+                        <button
+                          onClick={() => handleUpdatePositionSl(
+                            pos.id,
+                            { trailingStop: { enabled: !trailEnabled, trailDistanceR: 0.75, activateAtR: 1.0 } },
+                            `${pos.symbol} Auto-Trail ${!trailEnabled ? 'ENABLED' : 'PAUSED'}`
+                          )}
+                          className="btn"
+                          style={{
+                            padding: '1px 5px',
+                            fontSize: '9px',
+                            borderColor: trailEnabled ? '#10b981' : 'var(--border-color)',
+                            color: trailEnabled ? '#34d399' : 'var(--text-muted)'
+                          }}
+                        >
+                          {trailEnabled ? 'Auto-Trail ON' : 'Auto-Trail'}
+                        </button>
+                      </div>
                     </td>
                     <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: pos.unrealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
                       {pos.unrealizedPnl >= 0 ? `+$${pos.unrealizedPnl}` : `-$${Math.abs(pos.unrealizedPnl)}`} {pos.currentR != null ? `(${pos.currentR}R)` : ''}
@@ -555,7 +638,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                       <button onClick={() => handleClosePos(pos.id)} className="btn" style={{ padding: '3px 8px', fontSize: '11px' }}>Close</button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {(!portfolio?.positions || portfolio.positions.length === 0) && (
                   <tr>
                     <td colSpan={7} style={{ padding: '16px', textAlign: 'center', color: 'var(--text-muted)' }}>

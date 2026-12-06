@@ -15,7 +15,7 @@ export class ExecutionController {
     this.providerRegistry = providerRegistry;
     this.broadcast = broadcast || (() => {});
 
-    this.operatingMode = 'AUTOMATED';
+    this.operatingMode = 'ANALYSIS_ONLY';
     this.environment = 'PAPER';
     this.liveAuthorization = {
       authorized: false,

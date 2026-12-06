@@ -17,6 +17,7 @@ class MemoryStore {
     this.ticks = new Map();
     this.quarantine = [];
     this.signalEvents = [];
+    this.signalCheckpoints = {};
     this.trades = [];
     this.watchlists = [
       'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
@@ -36,6 +37,7 @@ class MemoryStore {
       positions: [],
       orders: [],
       pendingOrders: [],
+      idempotencyCache: [],
       dailyRealizedPnl: 0,
       tradesToday: 0,
       ordersToday: 0,
@@ -64,9 +66,11 @@ class MemoryStore {
     };
 
     this._snapshotPath = null;
+    this._localSavedAt = 0;
     this._saveTimer = null;
     this._nextTradeId = 1;
     this.pgPool = null;
+    this.pgReady = false;
   }
 
   _applySnapshotPayload(raw) {
@@ -78,10 +82,14 @@ class MemoryStore {
     }
     if (raw.paperAccount) {
       this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
+      if (!Array.isArray(this.paperAccount.idempotencyCache)) this.paperAccount.idempotencyCache = [];
       this.rolloverPaperDayIfNeeded();
     }
     if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
-    if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-2000);
+    if (raw.signalCheckpoints && typeof raw.signalCheckpoints === 'object') {
+      this.signalCheckpoints = { ...this.signalCheckpoints, ...raw.signalCheckpoints };
+    }
+    if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-5000);
     if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
     if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
     if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
@@ -91,13 +99,24 @@ class MemoryStore {
   }
 
   _buildSnapshotPayload() {
+    const savedSignals = this.signalEvents.slice(-2000);
+    // Preserve pruned stream checkpoints so verifySignalChain never false-alarms across restarts
+    const trimCount = Math.max(0, this.signalEvents.length - 2000);
+    const checkpoints = { ...this.signalCheckpoints };
+    for (let i = 0; i < trimCount; i++) {
+      const ev = this.signalEvents[i];
+      if (ev?.symbol && ev?.timeframe && ev?.eventHash) {
+        checkpoints[`${ev.symbol}:${ev.timeframe}`] = ev.eventHash;
+      }
+    }
     return {
       savedAt: Date.now(),
       watchlists: this.watchlists,
       trades: this.trades,
       paperAccount: this.paperAccount,
       riskConfig: this.riskConfig,
-      signalEvents: this.signalEvents.slice(-1000),
+      signalCheckpoints: checkpoints,
+      signalEvents: savedSignals,
       auditLog: this.auditLog.slice(0, 500),
       strategies: this.strategies,
       alertRules: this.alertRules,
@@ -108,58 +127,77 @@ class MemoryStore {
   }
 
   /**
-   * Enables local JSON disk snapshot persistence so trades, portfolio, risk config, and ledger survive restarts.
+   * Enables local JSON disk snapshot persistence and quarantines corrupt JSON files rather than overwriting them silently.
    */
   enablePersistence(snapshotPath) {
     this._snapshotPath = snapshotPath;
     try {
       if (fs.existsSync(snapshotPath)) {
         const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
+        this._localSavedAt = Number(raw.savedAt) || 0;
         this._applySnapshotPayload(raw);
         console.log(`[DB] Restored persisted state (${this.trades.length} trades, $${this.paperAccount.cash} cash)`);
       }
     } catch (err) {
-      console.warn('[DB] Snapshot load notice:', err.message);
+      try {
+        const backupPath = `${snapshotPath}.corrupt.${Date.now()}`;
+        fs.copyFileSync(snapshotPath, backupPath);
+        console.warn(`[DB] Corrupt snapshot preserved at ${backupPath}:`, err.message);
+      } catch {}
     }
   }
 
   /**
-   * Optional PostgreSQL pool initialization when DATABASE_URL and `pg` package are installed.
-   * Creates app_snapshots table and restores latest cloud snapshot when newer than local disk snapshot.
+   * Initializes PostgreSQL with error handler, table bootstrap, savedAt timestamp check & advisory lock protection.
    */
   async initPostgres(connectionString = process.env.DATABASE_URL) {
     if (!connectionString) return false;
     try {
       const pg = await import('pg');
       const Pool = pg.default?.Pool || pg.Pool;
-      this.pgPool = new Pool({
-        connectionString,
-        ssl: process.env.PG_SSL === 'false' ? false : { rejectUnauthorized: false }
+      const sslConfig = process.env.PG_SSL === 'false'
+        ? false
+        : { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' };
+
+      const pool = new Pool({ connectionString, ssl: sslConfig });
+      pool.on('error', (err) => {
+        console.warn('[DB] PostgreSQL background pool error (non-fatal):', err.message);
       });
-      await this.pgPool.query(`
+
+      await pool.query(`
         CREATE TABLE IF NOT EXISTS app_snapshots (
           id TEXT PRIMARY KEY,
           payload JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
         )
       `);
-      const res = await this.pgPool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
-      if (res.rows[0]?.payload) {
-        this._applySnapshotPayload(res.rows[0].payload);
-        console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
+      const res = await pool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
+      const cloudPayload = res.rows[0]?.payload;
+      if (cloudPayload) {
+        const cloudSavedAt = Number(cloudPayload.savedAt) || 0;
+        if (cloudSavedAt >= this._localSavedAt) {
+          this._applySnapshotPayload(cloudPayload);
+          this._localSavedAt = cloudSavedAt;
+          console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
+        } else {
+          console.log('[DB] Local snapshot newer than PostgreSQL cloud snapshot; preserving local state.');
+        }
       } else {
         console.log('[DB] PostgreSQL pool connected (app_snapshots initialized).');
       }
+      this.pgPool = pool;
+      this.pgReady = true;
       return true;
     } catch (err) {
       console.warn('[DB] PostgreSQL unavailable (using MemoryStore + atomic JSON snapshot):', err.message);
       this.pgPool = null;
+      this.pgReady = false;
       return false;
     }
   }
 
   _scheduleSnapshotSave() {
-    if (!this._snapshotPath && !this.pgPool) return;
+    if (!this._snapshotPath && !this.pgReady) return;
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
@@ -169,7 +207,13 @@ class MemoryStore {
   }
 
   flushSnapshot() {
+    this.flushSnapshotAsync().catch(() => {});
+  }
+
+  async flushSnapshotAsync() {
     const payload = this._buildSnapshotPayload();
+    this._localSavedAt = payload.savedAt;
+
     if (this._snapshotPath) {
       try {
         fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
@@ -180,15 +224,36 @@ class MemoryStore {
         console.warn('[DB] Snapshot save failed:', err.message);
       }
     }
+
+    if (this.pgReady && this.pgPool) {
+      const client = await this.pgPool.connect().catch(() => null);
+      if (!client) return;
+      try {
+        const lockRes = await client.query('SELECT pg_try_advisory_lock(940221) AS locked');
+        if (lockRes.rows[0]?.locked) {
+          await client.query(
+            `INSERT INTO app_snapshots (id, payload, updated_at)
+             VALUES ('primary', $1::jsonb, NOW())
+             ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+            [JSON.stringify(payload)]
+          );
+          await client.query('SELECT pg_advisory_unlock(940221)');
+        }
+      } catch (err) {
+        console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message);
+      } finally {
+        client.release();
+      }
+    }
+  }
+
+  async closePostgres() {
+    this.pgReady = false;
     if (this.pgPool) {
-      this.pgPool
-        .query(
-          `INSERT INTO app_snapshots (id, payload, updated_at)
-           VALUES ('primary', $1::jsonb, NOW())
-           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-          [JSON.stringify(payload)]
-        )
-        .catch(err => console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message));
+      try {
+        await this.pgPool.end();
+      } catch {}
+      this.pgPool = null;
     }
   }
 
@@ -321,7 +386,12 @@ class MemoryStore {
 
   appendSignalEvent(event) {
     this.signalEvents.push(event);
-    if (this.signalEvents.length > 5000) this.signalEvents.shift();
+    if (this.signalEvents.length > 5000) {
+      const dropped = this.signalEvents.shift();
+      if (dropped?.symbol && dropped?.timeframe && dropped?.eventHash) {
+        this.signalCheckpoints[`${dropped.symbol}:${dropped.timeframe}`] = dropped.eventHash;
+      }
+    }
     this._scheduleSnapshotSave();
     return event;
   }

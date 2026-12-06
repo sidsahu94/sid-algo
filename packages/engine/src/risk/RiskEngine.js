@@ -6,7 +6,7 @@
 
 import { getSymbolSpec } from '@trading-platform/shared';
 
-function getQuoteToUsdRate(spec, price, overrideRate = null) {
+function resolveQuoteToUsdRate(spec, price, overrideRate = null) {
   if (Number.isFinite(overrideRate) && overrideRate > 0) return overrideRate;
   if (!spec || !spec.quoteCurrency || ['USD', 'USDT', 'USDC'].includes(spec.quoteCurrency)) {
     return 1.0;
@@ -14,7 +14,7 @@ function getQuoteToUsdRate(spec, price, overrideRate = null) {
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
   }
-  return 1.0;
+  return null;
 }
 
 export class RiskEngine {
@@ -35,7 +35,14 @@ export class RiskEngine {
     }
 
     const riskBudget = balance * (riskPct / 100);
-    const usdPerQuote = getQuoteToUsdRate(spec, entry, quoteToUsdRate);
+    const usdPerQuote = resolveQuoteToUsdRate(spec, entry, quoteToUsdRate);
+    if (!Number.isFinite(usdPerQuote) || usdPerQuote <= 0) {
+      return {
+        rejected: true,
+        reason: 'MISSING_FX_CROSS_RATE',
+        details: `No USD conversion rate available for non-USD quote pair ${symbol} (${spec.quoteCurrency}).`
+      };
+    }
     const valuePerPriceUnitPerLot = spec.contractSize * usdPerQuote;
 
     const rawLots = riskBudget / (stopDistance * valuePerPriceUnitPerLot);

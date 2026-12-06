@@ -1,7 +1,7 @@
-# Antigravity Terminal — Live-Market Trading Research, Analysis & Journal Platform
+# Sid Algo Terminal — Live-Market Trading Research, Paper Desk & Journal Platform
 
-> **Master Build Specification v2**  
-> A transparent, measurable, explainable, and testable quantitative research and trading analysis platform built from the ground up to structurally eliminate look-ahead bias and repainting.
+> **Master Build Specification v2.2**  
+> A transparent, measurable, explainable, and testable quantitative research and trading analysis platform built from the ground up to structurally eliminate look-ahead bias and repainting. Note: the AI Risk Officer & chat assistants use deterministic rule-based evaluators grounded in live computed metrics, not external generative LLMs.
 
 ---
 

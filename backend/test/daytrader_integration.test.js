@@ -4,85 +4,91 @@ import http from 'node:http';
 import express from 'express';
 import { apiRouter } from '../src/routes/api.js';
 import { db } from '../src/database/db.js';
-import { riskFirewall, paperBroker, journalService } from '../src/services/platformContainer.js';
+import { riskFirewall, paperBroker, executionController, journalService } from '../src/services/platformContainer.js';
 
 test('RiskFirewall and PaperBroker enforce 11-gate rules, confirmation, and auto SL/TP logging', () => {
-  // 1. Seed a live tick so mark pricing is realistic
-  db.saveTick({ symbol: 'AAPL', price: 200, timestamp: Date.now(), feed: 'yahoo-finance', isSynthetic: false });
+  const prevMode = executionController.getState().operatingMode;
+  executionController.setOperatingMode('MANUAL', { actor: 'test' });
+  try {
+    // 1. Seed a live tick so mark pricing is realistic
+    db.saveTick({ symbol: 'AAPL', price: 200, bid: 199.95, ask: 200.05, timestamp: Date.now(), feed: 'yahoo-finance', isSynthetic: false });
 
-  // 2. Compute position size
-  const sized = riskFirewall.sizeOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    entry: 200,
-    stopLoss: 195,
-    takeProfit: 210
-  });
-  assert.equal(sized.valid, true);
-  assert.ok(sized.qty > 0);
-  assert.ok(sized.maxLossUsd <= riskFirewall.getConfig().max_loss_per_trade_usd);
+    // 2. Compute position size
+    const sized = riskFirewall.sizeOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      entry: 200,
+      stopLoss: 195,
+      takeProfit: 210
+    });
+    assert.equal(sized.valid, true);
+    assert.ok(sized.qty > 0);
+    assert.ok(sized.maxLossUsd <= riskFirewall.getConfig().max_loss_per_trade_usd);
 
-  // 3. Risk check should BLOCK an order with missing stop loss
-  const blockedCheck = riskFirewall.checkOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: 10,
-    entryPrice: 200,
-    stopLoss: null
-  });
-  assert.equal(blockedCheck.passed, false);
-  assert.equal(blockedCheck.verdict, 'BLOCK');
+    // 3. Risk check should BLOCK an order with missing stop loss
+    const blockedCheck = riskFirewall.checkOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: 10,
+      entryPrice: 200,
+      stopLoss: null
+    });
+    assert.equal(blockedCheck.passed, false);
+    assert.equal(blockedCheck.verdict, 'BLOCK');
 
-  // 4. Risk check PASS on valid sized order
-  const passCheck = riskFirewall.checkOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: sized.qty,
-    entryPrice: 200,
-    stopLoss: 195,
-    takeProfit: 210
-  });
-  assert.equal(passCheck.passed, true);
-  assert.equal(passCheck.fingerprint.length, 16);
+    // 4. Risk check PASS on valid sized order
+    const passCheck = riskFirewall.checkOrder({
+      symbol: 'AAPL',
+      side: 'BUY',
+      qty: sized.qty,
+      entryPrice: 200,
+      stopLoss: 195,
+      takeProfit: 210
+    });
+    assert.equal(passCheck.passed, true);
+    assert.equal(passCheck.fingerprint.length, 16);
 
-  // 5. PaperBroker refuses without confirmed: true
-  assert.throws(() => {
-    paperBroker.submitOrder({
+    // 5. PaperBroker refuses without confirmed: true
+    assert.throws(() => {
+      paperBroker.submitOrder({
+        symbol: 'AAPL',
+        side: 'BUY',
+        qty: sized.qty,
+        entryPrice: 200,
+        stopLoss: 195,
+        takeProfit: 210,
+        confirmed: false
+      });
+    }, /confirmation/);
+
+    // 6. PaperBroker fills with confirmed: true and triggers TP on live tick
+    const beforeTradesCount = db.getTrades().length;
+    const submitted = paperBroker.submitOrder({
       symbol: 'AAPL',
       side: 'BUY',
       qty: sized.qty,
       entryPrice: 200,
       stopLoss: 195,
       takeProfit: 210,
-      confirmed: false
+      confirmed: true
     });
-  }, /confirmation/);
+    assert.equal(submitted.position.symbol, 'AAPL');
+    assert.equal(paperBroker.getPortfolio().positions.length, 1);
 
-  // 6. PaperBroker fills with confirmed: true and triggers TP on live tick
-  const beforeTradesCount = db.getTrades().length;
-  const submitted = paperBroker.submitOrder({
-    symbol: 'AAPL',
-    side: 'BUY',
-    qty: sized.qty,
-    entryPrice: 200,
-    stopLoss: 195,
-    takeProfit: 210,
-    confirmed: true
-  });
-  assert.equal(submitted.position.symbol, 'AAPL');
-  assert.equal(paperBroker.getPortfolio().positions.length, 1);
+    // Simulate price hitting Take Profit at 210.50
+    paperBroker.onTick({ symbol: 'AAPL', price: 210.50, timestamp: Date.now() });
+    assert.equal(paperBroker.getPortfolio().positions.length, 0);
 
-  // Simulate price hitting Take Profit at 210.50
-  paperBroker.onTick({ symbol: 'AAPL', price: 210.50, timestamp: Date.now() });
-  assert.equal(paperBroker.getPortfolio().positions.length, 0);
-
-  // Trade should be auto-logged into Journal with positive profit
-  const afterTrades = db.getTrades();
-  assert.equal(afterTrades.length, beforeTradesCount + 1);
-  const closedTrade = afterTrades[afterTrades.length - 1];
-  assert.equal(closedTrade.symbol, 'AAPL');
-  assert.ok(closedTrade.pnl > 0);
-  assert.ok(closedTrade.quality);
+    // Trade should be auto-logged into Journal with positive profit
+    const afterTrades = db.getTrades();
+    assert.equal(afterTrades.length, beforeTradesCount + 1);
+    const closedTrade = afterTrades[afterTrades.length - 1];
+    assert.equal(closedTrade.symbol, 'AAPL');
+    assert.ok(closedTrade.pnl > 0);
+    assert.ok(closedTrade.quality);
+  } finally {
+    executionController.setOperatingMode(prevMode, { actor: 'test_restore' });
+  }
 });
 
 test('Scanner, TimeMachine, Analysis, Signals, and Risk API endpoints respond accurately', async () => {

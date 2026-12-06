@@ -5,7 +5,7 @@
   ],
   "exitCode": 0,
   "ok": true,
-  "durationMs": 4242,
+  "durationMs": 7154,
   "total": 4,
   "passed": 4,
   "failed": 0,
@@ -14,5 +14,5 @@
   "failures": [],
   "blockedDetails": [],
   "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\nok 1 - Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\n  ---\n  duration_ms: 122.1333\n  type: 'test'\n  ...\n# Subtest: Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\nok 2 - Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\n  ---\n  duration_ms: 1.4709\n  type: 'test'\n  ...\n# Subtest: Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\nok 3 - Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\n  ---\n  duration_ms: 60.0781\n  type: 'test'\n  ...\n# Subtest: Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\nok 4 - Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\n  ---\n  duration_ms: 2960.1438\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 3987.29\n"
+  "rawTap": "TAP version 13\n# Subtest: Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\nok 1 - Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\n  ---\n  duration_ms: 191.306\n  type: 'test'\n  ...\n# Subtest: Security: SSRF firewall blocks private, IPv6, mapped & CGNAT metadata webhook URLs in AlertService\nok 2 - Security: SSRF firewall blocks private, IPv6, mapped & CGNAT metadata webhook URLs in AlertService\n  ---\n  duration_ms: 5.0625\n  type: 'test'\n  ...\n# Subtest: Security: WS rejects query-string token, accepts header/subprotocol/HttpOnly cookie, & redacts alert webhooks\nok 3 - Security: WS rejects query-string token, accepts header/subprotocol/HttpOnly cookie, & redacts alert webhooks\n  ---\n  duration_ms: 174.4245\n  type: 'test'\n  ...\n# Subtest: Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\nok 4 - Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\n  ---\n  duration_ms: 5289.3938\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 6962.0258\n"
 }

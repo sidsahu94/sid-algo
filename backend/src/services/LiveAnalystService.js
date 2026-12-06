@@ -148,12 +148,18 @@ export class LiveAnalystService {
     const lastBar = bars[bars.length - 1];
     const diag = dataHealthTracker.getSymbolDiagnostics(sym);
     const closedCount = bars.filter(b => b.state !== 'FORMING').length;
-    const healthScore = diag.known ? diag.score : (closedCount >= 25 && !lastBar?.isSynthetic ? 85 : 0);
+    const healthScore = diag.known ? diag.score : 0;
 
     const isSynthetic = Boolean(latestTick?.isSynthetic ?? lastBar?.isSynthetic ?? false);
     const dataMode = isSynthetic
       ? 'SYNTHETIC'
-      : (!diag.known && bars.length === 0 ? 'OFFLINE' : (lastBar?.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE'));
+      : (!latestTick && bars.length === 0
+          ? 'OFFLINE'
+          : (latestTick?.dataMode === 'CACHED'
+              ? 'CACHED'
+              : (lastBar?.exchangeDelayMinutes > 0
+                  ? 'DELAYED'
+                  : (diag.known || latestTick?.dataMode === 'LIVE' ? 'LIVE' : 'HISTORICAL'))));
 
     const spreadPct = (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0)
       ? ((latestTick.ask - latestTick.bid) / latestTick.bid) * 100

@@ -134,10 +134,10 @@ test('RiskFirewall + PaperBroker + AutoTrader: validates USDJPY conversion, blac
     assert.ok(dec);
     assert.equal(dec.action, 'EXECUTED');
 
-    // +1R reached (150 + 5 = 155) -> AutoTrader locks breakeven SL at 150
+    // +1R reached (150 + 5 = 155) -> AutoTrader locks profit breakeven+buffer SL >= entry
     at.onTick({ symbol: 'SOLUSDT', price: 155.2, timestamp: Date.now(), isSynthetic: false });
     const solPos = db.paperAccount.positions.find(p => p.symbol === 'SOLUSDT');
-    assert.equal(solPos.stopLoss, 150);
+    assert.ok(solPos.stopLoss >= solPos.entryPrice, 'Breakeven+buffer SL must sit at or above entry');
     assert.equal(solPos.breakevenLocked, true);
 
     // Cleanup opened test position

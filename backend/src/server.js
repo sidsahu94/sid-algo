@@ -34,18 +34,17 @@ const __dirname = path.dirname(__filename);
 const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
 const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', '..', 'database', 'runtime-snapshot.json');
 
-// Enable durable disk state restoration & autosave + optional PostgreSQL pool
+// Fail-closed strict auth check when explicitly requested in production
+if (process.env.NODE_ENV === 'production' && process.env.REQUIRE_STRICT_AUTH === 'true' && !process.env.API_AUTH_TOKEN) {
+  console.error('[Security] Fatal: REQUIRE_STRICT_AUTH=true in production requires API_AUTH_TOKEN to be set.');
+  process.exit(1);
+}
+
+// Enable durable disk state restoration & autosave (PostgreSQL initialized before listening in startServer)
 db.enablePersistence(snapshotPath);
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
 executionController.restoreFromDb();
-db.initPostgres().then((connected) => {
-  if (connected) {
-    alertService.restoreFromDb();
-    autoTrader.restoreFromDb();
-    executionController.restoreFromDb();
-  }
-}).catch(() => {});
 
 const app = express();
 app.disable('x-powered-by');
@@ -53,12 +52,16 @@ app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
 
-// HTTP Security Headers
+// HTTP Security & CSP Headers
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+  );
   next();
 });
 
@@ -66,7 +69,22 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
   : null;
 
-app.use(cors(allowedOrigins ? { origin: allowedOrigins, credentials: true } : {}));
+app.use(cors({
+  origin: (origin, cb) => {
+    if (!origin) return cb(null, true); // Same-origin / server-to-server / CLI
+    if (allowedOrigins) {
+      return allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('Origin not allowed by CORS'));
+    }
+    if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+      return cb(null, true);
+    }
+    if (origin.endsWith('.onrender.com') && origin.includes('sid-algo-terminal')) {
+      return cb(null, true);
+    }
+    return cb(null, false);
+  },
+  credentials: true
+}));
 app.use(express.json({ limit: '128kb' }));
 
 // Lightweight Sliding-Window Rate Limiter on expensive/mutating routes
@@ -107,8 +125,8 @@ if (fs.existsSync(frontendDistDir)) {
 } else {
   app.get('/', (req, res) => {
     res.json({
-      name: 'Trading Platform Engine & Gateway',
-      version: '2.1.0',
+      name: 'Sid Algo Terminal & Gateway',
+      version: '2.2.0',
       status: runtimeState.isReady ? 'online' : 'warming',
       timestamp: Date.now()
     });
@@ -182,12 +200,18 @@ if (yahoo && yahooSymbols.length > 0) {
 async function prefillInitialData() {
   console.log(`[Ingestion] Parallel pre-fill, live macro/calendar sync & multi-TF scan across ${watchlist.length} symbols...`);
 
-  // Sync calendar & macro first so initial closed-bar analysis incorporates active blackout & regime checks
-  const [macroRes, calRes] = await Promise.all([
-    macroService.refreshLiveData(providerRegistry.yahoo),
-    calendarService.refreshLiveEvents()
-  ]);
-  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh;
+  // Sync calendar & macro safely so transient external failures never block startup readiness
+  let macroRes = { lastLiveRefresh: Date.now(), sources: { DFII10: 'BOOTSTRAP' }, cotLive: false };
+  let calRes = { source: 'BOOTSTRAP', count: 0 };
+  try {
+    [macroRes, calRes] = await Promise.all([
+      macroService.refreshLiveData(providerRegistry.yahoo),
+      calendarService.refreshLiveEvents()
+    ]);
+  } catch (err) {
+    console.warn('[Macro/Calendar] Initial external sync partial:', err.message);
+  }
+  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh || Date.now();
   runtimeState.lastCalendarSyncAt = Date.now();
 
   await Promise.all(watchlist.map(async (sym) => {
@@ -199,7 +223,7 @@ async function prefillInitialData() {
       for (const bar of bars5m) db.saveCandle(bar);
       for (const bar of bars1h) db.saveCandle(bar);
 
-      if (bars5m.length > 0) {
+      if (bars5m.length > 0 && !db.getLatestTick(sym)) {
         const last = bars5m[bars5m.length - 1];
         db.saveTick({
           symbol: sym,
@@ -207,7 +231,7 @@ async function prefillInitialData() {
           timestamp: last.timestamp,
           feed: last.feed,
           isSynthetic: Boolean(last.isSynthetic),
-          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'LIVE')
+          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'CACHED')
         });
       }
       await liveAnalyst.analyzeSymbol(sym, '5m', { readOnly: false, commit: true, recordAll: false, skipFetch: true, skipHtfFetch: true });
@@ -219,7 +243,7 @@ async function prefillInitialData() {
   runtimeState.lastPrefillAt = Date.now();
   runtimeState.isReady = true;
 
-  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources.DFII10}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
+  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
   console.log('[Ingestion] Parallel pre-fill, live macro sync & initial algo analysis complete.');
 }
 
@@ -243,31 +267,70 @@ function getLanAddresses() {
   return ips;
 }
 
-server.listen(PORT, HOST, async () => {
-  const lanIps = getLanAddresses();
-  console.log(`====================================================`);
-  console.log(`🚀 Sid Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
-  console.log(`🏠 Local URL:   http://localhost:${PORT}`);
-  for (const ip of lanIps) {
-    console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+async function startServer() {
+  try {
+    const pgConnected = await db.initPostgres();
+    if (pgConnected) {
+      alertService.restoreFromDb();
+      autoTrader.restoreFromDb();
+      executionController.restoreFromDb();
+    }
+  } catch (err) {
+    console.warn('[DB] PostgreSQL startup restore notice:', err.message);
   }
-  console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
-  console.log(`🤖 AutoTrader:  ${autoTrader.getConfig().enabled ? 'ACTIVE (Paper Firewall Guarded)' : 'PAUSED'}`);
-  console.log(`====================================================`);
-  await prefillInitialData();
-});
 
-function handleShutdown() {
-  console.log('\n[Server] Saving snapshot and shutting down gracefully...');
+  server.listen(PORT, HOST, async () => {
+    const lanIps = getLanAddresses();
+    console.log(`====================================================`);
+    console.log(`🚀 Sid Algo Terminal LIVE (Desktop / Tablet / Mobile PWA)`);
+    console.log(`🏠 Local URL:   http://localhost:${PORT}`);
+    for (const ip of lanIps) {
+      console.log(`📱 Mobile/LAN:  http://${ip}:${PORT}`);
+    }
+    console.log(`📡 WebSocket:   ws://localhost:${PORT}/ws`);
+    console.log(`🤖 AutoTrader:  ${autoTrader.getConfig().enabled ? 'ACTIVE (Paper Firewall Guarded)' : 'PAUSED'}`);
+    console.log(`====================================================`);
+    await prefillInitialData();
+  });
+}
+
+startServer();
+
+let shuttingDown = false;
+async function handleShutdown(signal = 'SIGTERM') {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[Server] ${signal} received: flushing snapshot & shutting down gracefully...`);
   clearInterval(macroRefreshTimer);
   pipeline.close();
-  db.flushSnapshot();
   wsGateway.close();
+
+  const forceTimer = setTimeout(() => {
+    console.warn('[Server] Forced exit after 5s shutdown grace timeout.');
+    process.exit(1);
+  }, 5000);
+  forceTimer.unref?.();
+
+  try {
+    await db.flushSnapshotAsync();
+    await db.closePostgres();
+  } catch (err) {
+    console.warn('[Server] Shutdown persistence notice:', err.message);
+  }
+
   server.close(() => {
-    console.log('[Server] Closed all listeners. Exit.');
+    clearTimeout(forceTimer);
+    console.log('[Server] Closed all listeners cleanly. Exit.');
     process.exit(0);
   });
 }
 
-process.on('SIGINT', handleShutdown);
-process.on('SIGTERM', handleShutdown);
+process.on('SIGINT', () => handleShutdown('SIGINT'));
+process.on('SIGTERM', () => handleShutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  console.error('[Process] Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught exception:', err);
+  handleShutdown('uncaughtException');
+});

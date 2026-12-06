@@ -63,11 +63,12 @@ test('Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock de
 test('Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation', () => {
   // REG-05: OandaProvider.isConfigured is boolean property (not function) -> never throws TypeError
   const ec = new ExecutionController({ db, providerRegistry });
+  ec.setOperatingMode('MANUAL', { actor: 'test' });
   assert.doesNotThrow(() => ec.getState());
 
   // REG-06: Pending SELL LIMIT fills at triggerPrice even when trigger gaps > 2% above prior tick
   db.paperAccount = {
-    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [],
+    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [], idempotencyCache: [],
     dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0, tradingDay: new Date().toISOString().slice(0, 10)
   };
   db.saveTick({ symbol: 'ETHUSDT', price: 3180, timestamp: Date.now() });
@@ -93,4 +94,99 @@ test('Regression REG-07: Path-traversal strings in REST symbol params strictly r
   } finally {
     await srv.close();
   }
+});
+
+test('Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing & FX cross conversion', async () => {
+  const { RiskEngine, SignalEngine, verifySignalChain } = await import('@trading-platform/engine');
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+
+  // REG-08 & REG-09: Client _forceFill & forged entryPrice ignored/blocked over API
+  const srv = await startIsolatedTestServer();
+  try {
+    await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'ANALYSIS_ONLY' })
+    });
+    const forgedForceRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.05,
+        entryPrice: 100, stopLoss: 63000, takeProfit: 68000, confirmed: true, _forceFill: true
+      })
+    });
+    assert.equal(forgedForceRes.status, 403, 'Client _forceFill must never bypass ANALYSIS_ONLY gate');
+
+    await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'MANUAL' })
+    });
+    const forgedPriceRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.05,
+        entryPrice: 50000, stopLoss: 63000, takeProfit: 68000, confirmed: true, idempotencyKey: 'reg10-key'
+      })
+    });
+    assert.equal(forgedPriceRes.status, 201);
+    const filledJson = await forgedPriceRes.json();
+    assert.ok(filledJson.data.position.entryPrice > 60000, 'MARKET order must fill at authoritative server tick instead of client entryPrice');
+
+    // REG-10: Idempotency key reuse with different payload -> HTTP 409 IDEMPOTENCY_CONFLICT
+    const conflictRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+        stopLoss: 63000, takeProfit: 68000, confirmed: true, idempotencyKey: 'reg10-key'
+      })
+    });
+    assert.equal(conflictRes.status, 409);
+
+    // REG-11: Manual SL trailing past entry into profit + Automated monotonic ratchet
+    const posId = filledJson.data.position.id;
+    const entry = filledJson.data.position.entryPrice;
+    db.saveTick({ symbol: 'BTCUSDT', price: entry + 2000, bid: entry + 1999, ask: entry + 2001, timestamp: Date.now() });
+    const trailPatch = await fetch(`${srv.baseUrl}/api/paper/positions/${posId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        stopLoss: entry + 500,
+        trailingStop: { enabled: true, trailDistance: 400, activateAtR: 0 }
+      })
+    });
+    assert.equal(trailPatch.status, 200);
+    const patched = await trailPatch.json();
+    assert.ok(patched.data.position.stopLoss > entry, 'Manual SL trailing must permit locking profit above entry');
+    assert.equal(patched.data.position.breakevenLocked, true);
+  } finally {
+    await srv.close();
+  }
+
+  // REG-12: FX non-USD cross pair conversion resolves JPY & rejects missing conversion rate
+  db.saveTick({ symbol: 'USDJPY', price: 150, timestamp: Date.now() });
+  const fxFw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const jpySized = fxFw.sizeOrder({ symbol: 'EURJPY', side: 'BUY', entry: 162, stopLoss: 161, takeProfit: 164 });
+  assert.equal(jpySized.valid, true);
+  assert.ok(jpySized.usdPerQuote && Math.abs(jpySized.usdPerQuote - (1 / 150)) < 1e-6);
+
+  const riskEngine = new RiskEngine();
+  const missingCross = riskEngine.calculatePositionSize({ balance: 25000, riskPct: 1, entry: 0.85, stopLoss: 0.84, symbol: 'EURGBP', quoteToUsdRate: null });
+  assert.equal(missingCross.rejected, true);
+  assert.equal(missingCross.reason, 'MISSING_FX_CROSS_RATE');
+
+  // REG-13: Checkpointed signal ledger remains verified after trimming prefix
+  const eng = new SignalEngine();
+  const baseCandles = Array.from({ length: 45 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 2, 1) + i * 300000,
+    closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 300000,
+    open: 100 + i * 0.2, high: 101 + i * 0.2, low: 99.5 + i * 0.2, close: 100.8 + i * 0.2, volume: 1000
+  }));
+  const e1 = eng.evaluate({ symbol: 'BTCUSDT', timeframe: '5m', candles: baseCandles.slice(0, 40), dataHealth: 95 });
+  const e2 = eng.evaluate({ symbol: 'BTCUSDT', timeframe: '5m', candles: baseCandles, dataHealth: 95 });
+  const trimmedCheck = verifySignalChain([e2], { 'BTCUSDT:5m': e1.eventHash });
+  assert.equal(trimmedCheck.verified, true);
 });

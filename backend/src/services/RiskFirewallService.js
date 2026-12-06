@@ -24,6 +24,8 @@ const ALLOWED_CONFIG_SCHEMA = {
   enforce_equity_window: { type: 'boolean' },
   pdt_guard: { type: 'boolean' },
   kill_switch_active: { type: 'boolean' },
+  max_open_positions: { type: 'number', min: 1, max: 50 },
+  max_tick_age_ms: { type: 'number', min: 5000, max: 3600000 },
   no_entries_before: { type: 'time' },
   no_entries_after: { type: 'time' },
   flat_by: { type: 'time' },
@@ -53,9 +55,11 @@ export function getQuoteToUsdRate(spec, price, db = null) {
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
   }
-  const cross = db?.getLatestTick?.(`${spec.quoteCurrency}USD`);
-  if (cross?.price > 0) return cross.price;
-  return 1.0;
+  const direct = db?.getLatestTick?.(`${spec.quoteCurrency}USD`);
+  if (direct?.price > 0) return direct.price;
+  const inverse = db?.getLatestTick?.(`USD${spec.quoteCurrency}`);
+  if (inverse?.price > 0) return 1 / inverse.price;
+  return null;
 }
 
 export class RiskFirewallService {
@@ -117,7 +121,7 @@ export class RiskFirewallService {
       symbol: order.symbol,
       side: order.side,
       qty: Number(order.qty),
-      type: order.type || 'market',
+      orderType: String(order.orderType || order.type || 'MARKET').toUpperCase(),
       limitPrice: order.limitPrice ? Number(order.limitPrice) : null,
       stopLoss: order.stopLoss ? Number(order.stopLoss) : null,
       takeProfit: order.takeProfit ? Number(order.takeProfit) : null
@@ -142,8 +146,21 @@ export class RiskFirewallService {
     const acct = this.db.paperAccount;
     const isLong = side.toUpperCase() === 'BUY';
 
-    const effEntry = (Number.isFinite(freshPrice) && freshPrice > 0 && isLong && freshPrice > numEntry) ? freshPrice
-      : (Number.isFinite(freshPrice) && freshPrice > 0 && !isLong && freshPrice < numEntry) ? freshPrice
+    // Incorporate live ask/bid + slippage buffer into sizing so MARKET fills never breach max_loss_per_trade_usd
+    let worstFill = Number.isFinite(freshPrice) && freshPrice > 0 ? freshPrice : null;
+    if (worstFill == null && this.db?.getLatestTick) {
+      const tick = this.db.getLatestTick(sym);
+      if (tick?.price > 0) {
+        const slipBps = spec.assetClass === 'CRYPTO' ? 0.00015 : 0.0001;
+        const base = isLong
+          ? ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price * 1.0001)
+          : ((Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price * 0.9999);
+        worstFill = isLong ? (base + tick.price * slipBps) : Math.max(0.000001, base - tick.price * slipBps);
+      }
+    }
+
+    const effEntry = (Number.isFinite(worstFill) && worstFill > 0 && isLong && worstFill > numEntry) ? worstFill
+      : (Number.isFinite(worstFill) && worstFill > 0 && !isLong && worstFill < numEntry) ? worstFill
       : numEntry;
 
     const unitRisk = isLong ? (effEntry - numStop) : (numStop - effEntry);
@@ -156,6 +173,9 @@ export class RiskFirewallService {
     }
 
     const usdPerQuote = getQuoteToUsdRate(spec, effEntry, this.db);
+    if (!Number.isFinite(usdPerQuote) || usdPerQuote <= 0) {
+      return { valid: false, qty: 0, reason: `Missing USD conversion rate for ${spec.quoteCurrency} cross pair (${sym})` };
+    }
     const perUnitNotional = effEntry * spec.contractSize * usdPerQuote;
     const riskPerLotOrShare = unitRisk * spec.contractSize * usdPerQuote;
 
@@ -200,6 +220,7 @@ export class RiskFirewallService {
       notional,
       maxLossUsd,
       targetProfitUsd,
+      usdPerQuote: Number(usdPerQuote.toFixed(6)),
       rrr,
       limitingFactor
     };
@@ -231,10 +252,26 @@ export class RiskFirewallService {
       reasons.push('format: Missing valid symbol, side (BUY/SELL), finite positive qty, or entryPrice.');
     }
 
-    // Reject synthetic data feeds when checking live/real execution modes unless test explicitly passes synthetic
+    // Reject synthetic data feeds & stale ticks
     const latestTick = this.db.getLatestTick?.(sym);
     if (latestTick?.isSynthetic && process.env.NODE_ENV === 'production') {
       reasons.push(`data: ${sym} latest tick is SYNTHETIC and blocked from execution.`);
+    }
+    const maxTickAge = Number(cfg.max_tick_age_ms) || 180000;
+    if (latestTick && Number.isFinite(latestTick.timestamp) && Date.now() - latestTick.timestamp > maxTickAge) {
+      reasons.push(`stale_data: ${sym} latest tick is ${Math.round((Date.now() - latestTick.timestamp) / 1000)}s old (max ${Math.round(maxTickAge / 1000)}s).`);
+    }
+
+    // Gate 1B: Lot step, minLot, and maxLot validation on manual & auto orders
+    if (Number.isFinite(qty) && qty > 0) {
+      if (qty < spec.minLot || qty > spec.maxLot) {
+        reasons.push(`lot_bounds: Qty ${qty} outside instrument bounds [${spec.minLot}, ${spec.maxLot}].`);
+      } else {
+        const steps = qty / spec.lotStep;
+        if (Math.abs(steps - Math.round(steps)) > 1e-4) {
+          reasons.push(`lot_step: Qty ${qty} must align with lotStep ${spec.lotStep}.`);
+        }
+      }
     }
 
     // Gate 2: Blocked Ticker List
@@ -249,7 +286,11 @@ export class RiskFirewallService {
     }
 
     // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer
-    const usdPerQuote = getQuoteToUsdRate(spec, entry, this.db);
+    const usdPerQuoteRaw = getQuoteToUsdRate(spec, entry, this.db);
+    if (!Number.isFinite(usdPerQuoteRaw) || usdPerQuoteRaw <= 0) {
+      reasons.push(`fx_rate: Missing USD conversion rate for ${spec.quoteCurrency} quote pair (${sym}).`);
+    }
+    const usdPerQuote = usdPerQuoteRaw || 0;
     const notional = Number.isFinite(qty * entry) ? qty * entry * spec.contractSize * usdPerQuote : 0;
     const marginNeeded = notional / spec.defaultLeverage;
     if (notional > 0 && notional < cfg.min_order_usd) {
@@ -268,10 +309,14 @@ export class RiskFirewallService {
       reasons.push(`position: Deployed value $${marginNeeded.toFixed(2)} exceeds max_position_pct (${cfg.max_position_pct}%).`);
     }
 
-    // Gate 6: Duplicate Position Guard (same side)
+    // Gate 6: Duplicate Position Guard (same side) & Max Open Positions Guard
     const alreadyOpenSameSide = acct.positions.some(p => p.symbol === sym && p.side === side);
     if (alreadyOpenSameSide) {
       reasons.push(`duplicate: Open ${side} position already active on ${sym}.`);
+    }
+    const maxOpenPos = Number(cfg.max_open_positions) || 8;
+    if (!alreadyOpenSameSide && acct.positions.length >= maxOpenPos) {
+      reasons.push(`max_positions: Reached max_open_positions (${maxOpenPos}).`);
     }
 
     // Gate 7 & 8: Daily Order & Trade Count Limits
@@ -333,12 +378,12 @@ export class RiskFirewallService {
       }
     }
 
-    // Gate 12: Enforce US Equity Window & PDT Guard when toggled on
+    // Gate 12: Enforce US Equity Window, flat_by Cutoff & PDT Guard when toggled on
     const isEquity = spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF';
     if (isEquity && cfg.enforce_equity_window) {
       const hhmm = getNewYorkHHMM();
-      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30')) {
-        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} ET; current ${hhmm} ET).`);
+      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30') || (cfg.flat_by && hhmm >= cfg.flat_by)) {
+        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} / flat_by ${cfg.flat_by} ET; current ${hhmm} ET).`);
       }
     }
     if (isEquity && cfg.pdt_guard && acct.cash < 25000 && acct.tradesToday >= 3) {
@@ -365,7 +410,7 @@ export class RiskFirewallService {
       symbol: sym,
       side,
       qty,
-      type: order.type || 'market',
+      orderType: order.orderType || order.type || 'MARKET',
       limitPrice: order.limitPrice,
       stopLoss,
       takeProfit

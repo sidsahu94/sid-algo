@@ -13,8 +13,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', '.agents']);
-const IGNORE_FILES = new Set(['package-lock.json', 'CODEBASE_FULL.md']);
+const IGNORE_DIRS = new Set(['node_modules', '.git', 'dist', 'coverage', '.agents', 'reports']);
+const IGNORE_FILES = new Set(['package-lock.json', 'CODEBASE_FULL.md', 'runtime-snapshot.json']);
 const INCLUDE_EXTS = new Set(['.js', '.jsx', '.json', '.sql', '.md', '.css', '.html', '.example']);
 
 const LANG_MAP = {

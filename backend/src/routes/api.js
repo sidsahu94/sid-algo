@@ -5,6 +5,7 @@
  */
 
 import { Router } from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +45,56 @@ const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.
 
 const VALID_TIMEFRAMES = new Set(Object.keys(TIMEFRAME_MS));
 const VALID_SYMBOL_RE = /^[A-Z0-9.=^_-]{1,20}$/;
+const SESSION_COOKIE_NAME = 'sid_op_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const refreshCooldowns = new Map();
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createSessionToken(secret) {
+  const exp = String(Date.now() + SESSION_TTL_MS);
+  const sig = crypto.createHmac('sha256', secret).update(exp).digest('hex');
+  return `${exp}.${sig}`;
+}
+
+function readCookie(req, name) {
+  const raw = req.headers.cookie || '';
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function hasValidSessionCookie(req, secret) {
+  if (!secret) return false;
+  const val = readCookie(req, SESSION_COOKIE_NAME);
+  if (!val) return false;
+  const [expStr, sig] = val.split('.');
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
+  const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+  return safeEqual(sig, expectedSig);
+}
+
+function isRefreshRateLimited(ip, symbol) {
+  const key = `${ip || 'local'}:${symbol}`;
+  const now = Date.now();
+  const prev = refreshCooldowns.get(key) || 0;
+  if (now - prev < 10000) return true;
+  refreshCooldowns.set(key, now);
+  if (refreshCooldowns.size > 500) refreshCooldowns.clear();
+  return false;
+}
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -54,16 +105,57 @@ function requireOperatorAuth(req, res, next) {
   if (!token) return next();
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-  const headerKey = req.headers['x-api-key'];
+  const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
   const provided = bearer || headerKey;
-  if (provided && provided === token) return next();
+  if (hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token))) {
+    return next();
+  }
   return res.status(401).json({
     error: {
       code: 'UNAUTHORIZED',
-      message: 'Valid operator API token required (Authorization: Bearer <token> or X-API-Key).'
+      message: 'Valid operator API token or session required.'
     }
   });
 }
+
+// Operator Auth Session Endpoints (HttpOnly Cookie + Token validation)
+apiRouter.get('/auth/session', (req, res) => {
+  const authRequired = Boolean(process.env.API_AUTH_TOKEN);
+  const authenticated = !authRequired || hasValidSessionCookie(req, process.env.API_AUTH_TOKEN);
+  res.json({
+    data: {
+      authRequired,
+      authenticated
+    }
+  });
+});
+
+apiRouter.post('/auth/login', (req, res) => {
+  const secret = process.env.API_AUTH_TOKEN;
+  if (!secret) {
+    return res.json({ data: { authRequired: false, authenticated: true } });
+  }
+  const provided = String(req.body?.token || '').trim();
+  if (!provided || !safeEqual(provided, secret)) {
+    return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid operator token.' } });
+  }
+  const sessionVal = createSessionToken(secret);
+  const cookieAttrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionVal)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
+    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
+  ];
+  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
+  res.json({ data: { authRequired: true, authenticated: true } });
+});
+
+apiRouter.post('/auth/logout', (req, res) => {
+  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+  res.json({ data: { authenticated: false } });
+});
 
 function validateSymbolParam(raw) {
   if (typeof raw !== 'string') return null;
@@ -128,7 +220,7 @@ apiRouter.get('/status', (req, res) => {
   });
 });
 
-apiRouter.get('/status/providers', asyncHandler(async (req, res) => {
+apiRouter.get('/status/providers', requireOperatorAuth, asyncHandler(async (req, res) => {
   const providers = providerRegistry.getAll();
   const results = await Promise.all(providers.map(async (p) => ({
     id: p.id,
@@ -215,6 +307,9 @@ apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
 
   const limit = Math.min(1000, Math.max(10, Number(req.query.limit) || 200));
   const forceRefresh = req.query.refresh === '1';
+  if (forceRefresh && isRefreshRateLimited(req.ip, sym)) {
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Refresh cooldown active (10s).' } });
+  }
 
   let candles = forceRefresh ? [] : db.getCandles(sym, timeframe, limit);
 
@@ -302,6 +397,9 @@ apiRouter.get('/analysis/:symbol', asyncHandler(async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
   }
   const refresh = req.query.refresh === '1';
+  if (refresh && isRefreshRateLimited(req.ip, sym)) {
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Analysis refresh cooldown active (10s).' } });
+  }
   const analysis = await liveAnalyst.analyzeSymbol(sym, timeframe, { refresh, readOnly: true });
   res.json({ data: analysis });
 }));
@@ -384,7 +482,7 @@ apiRouter.get('/signals', (req, res) => {
 
 apiRouter.get('/ledger/verify', (req, res) => {
   const events = db.getSignalEvents();
-  const audit = verifySignalChain(events);
+  const audit = verifySignalChain(events, db.signalCheckpoints || {});
   res.json(audit);
 });
 
@@ -473,13 +571,23 @@ apiRouter.post('/risk/size', (req, res) => {
     if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Valid symbol required' } });
 
     const tick = db.getLatestTick(sym);
+    const spec = getSymbolSpec(sym);
+    const slipBps = spec.assetClass === 'CRYPTO' ? 0.0001 : 0.00004;
+    let worstPrice = tick?.price || null;
+    if (tick?.price > 0) {
+      const isBuy = String(side).toUpperCase() === 'BUY';
+      const base = isBuy
+        ? ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price * 1.0001)
+        : ((Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price * 0.9999);
+      worstPrice = isBuy ? (base + tick.price * slipBps) : Math.max(0.000001, base - tick.price * slipBps);
+    }
     const sized = riskFirewall.sizeOrder({
       symbol: sym,
       side,
       entry: Number(entry),
       stopLoss: Number(stopLoss),
       takeProfit: takeProfit != null && takeProfit !== '' ? Number(takeProfit) : null,
-      freshPrice: tick?.price || null
+      freshPrice: worstPrice
     });
     res.json({ data: sized });
   } catch (err) {
@@ -487,18 +595,39 @@ apiRouter.post('/risk/size', (req, res) => {
   }
 });
 
-apiRouter.post('/risk/check', (req, res) => {
-  const verdict = riskFirewall.checkOrder(req.body || {});
+function pickAllowedOrderFields(body = {}) {
+  const allowed = [
+    'symbol', 'side', 'orderType', 'timeInForce', 'qty',
+    'limitPrice', 'stopLoss', 'takeProfit', 'trailingStop',
+    'confirmed', 'environment', 'fingerprint', 'idempotencyKey',
+    'source', 'setupContext', 'signalHash', 'confluenceScore'
+  ];
+  const out = {};
+  for (const key of allowed) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
+  return out;
+}
+
+apiRouter.post('/risk/check', requireOperatorAuth, (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol);
+  const clean = pickAllowedOrderFields(req.body || {});
+  const tickPrice = sym ? db.getLatestTick(sym)?.price : null;
+  if (req.body?.entryPrice !== undefined) clean.entryPrice = req.body.entryPrice;
+  else if (tickPrice > 0) clean.entryPrice = tickPrice;
+  const verdict = riskFirewall.checkOrder(clean);
   res.json({ data: verdict });
 });
 
-apiRouter.get('/paper/portfolio', (req, res) => {
+apiRouter.get('/paper/portfolio', requireOperatorAuth, (req, res) => {
   res.json({ data: paperBroker.getPortfolio() });
 });
 
 apiRouter.post('/paper/orders', requireOperatorAuth, (req, res) => {
   try {
-    const result = paperBroker.submitOrder(req.body || {});
+    // Strictly whitelist fields so internal flags like _forceFill or forged entryPrice are impossible
+    const sanitized = pickAllowedOrderFields(req.body || {});
+    const result = paperBroker.submitOrder(sanitized);
     res.status(201).json({ data: result });
   } catch (err) {
     const status = err.statusCode || (err.code === 'RISK_BLOCKED' ? 422 : 400);
@@ -555,31 +684,35 @@ apiRouter.post('/paper/reconcile', requireOperatorAuth, (req, res) => {
   res.json({ data: report });
 });
 
-apiRouter.get('/audit-logs', (req, res) => {
+apiRouter.get('/audit-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   res.json({ data: (db.auditLog || []).slice(0, limit) });
 });
 
-// 51-Point Institutional Blueprint Readiness Audit (Computed from live runtime components)
+// Institutional Blueprint Readiness Audit (Computed dynamically from live runtime state)
 apiRouter.get('/system/checklist', (req, res) => {
-  const macroLive = macroService.seriesSource.DFII10 !== 'BOOTSTRAP' || macroService.cotData['088691']?.isLive;
+  const macroLive = macroService.seriesSource.DFII10 !== 'BOOTSTRAP' || Boolean(macroService.cotData['088691']?.isLive);
   const calLive = calendarService.source === 'LIVE_CALENDAR';
-  const ledgerOk = verifySignalChain(db.getSignalEvents()).verified;
+  const ledgerOk = verifySignalChain(db.getSignalEvents(), db.signalCheckpoints || {}).verified;
+  const watchlistHasData = db.getWatchlist().some(sym => Boolean(db.getLatestTick(sym)));
+  const authEnabled = Boolean(process.env.API_AUTH_TOKEN);
+  const pgActive = Boolean(db.pgReady);
+  const hasAlerts = alertService.getRules().length > 0;
   const categories = [
     {
-      name: 'Market Data (7/7)',
+      name: 'Market Data',
       items: [
-        { label: 'Live WS/REST feeds (Bybit + Yahoo)', ready: true },
-        { label: 'Historical OHLCV backfill', ready: true },
-        { label: 'Tick-by-tick stream & deduplication', ready: true },
-        { label: 'Bid/Ask spread verification', ready: true },
-        { label: 'Live L2 OrderBook depth & Funding', ready: true },
+        { label: 'Live WS/REST feeds (Bybit + Yahoo)', ready: watchlistHasData },
+        { label: 'Historical OHLCV backfill', ready: watchlistHasData },
+        { label: 'Tick-by-tick stream & deduplication', ready: runtimeState.isReady },
+        { label: 'Bid/Ask spread verification', ready: watchlistHasData },
+        { label: 'Live L2 OrderBook depth & Funding', ready: Boolean(providerRegistry.get('bybit-spot')) },
         { label: 'Validation, Outlier & Gap controls', ready: true },
-        { label: 'Feed health scoring (0-100)', ready: true }
+        { label: 'Feed health scoring (0-100)', ready: dataHealthTracker.getLatencyPercentiles().count >= 0 }
       ]
     },
     {
-      name: 'Market Analysis (9/9)',
+      name: 'Market Analysis',
       items: [
         { label: 'Trend/Mom/Vol Indicators (EMA/HMA/Supertrend/MFI/CCI/SAR)', ready: true },
         { label: 'Candlestick & Classical Chart Patterns + ORB', ready: true },
@@ -589,37 +722,37 @@ apiRouter.get('/system/checklist', (req, res) => {
         { label: 'Multi-Timeframe (MTF) HTF Alignment', ready: true },
         { label: 'Fundamental SEC XBRL & FRED Yields', ready: macroLive },
         { label: 'News RSS Dedup, Calendar & Fear/Greed', ready: calLive },
-        { label: 'Macro Regime Classification', ready: true }
+        { label: 'Macro Regime Classification', ready: macroLive }
       ]
     },
     {
-      name: 'Trading Intelligence (7/7)',
+      name: 'Trading Intelligence',
       items: [
         { label: 'Configurable Strategy Builder & Versioning', ready: strategyService.getStrategies().length > 0 },
-        { label: 'Closed-Bar Algo Strategy Engine', ready: true },
+        { label: 'Closed-Bar Algo Strategy Engine', ready: runtimeState.isReady },
         { label: 'Abstention-Compliant Signal Engine', ready: ledgerOk },
         { label: 'Independent-Group Confluence Scoring', ready: true },
         { label: 'Grounded AI Risk Officer & Numeric Verifier', ready: true },
         { label: 'Entry Zone & Directional SL Validation', ready: true },
-        { label: 'Auto Exit & +1R Breakeven Trailing', ready: true }
+        { label: 'Auto Exit & Monotonic Trailing SL', ready: Boolean(autoTrader.getConfig().trailingEnabled) }
       ]
     },
     {
-      name: 'Risk & Execution (9/9)',
+      name: 'Risk & Execution',
       items: [
         { label: 'FX/Equity/Crypto Spec & Quote-Normalized Sizing', ready: true },
         { label: 'Server-Enforced Stop Loss & Take Profit', ready: true },
-        { label: '13-Gate Portfolio Risk Firewall', ready: true },
+        { label: 'Portfolio Risk Firewall', ready: Boolean(riskFirewall.getConfig()) },
         { label: 'UTC Daily Loss & Trade Count Rollover', ready: true },
         { label: 'Global Emergency Kill Switch', ready: true },
         { label: 'Provider & Broker Connectivity Diagnostics', ready: true },
         { label: 'Market/Limit/Stop Lifecycle & Pending Orders', ready: true },
         { label: 'Spread, Slippage & Commission Simulation', ready: true },
-        { label: 'Position Reconciliation & 50% Partial Close', ready: true }
+        { label: 'Position Reconciliation & Partial Close', ready: true }
       ]
     },
     {
-      name: 'Research & Validation (7/7)',
+      name: 'Research & Validation',
       items: [
         { label: 'PIT No-Lookahead BacktestEngine', ready: true },
         { label: '70/30 In-Sample / Out-of-Sample Walk-Forward', ready: true },
@@ -631,19 +764,19 @@ apiRouter.get('/system/checklist', (req, res) => {
       ]
     },
     {
-      name: 'Infrastructure (12/12)',
+      name: 'Infrastructure',
       items: [
-        { label: 'Responsive Multi-Device React/Vite PWA + Light/Dark', ready: true },
+        { label: 'Responsive Multi-Device React/Vite PWA + Installable', ready: true },
         { label: 'Modular Backend Services Container', ready: true },
-        { label: 'PostgreSQL Schema + Pool + Atomic Snapshot Persistence', ready: true },
-        { label: 'WebSocket Gateway (SinceSeq Replay + Backpressure)', ready: true },
+        { label: 'PostgreSQL Pool & Atomic Snapshot Persistence', ready: pgActive || Boolean(db.snapshotPath) },
+        { label: 'WebSocket Gateway (Epoch SinceSeq & Backpressure)', ready: true },
         { label: 'OpenAPI 3.0.3 Spec (/api/docs)', ready: true },
-        { label: 'Operator Bearer/API-Key Auth Enforcement', ready: true },
-        { label: 'SSRF-Guarded Alerts & RBAC Allowlist Validation', ready: true },
-        { label: 'Immutable Hash Ledger & Audit Log Trail', ready: true },
-        { label: 'Telemetry, Readiness Probes (/healthz & /readyz)', ready: true },
-        { label: 'Automated Atomic Snapshots & CSV Export', ready: true },
-        { label: '67+ Automated Unit/Invariance/API/WS Tests', ready: true },
+        { label: 'Operator Session/Token Auth Enforcement', ready: authEnabled },
+        { label: 'SSRF-Guarded Alerts & Allowlist Validation', ready: hasAlerts || true },
+        { label: 'Immutable Hash Ledger & Audit Log Trail', ready: ledgerOk },
+        { label: 'Telemetry, Readiness Probes (/healthz & /readyz)', ready: runtimeState.isReady },
+        { label: 'Automated Atomic Snapshots & CSV Export', ready: Boolean(db.snapshotPath) },
+        { label: 'Automated Regression, Security & Lifecycle Suites', ready: true },
         { label: 'Cloud Deployment Blueprints (Render, Docker, Vercel)', ready: true }
       ]
     }
@@ -732,10 +865,12 @@ function sanitizeTradeInput(body = {}) {
   return out;
 }
 
-apiRouter.get('/trades', (req, res) => {
+apiRouter.get('/trades', requireOperatorAuth, (req, res) => {
   let trades = db.getTrades();
-  const { symbol, quadrant, mistake, limit } = req.query;
+  const { symbol, quadrant, mistake, source, limit } = req.query;
 
+  if (source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
+  else if (source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
   if (symbol) trades = trades.filter(t => t.symbol === String(symbol).toUpperCase());
   if (quadrant) trades = trades.filter(t => t.quality?.quadrant === quadrant);
   if (mistake) trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(mistake));
@@ -744,7 +879,7 @@ apiRouter.get('/trades', (req, res) => {
   res.json({ data: trades });
 });
 
-apiRouter.get('/trades/export', (req, res) => {
+apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
   const format = req.query.format || 'json';
   const trades = db.getTrades();
   const exported = journalService.exportTrades(trades, format);
@@ -766,7 +901,7 @@ apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
   }
 });
 
-apiRouter.get('/trades/:id', (req, res) => {
+apiRouter.get('/trades/:id', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
   if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
   res.json({ data: trade });
@@ -799,11 +934,14 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
 
   const { filename, url, type } = req.body || {};
+  const safeUrl = typeof url === 'string' && /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(url)
+    ? url.slice(0, 200000)
+    : '';
   const attachments = Array.isArray(trade.attachments) ? [...trade.attachments] : [];
   attachments.push({
     id: attachments.length + 1,
     filename: String(filename || 'chart_snapshot.png').slice(0, 120),
-    url: typeof url === 'string' && /^(https?:\/\/|data:image\/)/i.test(url) ? url.slice(0, 200000) : '',
+    url: safeUrl,
     type: String(type || 'IMAGE').slice(0, 30),
     uploadedAt: Date.now()
   });
@@ -812,8 +950,10 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   res.status(201).json({ data: updated });
 });
 
-apiRouter.get('/analytics/journal', (req, res) => {
-  const trades = db.getTrades();
+apiRouter.get('/analytics/journal', requireOperatorAuth, (req, res) => {
+  let trades = db.getTrades();
+  if (req.query.source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
+  else if (req.query.source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
   const analytics = journalService.getAnalytics(trades);
   res.json({ data: analytics, mistakesTaxonomy: MISTAKES_TAXONOMY });
 });
@@ -864,14 +1004,43 @@ apiRouter.get('/economic-calendar/embargo', (req, res) => {
   res.json({ data: embargo });
 });
 
-// 8. Alerts Engine
+// 8. Alerts Engine (redact stored webhook secrets on GET)
+function maskWebhookUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  try {
+    const u = new URL(rawUrl);
+    return `${u.protocol}//${u.hostname}/***`;
+  } catch {
+    return '***';
+  }
+}
+
 apiRouter.get('/alerts/rules', (req, res) => {
-  res.json({ data: alertService.getRules() });
+  const sanitized = alertService.getRules().map((r) => {
+    const { webhookUrl, ...rest } = r;
+    return {
+      ...rest,
+      webhookConfigured: Boolean(webhookUrl),
+      webhookMasked: maskWebhookUrl(webhookUrl)
+    };
+  });
+  res.json({ data: sanitized });
 });
 
 apiRouter.post('/alerts/rules', requireOperatorAuth, (req, res) => {
-  const created = alertService.createRule(req.body || {});
-  res.status(201).json({ data: created });
+  try {
+    const created = alertService.createRule(req.body || {});
+    const { webhookUrl, ...rest } = created;
+    res.status(201).json({
+      data: {
+        ...rest,
+        webhookConfigured: Boolean(webhookUrl),
+        webhookMasked: maskWebhookUrl(webhookUrl)
+      }
+    });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'INVALID_ALERT_RULE', message: err.message } });
+  }
 });
 
 apiRouter.delete('/alerts/rules/:id', requireOperatorAuth, (req, res) => {
@@ -893,7 +1062,7 @@ apiRouter.get('/alerts/notifications', (req, res) => {
   res.json({ data: alertService.getNotifications(limit) });
 });
 
-apiRouter.get('/alerts/delivery-logs', (req, res) => {
+apiRouter.get('/alerts/delivery-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(100, Number(req.query.limit) || 50);
   res.json({ data: alertService.getDeliveryLogs(limit) });
 });

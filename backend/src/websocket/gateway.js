@@ -4,11 +4,39 @@
  * payload limits, and optional auth/origin checks.
  */
 
+import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 
 const DEFAULT_CHANNELS = ['ticks', 'candle.forming', 'candle.closed', 'signals', 'status', 'alerts', 'autotrader'];
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const RING_BUFFER_SIZE = 250;
+const MAX_WS_CLIENTS = Number(process.env.MAX_WS_CLIENTS || 100);
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function verifySessionCookieValue(cookieHeader, secret) {
+  if (!cookieHeader || !secret) return false;
+  const cookies = String(cookieHeader).split(';');
+  for (const part of cookies) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const name = part.slice(0, idx).trim();
+    if (name !== 'sid_op_session') continue;
+    const val = decodeURIComponent(part.slice(idx + 1).trim());
+    const [expStr, sig] = val.split('.');
+    const exp = Number(expStr);
+    if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
+    const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+    if (safeEqual(sig, expectedSig)) return true;
+  }
+  return false;
+}
 
 export class WebSocketGateway {
   constructor(server) {
@@ -16,28 +44,47 @@ export class WebSocketGateway {
       ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean)
       : null;
 
+    this.epoch = crypto.randomBytes(6).toString('hex');
+    this.clients = new Set();
+    this.seq = 0;
+    this.recentFrames = [];
+
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
       maxPayload: 64 * 1024,
+      handleProtocols: (protocols) => {
+        for (const p of protocols) {
+          if (p === 'sid-terminal-v1') return p;
+        }
+        return protocols.values().next().value || false;
+      },
       verifyClient: (info, done) => {
+        if (this.clients.size >= MAX_WS_CLIENTS) {
+          return done(false, 503, 'WebSocket connection limit reached');
+        }
         if (allowedOrigins && info.origin && !allowedOrigins.includes(info.origin)) {
           return done(false, 403, 'Origin not allowed');
         }
-        if (process.env.API_AUTH_TOKEN && process.env.REQUIRE_WS_AUTH === 'true') {
-          const url = new URL(info.req.url, 'http://localhost');
-          const token = url.searchParams.get('token') || info.req.headers['x-api-key'];
-          if (token !== process.env.API_AUTH_TOKEN) {
+        const secret = process.env.API_AUTH_TOKEN;
+        if (secret && (process.env.REQUIRE_WS_AUTH === 'true' || process.env.NODE_ENV === 'production')) {
+          const authHeader = String(info.req.headers.authorization || '');
+          const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+          const headerKey = info.req.headers['x-api-key'];
+          const protocols = String(info.req.headers['sec-websocket-protocol'] || '')
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean);
+          const protoToken = protocols.find(p => p.startsWith('token.'))?.slice(6) || null;
+          const cookieOk = verifySessionCookieValue(info.req.headers.cookie, secret);
+          const provided = bearer || headerKey || protoToken;
+          if (!cookieOk && !safeEqual(provided, secret)) {
             return done(false, 401, 'Unauthorized');
           }
         }
         return done(true);
       }
     });
-
-    this.clients = new Set();
-    this.seq = 0;
-    this.recentFrames = [];
 
     this.wss.on('error', (err) => {
       console.warn('[WS Gateway] Server socket notice:', err.message);
@@ -114,15 +161,17 @@ export class WebSocketGateway {
         v: 1,
         type: 'connected',
         channel: 'status',
+        epoch: this.epoch,
         seq: ++this.seq,
         ts: Date.now(),
-        data: { message: 'WebSocket gateway connected' }
+        data: { message: 'WebSocket gateway connected', epoch: this.epoch }
       }));
 
-      // Sequence-based replay on reconnect (?sinceSeq=N)
+      // Sequence-based replay on reconnect (?sinceSeq=N&epoch=<epoch>)
       try {
         const url = new URL(req.url, 'http://localhost');
-        if (url.searchParams.has('sinceSeq')) {
+        const reqEpoch = url.searchParams.get('epoch');
+        if (url.searchParams.has('sinceSeq') && (!reqEpoch || reqEpoch === this.epoch)) {
           const sinceSeq = Number(url.searchParams.get('sinceSeq'));
           if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
             for (const frame of this.recentFrames) {
@@ -159,7 +208,7 @@ export class WebSocketGateway {
   _matchesClient(ws, meta) {
     if (meta.channel && !ws.subscriptions.has(meta.channel)) return false;
     // Always forward portfolio / status / alert / autotrader frames regardless of chart symbol filter
-    if (meta.symbol && ws.symbolFilter && ['ticks', 'candle.forming'].includes(meta.channel)) {
+    if (meta.symbol && ws.symbolFilter && (['ticks', 'candle.forming'].includes(meta.channel) || meta.type === 'analysis.update')) {
       if (!ws.symbolFilter.has(meta.symbol)) return false;
     }
     return true;
@@ -191,6 +240,7 @@ export class WebSocketGateway {
       v: 1,
       type: payload.type || 'update',
       channel,
+      epoch: this.epoch,
       ...(symbol ? { symbol } : {}),
       ...(timeframe ? { timeframe } : {}),
       seq: ++this.seq,
@@ -199,7 +249,7 @@ export class WebSocketGateway {
     };
     const json = JSON.stringify(frame);
 
-    const meta = { channel, symbol, timeframe };
+    const meta = { channel, type: frame.type, symbol, timeframe };
     this.recentFrames.push({ seq: frame.seq, json, meta });
     if (this.recentFrames.length > RING_BUFFER_SIZE) {
       this.recentFrames.shift();
