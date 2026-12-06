@@ -57,9 +57,11 @@ export class IngestionPipeline {
     const seqResult = sequencer.processTick(tick);
     if (!seqResult.accepted) return;
 
+    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot') ? 'WS' : 'POLL';
     dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
       isSynthetic: tick.isSynthetic,
-      dataMode: tick.dataMode
+      dataMode: tick.dataMode,
+      transport
     });
 
     if (seqResult.isLate) {

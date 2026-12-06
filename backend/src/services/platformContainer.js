@@ -18,6 +18,7 @@ import { NewsIntelService } from './NewsIntelService.js';
 import { AutoTraderService } from './AutoTraderService.js';
 import { StrategyService } from './StrategyService.js';
 import { ExecutionController } from './ExecutionController.js';
+import { VaultService } from './VaultService.js';
 
 let broadcastFn = () => {};
 
@@ -88,6 +89,8 @@ export const executionController = new ExecutionController({
   providerRegistry,
   broadcast: (evt) => broadcastFn(evt)
 });
+
+export const vaultService = new VaultService({ db });
 
 export const paperBroker = new PaperBrokerService({
   db,

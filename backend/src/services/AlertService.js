@@ -347,29 +347,37 @@ export class AlertService {
     }
   }
 
-  testRule(ruleId) {
+  testRule(ruleId, liveContext = null) {
     const rule = this.rules.get(ruleId);
     if (!rule) throw new Error(`Rule ${ruleId} not found`);
 
-    const mockContext = {
-      symbol: rule.symbol === 'ANY' ? 'BTCUSDT' : rule.symbol,
+    const sym = rule.symbol === 'ANY' ? 'BTCUSDT' : rule.symbol;
+    const liveTick = this.db?.getLatestTick?.(sym);
+    const liveAnalysis = this.db?.getAnalysis?.(sym, rule.timeframe || '5m');
+
+    if (!liveContext && (!liveTick || !Number.isFinite(liveTick.price))) {
+      throw new Error(`No live market tick available for ${sym} to run alert test.`);
+    }
+
+    const context = {
+      symbol: sym,
       timeframe: rule.timeframe || '5m',
-      price: 65200.5,
-      confluenceScore: 82,
-      rsi: 28.4,
-      timestamp: Date.now()
+      price: liveContext?.price ?? liveTick.price,
+      confluenceScore: liveContext?.confluenceScore ?? liveAnalysis?.signal?.score ?? 0,
+      rsi: liveContext?.rsi ?? liveAnalysis?.indicators?.rsi14 ?? null,
+      timestamp: liveContext?.timestamp ?? liveTick?.timestamp ?? Date.now()
     };
 
-    const message = this._renderTemplate(rule.template, mockContext);
+    const message = this._renderTemplate(rule.template, context);
     const notification = {
       id: `test-notif-${Date.now()}`,
       ruleId: rule.id,
       ruleName: rule.name,
-      symbol: mockContext.symbol,
+      symbol: context.symbol,
       urgency: rule.urgency,
       channels: rule.channels,
       message: `[TEST] ${message}`,
-      context: mockContext,
+      context,
       isTest: true,
       timestamp: Date.now()
     };

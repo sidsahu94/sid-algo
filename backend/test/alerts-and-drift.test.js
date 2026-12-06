@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
 import { apiRouter } from '../src/routes/api.js';
+import { db } from '../src/database/db.js';
 import { AlertService } from '../src/services/AlertService.js';
 import { CalendarService } from '../src/services/CalendarService.js';
 import { DriftDetector } from '@trading-platform/engine';
@@ -73,8 +74,8 @@ test('AlertService evaluates rules, suppresses during blackouts, and enforces co
   const deliveryLogs = alertService.getDeliveryLogs();
   assert.ok(deliveryLogs.some(l => l.status === 'MUTED_BLACKOUT'));
 
-  // 4. Synthetic test execution
-  const testNotif = alertService.testRule(rule1.id);
+  // 4. Live-tick test execution (no hardcoded mock quote)
+  const testNotif = alertService.testRule(rule1.id, { price: 1.085, confluenceScore: 85, rsi: 29.5, timestamp: Date.now() });
   assert.ok(testNotif.isTest);
   assert.ok(testNotif.message.includes('[TEST]'));
 });
@@ -103,6 +104,7 @@ test('DriftDetector identifies forward performance drift and CUSUM change points
 });
 
 test('Alerts and Drift REST API endpoints respond correctly', async () => {
+  db.saveTick({ symbol: 'BTCUSDT', price: 65200, timestamp: Date.now() });
   const app = express();
   app.use(express.json());
   app.use('/api', apiRouter);
@@ -111,36 +113,38 @@ test('Alerts and Drift REST API endpoints respond correctly', async () => {
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
 
-  // 1. GET /api/alerts/rules
-  const rulesRes = await fetch(`http://localhost:${port}/api/alerts/rules`);
-  assert.equal(rulesRes.status, 200);
-  const rulesData = await rulesRes.json();
-  assert.ok(Array.isArray(rulesData.data));
-  assert.ok(rulesData.data.length > 0);
+  try {
+    // 1. GET /api/alerts/rules
+    const rulesRes = await fetch(`http://localhost:${port}/api/alerts/rules`);
+    assert.equal(rulesRes.status, 200);
+    const rulesData = await rulesRes.json();
+    assert.ok(Array.isArray(rulesData.data));
+    assert.ok(rulesData.data.length > 0);
 
-  // 2. POST /api/alerts/rules/:id/test
-  const testRuleId = rulesData.data[0].id;
-  const testRes = await fetch(`http://localhost:${port}/api/alerts/rules/${testRuleId}/test`, {
-    method: 'POST'
-  });
-  assert.equal(testRes.status, 200);
-  const testResult = await testRes.json();
-  assert.ok(testResult.data.isTest);
+    // 2. POST /api/alerts/rules/:id/test
+    const testRuleId = rulesData.data[0].id;
+    const testRes = await fetch(`http://localhost:${port}/api/alerts/rules/${testRuleId}/test`, {
+      method: 'POST'
+    });
+    assert.equal(testRes.status, 200);
+    const testResult = await testRes.json();
+    assert.ok(testResult.data.isTest);
 
-  // 3. GET /api/alerts/notifications
-  const notifRes = await fetch(`http://localhost:${port}/api/alerts/notifications`);
-  assert.equal(notifRes.status, 200);
-  const notifData = await notifRes.json();
-  assert.ok(Array.isArray(notifData.data));
-  assert.ok(notifData.data.length > 0);
+    // 3. GET /api/alerts/notifications
+    const notifRes = await fetch(`http://localhost:${port}/api/alerts/notifications`);
+    assert.equal(notifRes.status, 200);
+    const notifData = await notifRes.json();
+    assert.ok(Array.isArray(notifData.data));
+    assert.ok(notifData.data.length > 0);
 
-  // 4. GET /api/research/drift
-  const driftRes = await fetch(`http://localhost:${port}/api/research/drift`);
-  assert.equal(driftRes.status, 200);
-  const driftData = await driftRes.json();
-  assert.ok(driftData.data.status);
-  assert.ok(driftData.data.backtestBaseline);
-  assert.ok(driftData.data.statistics);
-
-  await new Promise((resolve) => server.close(resolve));
+    // 4. GET /api/research/drift
+    const driftRes = await fetch(`http://localhost:${port}/api/research/drift`);
+    assert.equal(driftRes.status, 200);
+    const driftData = await driftRes.json();
+    assert.ok(driftData.data.status);
+    assert.ok(driftData.data.backtestBaseline);
+    assert.ok(driftData.data.statistics);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

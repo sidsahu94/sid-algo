@@ -23,6 +23,7 @@ import {
   paperBroker,
   autoTrader,
   executionController,
+  vaultService,
   alertService,
   macroService,
   calendarService,
@@ -45,6 +46,7 @@ db.enablePersistence(snapshotPath);
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
 executionController.restoreFromDb();
+vaultService.restoreFromDb();
 
 const app = express();
 app.disable('x-powered-by');
@@ -254,6 +256,16 @@ const macroRefreshTimer = setInterval(() => {
 }, 30 * 60000);
 macroRefreshTimer.unref?.();
 
+// 5-second background position/margin reconciliation watchdog
+const reconcileTimer = setInterval(() => {
+  try {
+    paperBroker.reconcilePositions({ quietOnClean: true });
+  } catch {
+    // Non-fatal
+  }
+}, 5000);
+reconcileTimer.unref?.();
+
 function getLanAddresses() {
   const nets = os.networkInterfaces();
   const ips = [];
@@ -274,6 +286,7 @@ async function startServer() {
       alertService.restoreFromDb();
       autoTrader.restoreFromDb();
       executionController.restoreFromDb();
+      vaultService.restoreFromDb();
     }
   } catch (err) {
     console.warn('[DB] PostgreSQL startup restore notice:', err.message);
@@ -302,6 +315,7 @@ async function handleShutdown(signal = 'SIGTERM') {
   shuttingDown = true;
   console.log(`\n[Server] ${signal} received: flushing snapshot & shutting down gracefully...`);
   clearInterval(macroRefreshTimer);
+  clearInterval(reconcileTimer);
   pipeline.close();
   wsGateway.close();
 

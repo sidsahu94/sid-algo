@@ -17,18 +17,22 @@ const FRED_SERIES_IDS = ['DFII10', 'DGS10', 'T10YIE', 'DTWEXBGS', 'DFF', 'WALCL'
 export class MacroService {
   constructor(apiKey = process.env.FRED_API_KEY || null) {
     this.apiKey = apiKey;
-    this.series = this._initializeOfflineSeedData();
+    const strictZeroMock = process.env.NODE_ENV === 'production' || process.env.ZERO_MOCK_MODE === 'true';
+    this.series = strictZeroMock
+      ? { DFII10: [], DGS10: [], T10YIE: [], DTWEXBGS: [], DFF: [], WALCL: [] }
+      : this._initializeOfflineSeedData();
+    const initialTag = strictZeroMock ? 'UNSYNCED' : 'BOOTSTRAP';
     this.seriesSource = {
-      DFII10: 'BOOTSTRAP',
-      DGS10: 'BOOTSTRAP',
-      T10YIE: 'BOOTSTRAP',
-      DTWEXBGS: 'BOOTSTRAP',
-      DFF: 'BOOTSTRAP',
-      WALCL: 'BOOTSTRAP'
+      DFII10: initialTag,
+      DGS10: initialTag,
+      T10YIE: initialTag,
+      DTWEXBGS: initialTag,
+      DFF: initialTag,
+      WALCL: initialTag
     };
     this.goldDaily = [];   // [{ date, close }]
     this.silverDaily = []; // [{ date, close }]
-    this.cotData = this._initializeCotFallback();
+    this.cotData = strictZeroMock ? {} : this._initializeCotFallback();
     this.fearAndGreed = null;
     this.lastLiveRefresh = 0;
   }

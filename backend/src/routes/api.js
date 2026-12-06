@@ -33,6 +33,7 @@ import {
   riskFirewall,
   paperBroker,
   executionController,
+  vaultService,
   newsIntel,
   autoTrader,
   strategyService
@@ -548,6 +549,26 @@ apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
   } catch (err) {
     res.status(err.statusCode || 403).json({ error: { code: err.code || 'LIVE_AUTH_ERROR', message: err.message } });
   }
+});
+
+// 4C3. Encrypted Broker Credential Vault (AES-256-GCM at rest; never returns plaintext keys)
+apiRouter.get('/vault/brokers', requireOperatorAuth, (req, res) => {
+  res.json({ data: vaultService.listRedactedBrokers() });
+});
+
+apiRouter.post('/vault/brokers', requireOperatorAuth, (req, res) => {
+  try {
+    const { broker, label, environment, credentials } = req.body || {};
+    const stored = vaultService.saveBrokerProfile({ broker, label, environment, credentials });
+    res.status(201).json({ data: stored });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'VAULT_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.delete('/vault/brokers/:id', requireOperatorAuth, (req, res) => {
+  const removed = vaultService.removeBrokerProfile(req.params.id);
+  res.json({ success: removed });
 });
 
 // 4D. Risk Firewall & Paper Execution Desk

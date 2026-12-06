@@ -73,10 +73,14 @@ export class LiveAnalystService {
   _collectVetoes(symbol, healthScore, dataMode, latestTick, hasClosedBars) {
     const vetoes = [];
     // Only fail data quality veto when neither live health nor valid cached bars are acceptable for live trading
+    const diag = dataHealthTracker.getSymbolDiagnostics(symbol);
+    const freshness = dataHealthTracker.getFeedFreshness(symbol);
     if (dataMode !== 'SYNTHETIC' && !hasClosedBars) {
       vetoes.push(`DATA_QUALITY: Waiting for 25 closed bars`);
-    } else if (dataMode === 'LIVE' && dataHealthTracker.getSymbolDiagnostics(symbol).known && healthScore < 60) {
+    } else if (dataMode === 'LIVE' && diag.known && healthScore < 60) {
       vetoes.push(`DATA_QUALITY: Health score ${healthScore}/100 below threshold 60`);
+    } else if (dataMode === 'LIVE' && diag.known && freshness.transport === 'WS' && !freshness.fresh) {
+      vetoes.push(`FEED_DISCONNECTED_OR_STALE: WS feed age ${freshness.ageMs}ms > ${freshness.limitMs}ms`);
     }
 
     if (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0 && latestTick.ask >= latestTick.bid) {

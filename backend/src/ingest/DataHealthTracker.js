@@ -41,6 +41,7 @@ export class DataHealthTracker {
     stat.totalTicks += 1;
     stat.isSynthetic = Boolean(meta.isSynthetic);
     stat.dataMode = meta.dataMode || (meta.isSynthetic ? 'SYNTHETIC' : 'LIVE');
+    stat.transport = meta.transport || stat.transport || 'UNKNOWN';
 
     // Recover gradually from transient startup/reconnect gaps after sustained healthy live ticks
     if (!meta.isSynthetic) {
@@ -130,6 +131,23 @@ export class DataHealthTracker {
       gapCount: stat.gapCount,
       outlierCount: stat.outlierCount,
       reconnects: stat.reconnects
+    };
+  }
+
+  getFeedFreshness(symbol, wsMaxAgeMs = 3000, pollMaxAgeMs = 75000) {
+    const stat = this.symbolStats.get(symbol);
+    if (!stat || stat.totalTicks === 0) {
+      return { fresh: false, status: 'UNKNOWN', transport: 'UNKNOWN', ageMs: null };
+    }
+    const ageMs = Math.max(0, Date.now() - stat.lastSeenIngest);
+    const limitMs = stat.transport === 'WS' ? wsMaxAgeMs : pollMaxAgeMs;
+    const fresh = ageMs <= limitMs && !stat.isSynthetic;
+    return {
+      fresh,
+      status: fresh ? 'FRESH' : 'FEED_DISCONNECTED_OR_STALE',
+      transport: stat.transport || 'UNKNOWN',
+      ageMs,
+      limitMs
     };
   }
 

@@ -1,11 +1,12 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-06T06:19:36.902Z`
-Total source/doc files included: **202**
+Generated at: `2026-12-06T06:41:23.514Z`
+Total source/doc files included: **204**
 
 ## Repository File Tree
 - .env.example
 - .gitignore
+- APPLICATION_AUDIT_MASTER.md
 - AUDIT_PROGRESS.md
 - backend/package.json
 - backend/src/database/db.js
@@ -39,6 +40,7 @@ Total source/doc files included: **202**
 - backend/src/services/RiskFirewallService.js
 - backend/src/services/ScannerService.js
 - backend/src/services/StrategyService.js
+- backend/src/services/VaultService.js
 - backend/src/websocket/gateway.js
 - backend/test/ai.test.js
 - backend/test/alerts-and-drift.test.js
@@ -229,13 +231,17 @@ ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5000,http://localhost:517
 # WEBHOOK_SIGNING_SECRET=replace_with_hmac_secret
 
 # 4. Auto-Trader & Data Mode Policy
-AUTOTRADER_ENABLED=true
+AUTOTRADER_ENABLED=false
 ENABLE_SYNTHETIC_FALLBACK=false
+ZERO_MOCK_MODE=true
+
+# AES-256-GCM Broker Credential Vault Master Key (recommended in production)
+# VAULT_MASTER_KEY=replace_with_strong_32char_master_key
 
 # 5. Live Macro, SEC & Broker Providers (Public FRED CSV, CFTC, Bybit, Yahoo, SEC work automatically)
 # Optional FRED API JSON Key & SEC User-Agent:
 FRED_API_KEY=
-SEC_USER_AGENT=ApexAlgoTerminal research@apex-terminal.local
+SEC_USER_AGENT=SidAlgoTerminal research@sid-algo-terminal.local
 
 # Optional OANDA v20 (FX & Spot Metals)
 OANDA_API_KEY=
@@ -288,6 +294,59 @@ pino.log
 .DS_Store
 Thumbs.db
 ```
+
+## File: `APPLICATION_AUDIT_MASTER.md`
+````markdown
+# APPLICATION_AUDIT_MASTER.md — Repository Audit & Phased Institutional Build Tracker
+
+**Workspace:** `C:\Users\DELL\Desktop\trading-platform`  
+**Audit Date:** 2026-12-06  
+**Baseline Verdict:** Functional paper research & trading monolith (`Node.js/Express/ws` + `React/Vite` + custom `packages/engine`), requiring structured upgrades to achieve the complete multi-broker, Redis/BullMQ, TimescaleDB, Python ML worker, 25-screen Zero-Mock specification.
+
+---
+
+## 1. Existing Architecture Inventory (Observed)
+
+| Layer | Implemented Files / Modules | Observed Reality |
+| :--- | :--- | :--- |
+| **Root Monorepo** | `package.json` | npm workspaces (`packages/*`, `backend`, `frontend`), Node `>=22.0.0`, test runners (`verify.js`, `tests/scripts/test-all.js`). No Python FastAPI worker or Redis/BullMQ worker process yet. |
+| **Backend Server & WS** | `backend/src/server.js`, `backend/src/routes/api.js`, `backend/src/websocket/gateway.js` | Express `4.19.2`, raw `ws` WebSocket gateway (`epoch`, `sinceSeq`, channel/symbol filtering, `HttpOnly` cookie session + `timingSafeEqual` operator auth). Not yet migrated to Socket.IO/BullMQ. |
+| **Database Layer** | `database/schema.sql`, `backend/src/database/db.js` | `db.js` persists runtime state to `runtime-snapshot.json` and a single PostgreSQL JSONB table (`app_snapshots`). Existing `schema.sql` covered 16 core tables, but lacked normalized OMS (`accounts`, `brokers`, `instruments`, `order_books`, `orders`, `executions`, `positions`, `risk_profiles`, `risk_events`, `portfolios`, `system_health`) & TimescaleDB hypertables, and backend queries do not yet write row-by-row to normalized SQL tables. |
+| **Market Data Feeds** | `BinanceProvider.js`, `BybitProvider.js`, `YahooProvider.js`, `OandaProvider.js`, `SyntheticProvider.js`, `ProviderRegistry.js` | Live Bybit WS/Coinbase L2 failover & Yahoo Finance polling work. **Gaps:** No Zerodha Kite Connect / DhanHQ / Angel One SmartAPI NSE/BSE/F&O connectors or Option Chain OI / India VIX; no Binance Futures forced liquidation stream; no cTrader/MT5 bridge. |
+| **Ingest & Data Quality** | `Normalizer.js`, `Validator.js`, `Sequencer.js`, `GapDetector.js`, `CandleBuilder.js`, `DataHealthTracker.js` | Real validation, outlier rejection, gap detection, dedup, and health score (`0-100`). **Gaps:** Default freshness window allowed `75000ms` (poll cadence) / `30000ms` (`max_tick_age_ms`) without strict `> 3000ms` WS stale/disconnected signal-halt flag. |
+| **Macro & Calendar** | `MacroService.js`, `CalendarService.js`, `NewsIntelService.js` | Live FRED CSV, CFTC COT, Fear & Greed, SEC EDGAR XBRL, RSS news, and ForexFactory calendar work when online. **Zero-Mock Findings:** `MacroService._initializeOfflineSeedData()` generated fake sinusoidal (`Math.sin`/`Math.cos`) offline `BOOTSTRAP` curves; `AlertService.testRule()` hardcoded `mockContext = { price: 65200.5 }`. |
+| **Quant / SMC Engine** | `packages/engine/src/` (`indicators/*`, `structure/*`, `smc/*`, `liquidity/*`, `classical/*`, `volume/*`, `confluence/*`, `signals/*`, `backtest/*`) | Strong PIT-isolated pure engine (`SMA`, `EMA`, `RMA`, `RSI`, `ATR`, `MACD`, `Bollinger`, `ADX`, `VWAP`, `Ichimoku`, `HMA`, `Supertrend`, `OB`, `FVG`, `BOS`, `CHoCH`, `Liquidity Pools/Sweeps`, `PO3`, `BacktestEngine`, `MonteCarlo`, `DriftDetector`). **Remaining Gaps:** Missing `WMA`, `VWMA`, `Aroon`, `TSI`, `Williams %R`, `Awesome Oscillator`, `Donchian`, `Keltner`, `Volume Profile (VAH/VAL/POC)`, `CVD`, `Anchored VWAP`, `Breaker/Mitigation Blocks`, `IFVG`, `BPR`, `SMT Divergence`, Python FastAPI ML probability calibration worker. |
+| **Risk, OMS & Execution** | `RiskFirewallService.js`, `PaperBrokerService.js`, `ExecutionController.js`, `AutoTraderService.js`, `VaultService.js` | Pre-trade multi-gate firewall, `ANALYSIS_ONLY` / `MANUAL` / `AUTOMATED` controller, spread/slippage/commission `PaperBroker`, idempotency `409` conflict, manual+auto SL trailing. **Remaining Gaps:** No AES-256-GCM broker credential vault (prior to Phase 1), no 5-second background broker reconciliation loop, no OCO/Bracket native child orders, no live exchange order routing adapters (`LIVE` locked `403`). |
+| **Frontend UI** | `frontend/src/` (`App.jsx` + 12 views, custom `Chart.jsx`, `marketStore.js`, `terminal.css`) | 12 functional dark/light responsive screens + installable PWA (`manifest.webmanifest`, `sw.js`). **Remaining Gaps:** Custom CSS + bespoke hook + Canvas chart rather than Redux Toolkit + Tailwind CSS + Lightweight Charts + 25 dedicated screens. |
+
+---
+
+## 2. Exact Zero-Mock & Security Findings Requiring Action
+
+1. **`backend/src/services/MacroService.js` (`lines 36-74`):** Offline initializer generated deterministic sinusoidal fake yields/dollar index (`Math.sin`/`Math.cos` anchored to `1775606400000`). Must return honest `UNSYNCED` / unavailable state when `ZERO_MOCK_MODE` / production cannot reach live FRED/CFTC.
+2. **`backend/src/services/AlertService.js` (`lines 350-377`):** `testRule()` fabricated `mockContext` with hardcoded `price: 65200.5`. Must read real live DB tick (`db.getLatestTick`) or explicit caller context and fail cleanly when no live market quote is present.
+3. **`backend/src/providers/SyntheticProvider.js` & `ProviderRegistry.js`:** `Mulberry32` random price generator exists as `synthetic-demo`. Must remain strictly disabled (`ENABLE_SYNTHETIC_FALLBACK=false`) in live trading and test/audit builds, never masquerading as `LIVE`.
+4. **`backend/src/ingest/DataHealthTracker.js` & `LiveAnalystService.js`:** Enforce `> 3000ms` WS tick staleness detection (`FEED_DISCONNECTED / STALE_DATA`) to halt live WS signal generation and automated entries immediately upon feed stall/disconnect.
+5. **`.env.example`:** Update legacy `AUTOTRADER_ENABLED=true` to `false` and remove `ApexAlgoTerminal` branding.
+6. **`packages/shared/src/symbolSpecs.js`:** Missing Indian NSE/BSE/F&O index & option specs (`NIFTY50`, `BANKNIFTY`, `SENSEX`, `INDIAVIX`), `USOIL`, exchange session windows, and commission schedule metadata.
+7. **`database/schema.sql` & `VaultService.js`:** Upgrade schema to full 28+ table PostgreSQL/TimescaleDB DDL and introduce AES-256-GCM encrypted broker credentials (`brokers` vault).
+
+---
+
+## 3. Staged Execution Roadmap
+
+- **Phase 1 (Foundation & Live Data — Implementing Now):**
+  - Expanded PostgreSQL/TimescaleDB relational DDL (`database/schema.sql`) covering all required entities (`accounts`, `brokers`, `instruments`, `order_books`, `indicators`, `strategies`, `strategy_runs`, `signals`, `signal_evidence`, `orders`, `executions`, `positions`, `trades`, `risk_profiles`, `risk_events`, `backtests`, `backtest_trades`, `portfolios`, `economic_events`, `alerts`, `trading_journal`, `audit_logs`, `system_health`).
+  - AES-256-GCM Broker Credential Vault (`backend/src/services/VaultService.js`) + `/api/vault/brokers` routes.
+  - Complete multi-asset `SymbolSpecs` with NSE F&O (`NIFTY50`, `BANKNIFTY`, `SENSEX`, `INDIAVIX`), `USOIL`, session boundaries, and commission schedules.
+  - Zero-mock enforcement in `AlertService`, `MacroService`, `.env.example`, and `> 3000ms` WS freshness/disconnection guards in `DataHealthTracker` & `AutoTraderService`.
+- **Phase 2 (Quant, SMC, MTF & Python FastAPI ML Worker):**
+  - Complete missing technical indicators (`WMA`, `VWMA`, `Aroon`, `TSI`, `Williams %R`, `AO`, `Donchian`, `Keltner`, `Volume Profile VAH/VAL/POC`, `Anchored VWAP`, `CVD`), SMC extensions (`Breaker`, `Mitigation`, `IFVG`, `BPR`, `SMT Divergence`), NSE Option Chain / Zerodha Kite / DhanHQ connectors, and Python FastAPI Quant/ML sidecar.
+- **Phase 3 (Risk Engine Extensions, Bracket/OCO OMS, 5s Reconciler & Live Adapters):**
+  - Background 5-second reconciliation loop, OCO/Bracket order state machine, SEBI/NSE algo audit order tags, Strategy/Instrument Kill Switches, Redis/BullMQ job queue integration, and Live Broker execution adapters.
+- **Phase 4 (Backtester Extensions & 25-Screen Redux/Tailwind/Lightweight-Charts UI):**
+  - Frontend migration/expansion to Redux Toolkit, Tailwind CSS, Lightweight Charts overlays (`OB`, `FVG`, `BOS`, `VWAP`, `Volume Profile`), and full 25-screen modular workspace with end-to-end Socket.IO/WS recovery & Playwright DOM verification.
+````
 
 ## File: `AUDIT_PROGRESS.md`
 ````markdown
@@ -1067,6 +1126,7 @@ export class DataHealthTracker {
     stat.totalTicks += 1;
     stat.isSynthetic = Boolean(meta.isSynthetic);
     stat.dataMode = meta.dataMode || (meta.isSynthetic ? 'SYNTHETIC' : 'LIVE');
+    stat.transport = meta.transport || stat.transport || 'UNKNOWN';
 
     // Recover gradually from transient startup/reconnect gaps after sustained healthy live ticks
     if (!meta.isSynthetic) {
@@ -1156,6 +1216,23 @@ export class DataHealthTracker {
       gapCount: stat.gapCount,
       outlierCount: stat.outlierCount,
       reconnects: stat.reconnects
+    };
+  }
+
+  getFeedFreshness(symbol, wsMaxAgeMs = 3000, pollMaxAgeMs = 75000) {
+    const stat = this.symbolStats.get(symbol);
+    if (!stat || stat.totalTicks === 0) {
+      return { fresh: false, status: 'UNKNOWN', transport: 'UNKNOWN', ageMs: null };
+    }
+    const ageMs = Math.max(0, Date.now() - stat.lastSeenIngest);
+    const limitMs = stat.transport === 'WS' ? wsMaxAgeMs : pollMaxAgeMs;
+    const fresh = ageMs <= limitMs && !stat.isSynthetic;
+    return {
+      fresh,
+      status: fresh ? 'FRESH' : 'FEED_DISCONNECTED_OR_STALE',
+      transport: stat.transport || 'UNKNOWN',
+      ageMs,
+      limitMs
     };
   }
 
@@ -1388,9 +1465,11 @@ export class IngestionPipeline {
     const seqResult = sequencer.processTick(tick);
     if (!seqResult.accepted) return;
 
+    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot') ? 'WS' : 'POLL';
     dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
       isSynthetic: tick.isSynthetic,
-      dataMode: tick.dataMode
+      dataMode: tick.dataMode,
+      transport
     });
 
     if (seqResult.isLate) {
@@ -3355,6 +3434,7 @@ import {
   riskFirewall,
   paperBroker,
   executionController,
+  vaultService,
   newsIntel,
   autoTrader,
   strategyService
@@ -3870,6 +3950,26 @@ apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
   } catch (err) {
     res.status(err.statusCode || 403).json({ error: { code: err.code || 'LIVE_AUTH_ERROR', message: err.message } });
   }
+});
+
+// 4C3. Encrypted Broker Credential Vault (AES-256-GCM at rest; never returns plaintext keys)
+apiRouter.get('/vault/brokers', requireOperatorAuth, (req, res) => {
+  res.json({ data: vaultService.listRedactedBrokers() });
+});
+
+apiRouter.post('/vault/brokers', requireOperatorAuth, (req, res) => {
+  try {
+    const { broker, label, environment, credentials } = req.body || {};
+    const stored = vaultService.saveBrokerProfile({ broker, label, environment, credentials });
+    res.status(201).json({ data: stored });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'VAULT_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.delete('/vault/brokers/:id', requireOperatorAuth, (req, res) => {
+  const removed = vaultService.removeBrokerProfile(req.params.id);
+  res.json({ success: removed });
 });
 
 // 4D. Risk Firewall & Paper Execution Desk
@@ -4599,6 +4699,7 @@ import {
   paperBroker,
   autoTrader,
   executionController,
+  vaultService,
   alertService,
   macroService,
   calendarService,
@@ -4621,6 +4722,7 @@ db.enablePersistence(snapshotPath);
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
 executionController.restoreFromDb();
+vaultService.restoreFromDb();
 
 const app = express();
 app.disable('x-powered-by');
@@ -4830,6 +4932,16 @@ const macroRefreshTimer = setInterval(() => {
 }, 30 * 60000);
 macroRefreshTimer.unref?.();
 
+// 5-second background position/margin reconciliation watchdog
+const reconcileTimer = setInterval(() => {
+  try {
+    paperBroker.reconcilePositions({ quietOnClean: true });
+  } catch {
+    // Non-fatal
+  }
+}, 5000);
+reconcileTimer.unref?.();
+
 function getLanAddresses() {
   const nets = os.networkInterfaces();
   const ips = [];
@@ -4850,6 +4962,7 @@ async function startServer() {
       alertService.restoreFromDb();
       autoTrader.restoreFromDb();
       executionController.restoreFromDb();
+      vaultService.restoreFromDb();
     }
   } catch (err) {
     console.warn('[DB] PostgreSQL startup restore notice:', err.message);
@@ -4878,6 +4991,7 @@ async function handleShutdown(signal = 'SIGTERM') {
   shuttingDown = true;
   console.log(`\n[Server] ${signal} received: flushing snapshot & shutting down gracefully...`);
   clearInterval(macroRefreshTimer);
+  clearInterval(reconcileTimer);
   pipeline.close();
   wsGateway.close();
 
@@ -5648,29 +5762,37 @@ export class AlertService {
     }
   }
 
-  testRule(ruleId) {
+  testRule(ruleId, liveContext = null) {
     const rule = this.rules.get(ruleId);
     if (!rule) throw new Error(`Rule ${ruleId} not found`);
 
-    const mockContext = {
-      symbol: rule.symbol === 'ANY' ? 'BTCUSDT' : rule.symbol,
+    const sym = rule.symbol === 'ANY' ? 'BTCUSDT' : rule.symbol;
+    const liveTick = this.db?.getLatestTick?.(sym);
+    const liveAnalysis = this.db?.getAnalysis?.(sym, rule.timeframe || '5m');
+
+    if (!liveContext && (!liveTick || !Number.isFinite(liveTick.price))) {
+      throw new Error(`No live market tick available for ${sym} to run alert test.`);
+    }
+
+    const context = {
+      symbol: sym,
       timeframe: rule.timeframe || '5m',
-      price: 65200.5,
-      confluenceScore: 82,
-      rsi: 28.4,
-      timestamp: Date.now()
+      price: liveContext?.price ?? liveTick.price,
+      confluenceScore: liveContext?.confluenceScore ?? liveAnalysis?.signal?.score ?? 0,
+      rsi: liveContext?.rsi ?? liveAnalysis?.indicators?.rsi14 ?? null,
+      timestamp: liveContext?.timestamp ?? liveTick?.timestamp ?? Date.now()
     };
 
-    const message = this._renderTemplate(rule.template, mockContext);
+    const message = this._renderTemplate(rule.template, context);
     const notification = {
       id: `test-notif-${Date.now()}`,
       ruleId: rule.id,
       ruleName: rule.name,
-      symbol: mockContext.symbol,
+      symbol: context.symbol,
       urgency: rule.urgency,
       channels: rule.channels,
       message: `[TEST] ${message}`,
-      context: mockContext,
+      context,
       isTest: true,
       timestamp: Date.now()
     };
@@ -5700,6 +5822,8 @@ export class AlertService {
  * strictly verifies LIVE data health, economic blackouts, RRR, and Risk Firewall gates + fingerprint,
  * automatically executes & sizes paper orders, manages +1R breakeven trailing, and logs all decisions.
  */
+
+import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 
 export class AutoTraderService {
   constructor({ db, riskFirewall, paperBroker, executionController = null, broadcast }) {
@@ -5869,6 +5993,16 @@ export class AutoTraderService {
       return this._recordDecision({
         symbol, timeframe, action: 'SKIPPED',
         reason: `Data health ${dataHealth}/100 below min threshold ${this.config.minHealthScore}`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    const freshness = dataHealthTracker.getFeedFreshness(symbol);
+    if (freshness.transport === 'WS' && !freshness.fresh) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED_STALE_FEED',
+        reason: `WS feed stale/disconnected (${freshness.ageMs}ms > ${freshness.limitMs}ms)`,
         score: signal.score, state: signal.state
       });
     }
@@ -6852,10 +6986,14 @@ export class LiveAnalystService {
   _collectVetoes(symbol, healthScore, dataMode, latestTick, hasClosedBars) {
     const vetoes = [];
     // Only fail data quality veto when neither live health nor valid cached bars are acceptable for live trading
+    const diag = dataHealthTracker.getSymbolDiagnostics(symbol);
+    const freshness = dataHealthTracker.getFeedFreshness(symbol);
     if (dataMode !== 'SYNTHETIC' && !hasClosedBars) {
       vetoes.push(`DATA_QUALITY: Waiting for 25 closed bars`);
-    } else if (dataMode === 'LIVE' && dataHealthTracker.getSymbolDiagnostics(symbol).known && healthScore < 60) {
+    } else if (dataMode === 'LIVE' && diag.known && healthScore < 60) {
       vetoes.push(`DATA_QUALITY: Health score ${healthScore}/100 below threshold 60`);
+    } else if (dataMode === 'LIVE' && diag.known && freshness.transport === 'WS' && !freshness.fresh) {
+      vetoes.push(`FEED_DISCONNECTED_OR_STALE: WS feed age ${freshness.ageMs}ms > ${freshness.limitMs}ms`);
     }
 
     if (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0 && latestTick.ask >= latestTick.bid) {
@@ -7135,18 +7273,22 @@ const FRED_SERIES_IDS = ['DFII10', 'DGS10', 'T10YIE', 'DTWEXBGS', 'DFF', 'WALCL'
 export class MacroService {
   constructor(apiKey = process.env.FRED_API_KEY || null) {
     this.apiKey = apiKey;
-    this.series = this._initializeOfflineSeedData();
+    const strictZeroMock = process.env.NODE_ENV === 'production' || process.env.ZERO_MOCK_MODE === 'true';
+    this.series = strictZeroMock
+      ? { DFII10: [], DGS10: [], T10YIE: [], DTWEXBGS: [], DFF: [], WALCL: [] }
+      : this._initializeOfflineSeedData();
+    const initialTag = strictZeroMock ? 'UNSYNCED' : 'BOOTSTRAP';
     this.seriesSource = {
-      DFII10: 'BOOTSTRAP',
-      DGS10: 'BOOTSTRAP',
-      T10YIE: 'BOOTSTRAP',
-      DTWEXBGS: 'BOOTSTRAP',
-      DFF: 'BOOTSTRAP',
-      WALCL: 'BOOTSTRAP'
+      DFII10: initialTag,
+      DGS10: initialTag,
+      T10YIE: initialTag,
+      DTWEXBGS: initialTag,
+      DFF: initialTag,
+      WALCL: initialTag
     };
     this.goldDaily = [];   // [{ date, close }]
     this.silverDaily = []; // [{ date, close }]
-    this.cotData = this._initializeCotFallback();
+    this.cotData = strictZeroMock ? {} : this._initializeCotFallback();
     this.fearAndGreed = null;
     this.lastLiveRefresh = 0;
   }
@@ -8628,18 +8770,20 @@ export class PaperBrokerService {
     return removed;
   }
 
-  reconcilePositions() {
+  reconcilePositions({ quietOnClean = false } = {}) {
     const acct = this.db.paperAccount;
     const usedMarginSum = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
     const allFinite = Number.isFinite(acct.cash) && Number.isFinite(usedMarginSum) && acct.positions.every(p => p.qty > 0 && p.entryPrice > 0);
     const status = (!allFinite || acct.cash < 0) ? 'MARGIN_WARNING' : 'RECONCILED';
-    this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
-      status,
-      openPositions: acct.positions.length,
-      pendingOrders: acct.pendingOrders?.length || 0,
-      cash: acct.cash,
-      usedMargin: Number(usedMarginSum.toFixed(2))
-    });
+    if (!quietOnClean || status !== 'RECONCILED') {
+      this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
+        status,
+        openPositions: acct.positions.length,
+        pendingOrders: acct.pendingOrders?.length || 0,
+        cash: acct.cash,
+        usedMargin: Number(usedMarginSum.toFixed(2))
+      });
+    }
     return {
       status,
       timestamp: Date.now(),
@@ -8696,6 +8840,7 @@ import { NewsIntelService } from './NewsIntelService.js';
 import { AutoTraderService } from './AutoTraderService.js';
 import { StrategyService } from './StrategyService.js';
 import { ExecutionController } from './ExecutionController.js';
+import { VaultService } from './VaultService.js';
 
 let broadcastFn = () => {};
 
@@ -8766,6 +8911,8 @@ export const executionController = new ExecutionController({
   providerRegistry,
   broadcast: (evt) => broadcastFn(evt)
 });
+
+export const vaultService = new VaultService({ db });
 
 export const paperBroker = new PaperBrokerService({
   db,
@@ -9485,6 +9632,163 @@ export class StrategyService {
 }
 ```
 
+## File: `backend/src/services/VaultService.js`
+```javascript
+/**
+ * AES-256-GCM Broker Credential Vault
+ * Encrypts API keys, TOTP secrets, access tokens, and broker metadata at rest using authenticated AES-256-GCM.
+ * Never returns plaintext secrets on list/read API endpoints.
+ */
+
+import crypto from 'node:crypto';
+
+const ALGO = 'aes-256-gcm';
+const KEY_LEN = 32;
+const IV_LEN = 12;
+
+export class VaultService {
+  constructor({ db = null, masterKey = process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN || null } = {}) {
+    this.db = db;
+    this.masterKey = masterKey;
+    this.ephemeralFallbackKey = crypto.randomBytes(KEY_LEN);
+    this.profiles = new Map();
+    this.restoreFromDb();
+  }
+
+  _deriveKey() {
+    const secret = this.masterKey || process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN;
+    if (secret && String(secret).trim().length >= 8) {
+      return crypto.scryptSync(String(secret), 'sid-algo-vault-salt-v1', KEY_LEN);
+    }
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('VAULT_MASTER_KEY (or API_AUTH_TOKEN) is required in production before encrypting broker credentials.');
+    }
+    return this.ephemeralFallbackKey;
+  }
+
+  restoreFromDb() {
+    if (!this.db) return;
+    const saved = this.db.encryptedVault;
+    if (Array.isArray(saved)) {
+      this.profiles.clear();
+      for (const item of saved) {
+        if (item?.id && item?.encryptedPayload) {
+          this.profiles.set(item.id, item);
+        }
+      }
+    }
+  }
+
+  _persist() {
+    if (!this.db) return;
+    this.db.encryptedVault = Array.from(this.profiles.values());
+    this.db._scheduleSnapshotSave?.();
+  }
+
+  encryptCredentials(credentialsObj) {
+    if (!credentialsObj || typeof credentialsObj !== 'object' || Array.isArray(credentialsObj)) {
+      throw new Error('Credentials payload must be a plain object.');
+    }
+    const key = this._deriveKey();
+    const iv = crypto.randomBytes(IV_LEN);
+    const cipher = crypto.createCipheriv(ALGO, key, iv);
+    const plaintext = Buffer.from(JSON.stringify(credentialsObj), 'utf8');
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    const authTag = cipher.getAuthTag();
+
+    return {
+      v: 1,
+      alg: ALGO,
+      iv: iv.toString('base64'),
+      authTag: authTag.toString('base64'),
+      ciphertext: ciphertext.toString('base64')
+    };
+  }
+
+  decryptCredentials(encryptedPayload) {
+    if (!encryptedPayload || encryptedPayload.v !== 1 || encryptedPayload.alg !== ALGO) {
+      throw new Error('Unsupported or malformed encrypted credential envelope.');
+    }
+    const key = this._deriveKey();
+    const iv = Buffer.from(encryptedPayload.iv, 'base64');
+    const authTag = Buffer.from(encryptedPayload.authTag, 'base64');
+    const ciphertext = Buffer.from(encryptedPayload.ciphertext, 'base64');
+
+    const decipher = crypto.createDecipheriv(ALGO, key, iv);
+    decipher.setAuthTag(authTag);
+    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    return JSON.parse(plaintext.toString('utf8'));
+  }
+
+  saveBrokerProfile({ id = null, broker, label, environment = 'PAPER', credentials = {}, status = 'CONFIGURED' } = {}) {
+    const cleanBroker = String(broker || '').toUpperCase().trim();
+    if (!cleanBroker) throw new Error('Broker identifier is required (e.g., ZERODHA_KITE, DHAN, ANGEL_ONE, BINANCE, BYBIT, OANDA).');
+    const cleanEnv = String(environment || 'PAPER').toUpperCase();
+    if (!['PAPER', 'LIVE'].includes(cleanEnv)) throw new Error('Environment must be PAPER or LIVE.');
+
+    const keyCount = Object.keys(credentials || {}).filter((k) => credentials[k] != null && String(credentials[k]).trim() !== '').length;
+    if (keyCount === 0) throw new Error('At least one non-empty credential field is required.');
+
+    const profileId = id || `brk_${cleanBroker.toLowerCase()}_${Date.now().toString(36)}`;
+    const encryptedPayload = this.encryptCredentials(credentials);
+    const record = {
+      id: profileId,
+      broker: cleanBroker,
+      label: String(label || `${cleanBroker} (${cleanEnv})`).slice(0, 80),
+      environment: cleanEnv,
+      status,
+      fieldNames: Object.keys(credentials).filter((k) => credentials[k] != null && String(credentials[k]).trim() !== ''),
+      encryptedPayload,
+      createdAt: this.profiles.get(profileId)?.createdAt || Date.now(),
+      updatedAt: Date.now()
+    };
+    this.profiles.set(profileId, record);
+    this._persist();
+    this.db?.recordAudit?.('VaultService', 'BROKER_CREDENTIALS_STORED', {
+      profileId,
+      broker: cleanBroker,
+      environment: cleanEnv,
+      fieldCount: record.fieldNames.length
+    });
+    return this.redactRecord(record);
+  }
+
+  redactRecord(record) {
+    if (!record) return null;
+    return {
+      id: record.id,
+      broker: record.broker,
+      label: record.label,
+      environment: record.environment,
+      status: record.status,
+      encryption: `${record.encryptedPayload?.alg || ALGO}:v${record.encryptedPayload?.v || 1}`,
+      fieldNames: record.fieldNames || [],
+      createdAt: record.createdAt,
+      updatedAt: record.updatedAt
+    };
+  }
+
+  listRedactedBrokers() {
+    return Array.from(this.profiles.values()).map((r) => this.redactRecord(r));
+  }
+
+  getDecryptedCredentials(profileId) {
+    const record = this.profiles.get(profileId);
+    if (!record) throw new Error(`Broker profile ${profileId} not found`);
+    return this.decryptCredentials(record.encryptedPayload);
+  }
+
+  removeBrokerProfile(profileId) {
+    const existed = this.profiles.delete(profileId);
+    if (existed) {
+      this._persist();
+      this.db?.recordAudit?.('VaultService', 'BROKER_CREDENTIALS_REMOVED', { profileId });
+    }
+    return existed;
+  }
+}
+```
+
 ## File: `backend/src/websocket/gateway.js`
 ```javascript
 /**
@@ -9924,6 +10228,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
 import { apiRouter } from '../src/routes/api.js';
+import { db } from '../src/database/db.js';
 import { AlertService } from '../src/services/AlertService.js';
 import { CalendarService } from '../src/services/CalendarService.js';
 import { DriftDetector } from '@trading-platform/engine';
@@ -9994,8 +10299,8 @@ test('AlertService evaluates rules, suppresses during blackouts, and enforces co
   const deliveryLogs = alertService.getDeliveryLogs();
   assert.ok(deliveryLogs.some(l => l.status === 'MUTED_BLACKOUT'));
 
-  // 4. Synthetic test execution
-  const testNotif = alertService.testRule(rule1.id);
+  // 4. Live-tick test execution (no hardcoded mock quote)
+  const testNotif = alertService.testRule(rule1.id, { price: 1.085, confluenceScore: 85, rsi: 29.5, timestamp: Date.now() });
   assert.ok(testNotif.isTest);
   assert.ok(testNotif.message.includes('[TEST]'));
 });
@@ -10024,6 +10329,7 @@ test('DriftDetector identifies forward performance drift and CUSUM change points
 });
 
 test('Alerts and Drift REST API endpoints respond correctly', async () => {
+  db.saveTick({ symbol: 'BTCUSDT', price: 65200, timestamp: Date.now() });
   const app = express();
   app.use(express.json());
   app.use('/api', apiRouter);
@@ -10032,38 +10338,40 @@ test('Alerts and Drift REST API endpoints respond correctly', async () => {
   await new Promise((resolve) => server.listen(0, resolve));
   const port = server.address().port;
 
-  // 1. GET /api/alerts/rules
-  const rulesRes = await fetch(`http://localhost:${port}/api/alerts/rules`);
-  assert.equal(rulesRes.status, 200);
-  const rulesData = await rulesRes.json();
-  assert.ok(Array.isArray(rulesData.data));
-  assert.ok(rulesData.data.length > 0);
+  try {
+    // 1. GET /api/alerts/rules
+    const rulesRes = await fetch(`http://localhost:${port}/api/alerts/rules`);
+    assert.equal(rulesRes.status, 200);
+    const rulesData = await rulesRes.json();
+    assert.ok(Array.isArray(rulesData.data));
+    assert.ok(rulesData.data.length > 0);
 
-  // 2. POST /api/alerts/rules/:id/test
-  const testRuleId = rulesData.data[0].id;
-  const testRes = await fetch(`http://localhost:${port}/api/alerts/rules/${testRuleId}/test`, {
-    method: 'POST'
-  });
-  assert.equal(testRes.status, 200);
-  const testResult = await testRes.json();
-  assert.ok(testResult.data.isTest);
+    // 2. POST /api/alerts/rules/:id/test
+    const testRuleId = rulesData.data[0].id;
+    const testRes = await fetch(`http://localhost:${port}/api/alerts/rules/${testRuleId}/test`, {
+      method: 'POST'
+    });
+    assert.equal(testRes.status, 200);
+    const testResult = await testRes.json();
+    assert.ok(testResult.data.isTest);
 
-  // 3. GET /api/alerts/notifications
-  const notifRes = await fetch(`http://localhost:${port}/api/alerts/notifications`);
-  assert.equal(notifRes.status, 200);
-  const notifData = await notifRes.json();
-  assert.ok(Array.isArray(notifData.data));
-  assert.ok(notifData.data.length > 0);
+    // 3. GET /api/alerts/notifications
+    const notifRes = await fetch(`http://localhost:${port}/api/alerts/notifications`);
+    assert.equal(notifRes.status, 200);
+    const notifData = await notifRes.json();
+    assert.ok(Array.isArray(notifData.data));
+    assert.ok(notifData.data.length > 0);
 
-  // 4. GET /api/research/drift
-  const driftRes = await fetch(`http://localhost:${port}/api/research/drift`);
-  assert.equal(driftRes.status, 200);
-  const driftData = await driftRes.json();
-  assert.ok(driftData.data.status);
-  assert.ok(driftData.data.backtestBaseline);
-  assert.ok(driftData.data.statistics);
-
-  await new Promise((resolve) => server.close(resolve));
+    // 4. GET /api/research/drift
+    const driftRes = await fetch(`http://localhost:${port}/api/research/drift`);
+    assert.equal(driftRes.status, 200);
+    const driftData = await driftRes.json();
+    assert.ok(driftData.data.status);
+    assert.ok(driftData.data.backtestBaseline);
+    assert.ok(driftData.data.statistics);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 ```
 
@@ -16862,7 +17170,7 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onNotice }) {
 
 ## File: `frontend/src/components/Settings/SettingsView.jsx`
 ```jsx
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 export function SettingsView({
   theme,
@@ -16873,6 +17181,55 @@ export function SettingsView({
   onSetOperatingMode,
   onResetDefaults
 }) {
+  const [vaultBrokers, setVaultBrokers] = useState([]);
+  const [vaultForm, setVaultForm] = useState({ broker: 'OANDA', environment: 'PAPER', apiKey: '', apiSecret: '' });
+  const [vaultMsg, setVaultMsg] = useState('');
+
+  const loadVault = async () => {
+    try {
+      const res = await fetch('/api/vault/brokers', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) setVaultBrokers(json.data);
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadVault();
+  }, []);
+
+  const handleSaveVaultBroker = async (e) => {
+    e.preventDefault();
+    setVaultMsg('');
+    try {
+      const res = await fetch('/api/vault/brokers', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          broker: vaultForm.broker,
+          environment: vaultForm.environment,
+          credentials: {
+            apiKey: vaultForm.apiKey,
+            ...(vaultForm.apiSecret ? { apiSecret: vaultForm.apiSecret } : {})
+          }
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Vault save failed');
+      setVaultForm(prev => ({ ...prev, apiKey: '', apiSecret: '' }));
+      setVaultMsg(`Encrypted & saved ${json.data?.broker} (${json.data?.encryption})`);
+      loadVault();
+    } catch (err) {
+      setVaultMsg(err.message);
+    }
+  };
+
+  const handleDeleteVaultBroker = async (id) => {
+    await fetch(`/api/vault/brokers/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }).catch(() => {});
+    loadVault();
+  };
+
   const accentChoices = [
     { name: 'Cyan', value: '#06b6d4' },
     { name: 'Emerald', value: '#10b981' },
@@ -17021,6 +17378,68 @@ export function SettingsView({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Encrypted Broker Credential Vault (AES-256-GCM at rest) */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+              Broker Credential Vault (AES-256-GCM Encrypted at Rest)
+            </h3>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Secrets are encrypted server-side and never returned in API responses.
+            </span>
+          </div>
+          <span className="badge" style={{ fontSize: '10px', background: 'rgba(16,185,129,0.14)', color: '#34d399' }}>
+            {vaultBrokers.length} Stored Profile(s)
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveVaultBroker} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', alignItems: 'end' }}>
+          <div>
+            <label htmlFor="vb-broker" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>BROKER</label>
+            <select id="vb-broker" value={vaultForm.broker} onChange={e => setVaultForm({ ...vaultForm, broker: e.target.value })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="OANDA">OANDA v20</option>
+              <option value="BINANCE">Binance Futures/Spot</option>
+              <option value="BYBIT">Bybit V5</option>
+              <option value="ZERODHA_KITE">Zerodha Kite Connect</option>
+              <option value="DHAN">DhanHQ</option>
+              <option value="ANGEL_ONE">Angel One SmartAPI</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="vb-env" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>ENVIRONMENT</label>
+            <select id="vb-env" value={vaultForm.environment} onChange={e => setVaultForm({ ...vaultForm, environment: e.target.value })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="PAPER">PAPER / PRACTICE</option>
+              <option value="LIVE">LIVE</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="vb-key" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>API KEY / TOKEN</label>
+            <input id="vb-key" type="password" value={vaultForm.apiKey} onChange={e => setVaultForm({ ...vaultForm, apiKey: e.target.value })} placeholder="Paste API key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="vb-sec" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SECRET / TOTP (OPTIONAL)</label>
+            <input id="vb-sec" type="password" value={vaultForm.apiSecret} onChange={e => setVaultForm({ ...vaultForm, apiSecret: e.target.value })} placeholder="API secret or TOTP key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '11px' }}>Encrypt &amp; Save</button>
+        </form>
+
+        {vaultMsg && <div style={{ fontSize: '11px', color: '#34d399' }}>{vaultMsg}</div>}
+
+        {vaultBrokers.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
+            {vaultBrokers.map(b => (
+              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                <span>
+                  <strong>{b.broker}</strong> ({b.environment}) • Encrypted: <code>{b.encryption}</code> • Fields: {b.fieldNames.join(', ')}
+                </span>
+                <button onClick={() => handleDeleteVaultBroker(b.id)} className="btn" style={{ padding: '2px 7px', fontSize: '10px', color: '#ef4444' }}>Remove</button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -25947,6 +26366,48 @@ export const SYMBOL_SPECS = {
     defaultLeverage: 5,
     marginRate: 0.2,
     volumeType: 'REAL',
+    dailyCloseHourUTC: 10,
+    weekendGaps: true
+  },
+  'USOIL': {
+    symbol: 'USOIL',
+    name: 'WTI Crude Oil Spot',
+    assetClass: 'COMMODITY_ENERGY',
+    quoteCurrency: 'USD',
+    baseCurrency: 'CL',
+    contractSize: 100,
+    tickSize: 0.01,
+    tickValuePerLot: 1.0,
+    pipSize: 0.01,
+    pipValuePerLot: 1.0,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 50,
+    pricePrecision: 2,
+    defaultLeverage: 10,
+    marginRate: 0.1,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'INDIAVIX': {
+    symbol: 'INDIAVIX',
+    name: 'NSE India VIX Volatility Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'INR',
+    baseCurrency: 'INDIAVIX',
+    contractSize: 1,
+    tickSize: 0.01,
+    tickValuePerLot: 0.01,
+    pipSize: 0.01,
+    pipValuePerLot: 0.01,
+    minLot: 1,
+    lotStep: 1,
+    maxLot: 100,
+    pricePrecision: 2,
+    defaultLeverage: 1,
+    marginRate: 1.0,
+    volumeType: 'TICK',
     dailyCloseHourUTC: 10,
     weekendGaps: true
   }
@@ -45992,6 +46453,43 @@ test('Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotenc
   const e2 = eng.evaluate({ symbol: 'BTCUSDT', timeframe: '5m', candles: baseCandles, dataHealth: 95 });
   const trimmedCheck = verifySignalChain([e2], { 'BTCUSDT:5m': e1.eventHash });
   assert.equal(trimmedCheck.verified, true);
+});
+
+test('Regression REG-14..16: AES-256-GCM Broker Vault round-trip/tamper guard, 3s WS freshness halt & Zero-Mock Alert testRule', async () => {
+  const { VaultService } = await import('../../backend/src/services/VaultService.js');
+  const { DataHealthTracker } = await import('../../backend/src/ingest/DataHealthTracker.js');
+  const { AlertService } = await import('../../backend/src/services/AlertService.js');
+
+  // REG-14: AES-256-GCM encryption + tamper detection + redacted listing
+  const vault = new VaultService({ db: null, masterKey: 'unit_test_vault_master_key_32bytes' });
+  const saved = vault.saveBrokerProfile({
+    broker: 'ZERODHA_KITE',
+    environment: 'PAPER',
+    credentials: { apiKey: 'kite_key_secret_99', apiSecret: 'totp_abc' }
+  });
+  assert.equal(saved.apiKey, undefined, 'Redacted listing must never return plaintext credentials');
+  assert.equal(vault.listRedactedBrokers().length, 1);
+
+  const decrypted = vault.getDecryptedCredentials(saved.id);
+  assert.equal(decrypted.apiKey, 'kite_key_secret_99');
+
+  const sealed = vault.encryptCredentials({ token: 'secret' });
+  const tampered = { ...sealed, ciphertext: Buffer.from('corrupted_bytes').toString('base64') };
+  assert.throws(() => vault.decryptCredentials(tampered), /unable to authenticate|Unsupported/i);
+
+  // REG-15: 3000ms WS staleness detection
+  const dht = new DataHealthTracker();
+  dht.recordTick('BTCUSDT', Date.now() - 5000, Date.now() - 5000, { isSynthetic: false, dataMode: 'LIVE', transport: 'WS' });
+  const freshness = dht.getFeedFreshness('BTCUSDT', 3000);
+  assert.equal(freshness.fresh, false);
+  assert.equal(freshness.status, 'FEED_DISCONNECTED_OR_STALE');
+
+  // REG-16: AlertService.testRule uses live DB tick rather than hardcoded price when db is attached
+  const alerts = new AlertService(null, db);
+  const rule = alerts.createRule({ name: 'Live Tick Alert', symbol: 'BTCUSDT', conditions: [{ field: 'price', operator: '>', value: 1 }], template: 'Price {{price}}' });
+  db.saveTick({ symbol: 'BTCUSDT', price: 71234.56, timestamp: Date.now() });
+  const notif = alerts.testRule(rule.id);
+  assert.ok(notif.message.includes('71234.56'));
 });
 ```
 

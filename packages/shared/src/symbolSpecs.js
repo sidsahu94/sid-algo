@@ -443,6 +443,48 @@ export const SYMBOL_SPECS = {
     volumeType: 'REAL',
     dailyCloseHourUTC: 10,
     weekendGaps: true
+  },
+  'USOIL': {
+    symbol: 'USOIL',
+    name: 'WTI Crude Oil Spot',
+    assetClass: 'COMMODITY_ENERGY',
+    quoteCurrency: 'USD',
+    baseCurrency: 'CL',
+    contractSize: 100,
+    tickSize: 0.01,
+    tickValuePerLot: 1.0,
+    pipSize: 0.01,
+    pipValuePerLot: 1.0,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 50,
+    pricePrecision: 2,
+    defaultLeverage: 10,
+    marginRate: 0.1,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'INDIAVIX': {
+    symbol: 'INDIAVIX',
+    name: 'NSE India VIX Volatility Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'INR',
+    baseCurrency: 'INDIAVIX',
+    contractSize: 1,
+    tickSize: 0.01,
+    tickValuePerLot: 0.01,
+    pipSize: 0.01,
+    pipValuePerLot: 0.01,
+    minLot: 1,
+    lotStep: 1,
+    maxLot: 100,
+    pricePrecision: 2,
+    defaultLeverage: 1,
+    marginRate: 1.0,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 10,
+    weekendGaps: true
   }
 };
 

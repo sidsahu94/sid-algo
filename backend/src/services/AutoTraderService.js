@@ -5,6 +5,8 @@
  * automatically executes & sizes paper orders, manages +1R breakeven trailing, and logs all decisions.
  */
 
+import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
+
 export class AutoTraderService {
   constructor({ db, riskFirewall, paperBroker, executionController = null, broadcast }) {
     this.db = db;
@@ -173,6 +175,16 @@ export class AutoTraderService {
       return this._recordDecision({
         symbol, timeframe, action: 'SKIPPED',
         reason: `Data health ${dataHealth}/100 below min threshold ${this.config.minHealthScore}`,
+        score: signal.score, state: signal.state
+      });
+    }
+
+    const freshness = dataHealthTracker.getFeedFreshness(symbol);
+    if (freshness.transport === 'WS' && !freshness.fresh) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED_STALE_FEED',
+        reason: `WS feed stale/disconnected (${freshness.ageMs}ms > ${freshness.limitMs}ms)`,
         score: signal.score, state: signal.state
       });
     }

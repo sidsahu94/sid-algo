@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 export function SettingsView({
   theme,
@@ -9,6 +9,55 @@ export function SettingsView({
   onSetOperatingMode,
   onResetDefaults
 }) {
+  const [vaultBrokers, setVaultBrokers] = useState([]);
+  const [vaultForm, setVaultForm] = useState({ broker: 'OANDA', environment: 'PAPER', apiKey: '', apiSecret: '' });
+  const [vaultMsg, setVaultMsg] = useState('');
+
+  const loadVault = async () => {
+    try {
+      const res = await fetch('/api/vault/brokers', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) setVaultBrokers(json.data);
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadVault();
+  }, []);
+
+  const handleSaveVaultBroker = async (e) => {
+    e.preventDefault();
+    setVaultMsg('');
+    try {
+      const res = await fetch('/api/vault/brokers', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          broker: vaultForm.broker,
+          environment: vaultForm.environment,
+          credentials: {
+            apiKey: vaultForm.apiKey,
+            ...(vaultForm.apiSecret ? { apiSecret: vaultForm.apiSecret } : {})
+          }
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Vault save failed');
+      setVaultForm(prev => ({ ...prev, apiKey: '', apiSecret: '' }));
+      setVaultMsg(`Encrypted & saved ${json.data?.broker} (${json.data?.encryption})`);
+      loadVault();
+    } catch (err) {
+      setVaultMsg(err.message);
+    }
+  };
+
+  const handleDeleteVaultBroker = async (id) => {
+    await fetch(`/api/vault/brokers/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' }).catch(() => {});
+    loadVault();
+  };
+
   const accentChoices = [
     { name: 'Cyan', value: '#06b6d4' },
     { name: 'Emerald', value: '#10b981' },
@@ -157,6 +206,68 @@ export function SettingsView({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Encrypted Broker Credential Vault (AES-256-GCM at rest) */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+              Broker Credential Vault (AES-256-GCM Encrypted at Rest)
+            </h3>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Secrets are encrypted server-side and never returned in API responses.
+            </span>
+          </div>
+          <span className="badge" style={{ fontSize: '10px', background: 'rgba(16,185,129,0.14)', color: '#34d399' }}>
+            {vaultBrokers.length} Stored Profile(s)
+          </span>
+        </div>
+
+        <form onSubmit={handleSaveVaultBroker} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', alignItems: 'end' }}>
+          <div>
+            <label htmlFor="vb-broker" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>BROKER</label>
+            <select id="vb-broker" value={vaultForm.broker} onChange={e => setVaultForm({ ...vaultForm, broker: e.target.value })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="OANDA">OANDA v20</option>
+              <option value="BINANCE">Binance Futures/Spot</option>
+              <option value="BYBIT">Bybit V5</option>
+              <option value="ZERODHA_KITE">Zerodha Kite Connect</option>
+              <option value="DHAN">DhanHQ</option>
+              <option value="ANGEL_ONE">Angel One SmartAPI</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="vb-env" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>ENVIRONMENT</label>
+            <select id="vb-env" value={vaultForm.environment} onChange={e => setVaultForm({ ...vaultForm, environment: e.target.value })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="PAPER">PAPER / PRACTICE</option>
+              <option value="LIVE">LIVE</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="vb-key" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>API KEY / TOKEN</label>
+            <input id="vb-key" type="password" value={vaultForm.apiKey} onChange={e => setVaultForm({ ...vaultForm, apiKey: e.target.value })} placeholder="Paste API key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="vb-sec" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SECRET / TOTP (OPTIONAL)</label>
+            <input id="vb-sec" type="password" value={vaultForm.apiSecret} onChange={e => setVaultForm({ ...vaultForm, apiSecret: e.target.value })} placeholder="API secret or TOTP key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '11px' }}>Encrypt &amp; Save</button>
+        </form>
+
+        {vaultMsg && <div style={{ fontSize: '11px', color: '#34d399' }}>{vaultMsg}</div>}
+
+        {vaultBrokers.length > 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
+            {vaultBrokers.map(b => (
+              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                <span>
+                  <strong>{b.broker}</strong> ({b.environment}) • Encrypted: <code>{b.encryption}</code> • Fields: {b.fieldNames.join(', ')}
+                </span>
+                <button onClick={() => handleDeleteVaultBroker(b.id)} className="btn" style={{ padding: '2px 7px', fontSize: '10px', color: '#ef4444' }}>Remove</button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

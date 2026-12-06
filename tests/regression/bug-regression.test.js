@@ -190,3 +190,40 @@ test('Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotenc
   const trimmedCheck = verifySignalChain([e2], { 'BTCUSDT:5m': e1.eventHash });
   assert.equal(trimmedCheck.verified, true);
 });
+
+test('Regression REG-14..16: AES-256-GCM Broker Vault round-trip/tamper guard, 3s WS freshness halt & Zero-Mock Alert testRule', async () => {
+  const { VaultService } = await import('../../backend/src/services/VaultService.js');
+  const { DataHealthTracker } = await import('../../backend/src/ingest/DataHealthTracker.js');
+  const { AlertService } = await import('../../backend/src/services/AlertService.js');
+
+  // REG-14: AES-256-GCM encryption + tamper detection + redacted listing
+  const vault = new VaultService({ db: null, masterKey: 'unit_test_vault_master_key_32bytes' });
+  const saved = vault.saveBrokerProfile({
+    broker: 'ZERODHA_KITE',
+    environment: 'PAPER',
+    credentials: { apiKey: 'kite_key_secret_99', apiSecret: 'totp_abc' }
+  });
+  assert.equal(saved.apiKey, undefined, 'Redacted listing must never return plaintext credentials');
+  assert.equal(vault.listRedactedBrokers().length, 1);
+
+  const decrypted = vault.getDecryptedCredentials(saved.id);
+  assert.equal(decrypted.apiKey, 'kite_key_secret_99');
+
+  const sealed = vault.encryptCredentials({ token: 'secret' });
+  const tampered = { ...sealed, ciphertext: Buffer.from('corrupted_bytes').toString('base64') };
+  assert.throws(() => vault.decryptCredentials(tampered), /unable to authenticate|Unsupported/i);
+
+  // REG-15: 3000ms WS staleness detection
+  const dht = new DataHealthTracker();
+  dht.recordTick('BTCUSDT', Date.now() - 5000, Date.now() - 5000, { isSynthetic: false, dataMode: 'LIVE', transport: 'WS' });
+  const freshness = dht.getFeedFreshness('BTCUSDT', 3000);
+  assert.equal(freshness.fresh, false);
+  assert.equal(freshness.status, 'FEED_DISCONNECTED_OR_STALE');
+
+  // REG-16: AlertService.testRule uses live DB tick rather than hardcoded price when db is attached
+  const alerts = new AlertService(null, db);
+  const rule = alerts.createRule({ name: 'Live Tick Alert', symbol: 'BTCUSDT', conditions: [{ field: 'price', operator: '>', value: 1 }], template: 'Price {{price}}' });
+  db.saveTick({ symbol: 'BTCUSDT', price: 71234.56, timestamp: Date.now() });
+  const notif = alerts.testRule(rule.id);
+  assert.ok(notif.message.includes('71234.56'));
+});

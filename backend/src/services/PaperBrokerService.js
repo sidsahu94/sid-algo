@@ -751,18 +751,20 @@ export class PaperBrokerService {
     return removed;
   }
 
-  reconcilePositions() {
+  reconcilePositions({ quietOnClean = false } = {}) {
     const acct = this.db.paperAccount;
     const usedMarginSum = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
     const allFinite = Number.isFinite(acct.cash) && Number.isFinite(usedMarginSum) && acct.positions.every(p => p.qty > 0 && p.entryPrice > 0);
     const status = (!allFinite || acct.cash < 0) ? 'MARGIN_WARNING' : 'RECONCILED';
-    this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
-      status,
-      openPositions: acct.positions.length,
-      pendingOrders: acct.pendingOrders?.length || 0,
-      cash: acct.cash,
-      usedMargin: Number(usedMarginSum.toFixed(2))
-    });
+    if (!quietOnClean || status !== 'RECONCILED') {
+      this.db.recordAudit?.('PaperBroker', 'POSITION_RECONCILIATION', {
+        status,
+        openPositions: acct.positions.length,
+        pendingOrders: acct.pendingOrders?.length || 0,
+        cash: acct.cash,
+        usedMargin: Number(usedMarginSum.toFixed(2))
+      });
+    }
     return {
       status,
       timestamp: Date.now(),
