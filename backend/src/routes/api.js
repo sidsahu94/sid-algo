@@ -66,7 +66,14 @@ function requireOperatorAuth(req, res, next) {
 }
 
 function validateSymbolParam(raw) {
-  const sym = String(raw || '').toUpperCase().replace(/[/_-]/g, '').trim();
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toUpperCase();
+  if (!trimmed || trimmed.includes('..') || /[\\<>"';`\s]/.test(trimmed)) return null;
+  // Disallow multiple slashes or leading/trailing dots/slashes (blocks path traversal forms like ../../.env)
+  if (trimmed.startsWith('.') || trimmed.endsWith('.') || trimmed.includes('//') || trimmed.startsWith('/') || trimmed.endsWith('/')) {
+    return null;
+  }
+  const sym = trimmed.replace(/[/_-]/g, '');
   if (!sym || !VALID_SYMBOL_RE.test(sym)) return null;
   return sym;
 }

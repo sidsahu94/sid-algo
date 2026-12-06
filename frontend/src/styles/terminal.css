@@ -309,6 +309,24 @@ html, body, #root {
   padding: 18px;
 }
 
+html[data-density="COMPACT"] .card {
+  padding: 8px 10px;
+}
+html[data-density="COMPACT"] .btn {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+.header-actions-desktop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Tablet Layout */
 @media (max-width: 1180px) {
   .terminal-layout {
@@ -321,6 +339,12 @@ html, body, #root {
 
 /* Mobile & Portrait Tablet Layout */
 @media (max-width: 900px) {
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+  .nav-scroll-desktop {
+    display: none !important;
+  }
   .mobile-pane-tabs {
     display: flex;
   }

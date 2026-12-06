@@ -1,0 +1,58 @@
+{
+  "validMarketBuyBtc": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "idempotencyKey": "fix_ord_btc_buy_01",
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "validLimitSellEth": {
+    "symbol": "ETHUSDT",
+    "side": "SELL",
+    "orderType": "LIMIT",
+    "qty": 1,
+    "entryPrice": 3500,
+    "stopLoss": 3600,
+    "takeProfit": 3250,
+    "idempotencyKey": "fix_ord_eth_lmt_02",
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "invertedStopLossRejected": {
+    "symbol": "XAUUSD",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 2740,
+    "stopLoss": 2750,
+    "takeProfit": 2780,
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "unconfirmedRejected": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "confirmed": false
+  },
+  "forgedLiveRejected": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "environment": "LIVE",
+    "confirmed": true
+  }
+}

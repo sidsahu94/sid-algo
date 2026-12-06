@@ -1,0 +1,27 @@
+{
+  "suite": "integration",
+  "files": [
+    "tests\\integration\\ai-analysis\\ai-officer-grounding.test.js",
+    "tests\\integration\\api\\rest-endpoints.test.js",
+    "tests\\integration\\authentication\\operator-auth-isolation.test.js",
+    "tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js",
+    "tests\\integration\\database\\persistence-and-pg.test.js",
+    "tests\\integration\\execution\\execution-controller-integration.test.js",
+    "tests\\integration\\market-data\\ingestion-pipeline.test.js",
+    "tests\\integration\\websocket\\ws-gateway-replay.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 4337,
+  "total": 9,
+  "passed": 8,
+  "failed": 0,
+  "blocked": 1,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [
+    "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
+  ],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\nok 1 - Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\n  ---\n  duration_ms: 271.5587\n  type: 'test'\n  ...\n# Subtest: Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\nok 2 - Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\n  ---\n  duration_ms: 969.0904\n  type: 'test'\n  ...\n# Subtest: Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\nok 3 - Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\n  ---\n  duration_ms: 292.4549\n  type: 'test'\n  ...\n# Subtest: Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\nok 4 - Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\n  ---\n  duration_ms: 809.8113\n  type: 'test'\n  ...\n# [DB] Restored persisted state (1 trades, $19876.54 cash)\n# Subtest: Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\nok 5 - Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\n  ---\n  duration_ms: 15.5888\n  type: 'test'\n  ...\n# Subtest: Integration DB: Live PostgreSQL app_snapshots roundtrip verification\nok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.\n  ---\n  duration_ms: 0.3255\n  type: 'test'\n  ...\n# Subtest: Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\nok 7 - Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\n  ---\n  duration_ms: 293.3936\n  type: 'test'\n  ...\n# Subtest: Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\nok 8 - Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\n  ---\n  duration_ms: 12.4001\n  type: 'test'\n  ...\n# Subtest: Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\nok 9 - Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\n  ---\n  duration_ms: 398.964\n  type: 'test'\n  ...\n1..9\n# tests 9\n# suites 0\n# pass 8\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 4232.3601\n"
+}

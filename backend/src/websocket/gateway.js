@@ -191,6 +191,8 @@ export class WebSocketGateway {
       v: 1,
       type: payload.type || 'update',
       channel,
+      ...(symbol ? { symbol } : {}),
+      ...(timeframe ? { timeframe } : {}),
       seq: ++this.seq,
       ts: Date.now(),
       data: payload.data

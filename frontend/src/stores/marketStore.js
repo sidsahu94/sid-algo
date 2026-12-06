@@ -7,9 +7,33 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
+const DEFAULT_USER_PREFS = {
+  tradingStyle: 'INTRADAY',
+  riskProfile: 'MODERATE',
+  signalPreference: 'BOTH',
+  accentColor: '#06b6d4',
+  density: 'COMFORTABLE',
+  bullColor: '#10b981',
+  bearColor: '#ef4444',
+  showGrid: true,
+  showVolume: true,
+  favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD'],
+  recentSymbols: ['BTCUSDT']
+};
+
+function loadInitialPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('sid_algo_prefs_v1') || '{}');
+    return { ...DEFAULT_USER_PREFS, ...raw };
+  } catch {
+    return DEFAULT_USER_PREFS;
+  }
+}
+
 export function useMarketStore() {
   const [selectedSymbol, setSelectedSymbol] = useState('BTCUSDT');
   const [selectedTimeframe, setSelectedTimeframe] = useState('5m');
+  const [userPrefs, setUserPrefs] = useState(loadInitialPrefs);
   const [watchlist, setWatchlist] = useState([]);
   const [candles, setCandles] = useState([]);
   const [activeTick, setActiveTick] = useState(null);
@@ -33,6 +57,38 @@ export function useMarketStore() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('sid_algo_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#06b6d4');
+    document.documentElement.dataset.density = userPrefs.density || 'COMFORTABLE';
+    try {
+      localStorage.setItem('sid_algo_prefs_v1', JSON.stringify(userPrefs));
+    } catch {}
+  }, [userPrefs]);
+
+  const updateUserPrefs = useCallback((patch) => {
+    setUserPrefs((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+  }, []);
+
+  const selectInstrument = useCallback((sym) => {
+    const clean = String(sym || '').toUpperCase().trim();
+    if (!clean) return;
+    setSelectedSymbol(clean);
+    setUserPrefs((prev) => ({
+      ...prev,
+      recentSymbols: [clean, ...(prev.recentSymbols || []).filter((s) => s !== clean)].slice(0, 6)
+    }));
+  }, []);
+
+  const toggleFavoriteSymbol = useCallback((sym) => {
+    const clean = String(sym || '').toUpperCase().trim();
+    if (!clean) return;
+    setUserPrefs((prev) => {
+      const favs = prev.favoriteSymbols || [];
+      const next = favs.includes(clean) ? favs.filter((s) => s !== clean) : [...favs, clean];
+      return { ...prev, favoriteSymbols: next };
+    });
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -294,56 +350,74 @@ export function useMarketStore() {
 
             if (payload.type === 'tick') {
               const tick = payload.data;
-              if (tick.symbol === selectedSymbolRef.current) {
-                setActiveTick(tick);
-                const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
-                const bucketTs = Math.floor((tick.timestamp || Date.now()) / stepMs) * stepMs;
-
-                setCandles((prev) => {
-                  if (prev.length === 0) return prev;
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (bucketTs > last.timestamp) {
-                    // Clean live bar rollover when crossing timeframe bucket boundary
-                    updated.push({
-                      symbol: tick.symbol,
-                      timeframe: selectedTimeframeRef.current,
-                      timestamp: bucketTs,
-                      closeTime: bucketTs + stepMs,
-                      open: tick.price,
-                      high: tick.price,
-                      low: tick.price,
-                      close: tick.price,
-                      volume: tick.size || 0,
-                      state: 'FORMING',
-                      isSynthetic: Boolean(tick.isSynthetic)
-                    });
-                    return updated.slice(-200);
-                  }
-                  if (bucketTs === last.timestamp) {
-                    updated[updated.length - 1] = {
-                      ...last,
-                      close: tick.price,
-                      high: Math.max(last.high, tick.price),
-                      low: Math.min(last.low, tick.price)
-                    };
-                  }
-                  return updated;
-                });
+              if (!wsRef.current._pendingTicks) {
+                wsRef.current._pendingTicks = new Map();
               }
+              wsRef.current._pendingTicks.set(tick.symbol, tick);
 
-              setWatchlist((prev) =>
-                prev.map((item) =>
-                  item.symbol === tick.symbol
-                    ? {
-                        ...item,
-                        price: tick.price,
-                        changePct: tick.changePct ?? item.changePct,
-                        dataMode: tick.dataMode || (tick.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+              if (!wsRef.current._tickFlushTimer) {
+                wsRef.current._tickFlushTimer = setTimeout(() => {
+                  const batch = wsRef.current?._pendingTicks;
+                  if (wsRef.current) wsRef.current._tickFlushTimer = null;
+                  if (!isMounted || !batch || batch.size === 0) return;
+
+                  const entries = Array.from(batch.values());
+                  batch.clear();
+                  const activeMap = new Map(entries.map((t) => [t.symbol, t]));
+                  const selTick = activeMap.get(selectedSymbolRef.current);
+
+                  if (selTick) {
+                    setActiveTick(selTick);
+                    const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
+                    const bucketTs = Math.floor((selTick.timestamp || Date.now()) / stepMs) * stepMs;
+
+                    setCandles((prev) => {
+                      if (prev.length === 0) return prev;
+                      const updated = [...prev];
+                      const last = updated[updated.length - 1];
+                      if (bucketTs > last.timestamp) {
+                        updated.push({
+                          symbol: selTick.symbol,
+                          timeframe: selectedTimeframeRef.current,
+                          timestamp: bucketTs,
+                          closeTime: bucketTs + stepMs,
+                          open: selTick.price,
+                          high: selTick.price,
+                          low: selTick.price,
+                          close: selTick.price,
+                          volume: selTick.size || 0,
+                          state: 'FORMING',
+                          isSynthetic: Boolean(selTick.isSynthetic)
+                        });
+                        return updated.slice(-200);
                       }
-                    : item
-                )
-              );
+                      if (bucketTs === last.timestamp) {
+                        updated[updated.length - 1] = {
+                          ...last,
+                          close: selTick.price,
+                          high: Math.max(last.high, selTick.price),
+                          low: Math.min(last.low, selTick.price),
+                          volume: (last.volume || 0) + (selTick.size || 0)
+                        };
+                      }
+                      return updated;
+                    });
+                  }
+
+                  setWatchlist((prev) =>
+                    prev.map((item) => {
+                      const t = activeMap.get(item.symbol);
+                      if (!t) return item;
+                      return {
+                        ...item,
+                        price: t.price,
+                        changePct: t.changePct ?? item.changePct,
+                        dataMode: t.dataMode || (t.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+                      };
+                    })
+                  );
+                }, 180);
+              }
             } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed' || payload.type === 'candle.revised') {
               const candle = payload.data;
               if (candle.symbol === selectedSymbolRef.current && candle.timeframe === selectedTimeframeRef.current) {
@@ -425,6 +499,7 @@ export function useMarketStore() {
     return () => {
       isMounted = false;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (ws?._tickFlushTimer) clearTimeout(ws._tickFlushTimer);
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;
@@ -442,9 +517,12 @@ export function useMarketStore() {
 
   return {
     selectedSymbol,
-    setSelectedSymbol,
+    setSelectedSymbol: selectInstrument,
     selectedTimeframe,
     setSelectedTimeframe,
+    userPrefs,
+    updateUserPrefs,
+    toggleFavoriteSymbol,
     watchlist,
     addSymbol,
     removeSymbol,

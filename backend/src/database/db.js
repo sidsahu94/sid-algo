@@ -20,7 +20,7 @@ class MemoryStore {
     this.trades = [];
     this.watchlists = [
       'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
-      'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
+      'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
       'TSLA', 'NVDA', 'AAPL', 'MSFT', 'SPY', 'QQQ', 'AMD'
     ];
     this.auditLog = [];

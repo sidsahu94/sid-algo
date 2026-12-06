@@ -1,0 +1,93 @@
+[
+  {
+    "symbol": "BTCUSDT",
+    "feed": "fixture-feed",
+    "price": 63777.96,
+    "bid": 63777.71,
+    "ask": 63778.21,
+    "volume": 1482.22,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "feed": "fixture-feed",
+    "price": 3205.89,
+    "bid": 3205.86,
+    "ask": 3205.91,
+    "volume": 2165.26,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "feed": "fixture-feed",
+    "price": 150.04,
+    "bid": 150.01,
+    "ask": 150.06,
+    "volume": 1382.39,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "feed": "fixture-feed",
+    "price": 0.5856,
+    "bid": 0.5854,
+    "ask": 0.5858,
+    "volume": 1210.04,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "feed": "fixture-feed",
+    "price": 1.0909,
+    "bid": 1.09088,
+    "ask": 1.09092,
+    "volume": 1484.56,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "feed": "fixture-feed",
+    "price": 1.28253,
+    "bid": 1.28251,
+    "ask": 1.28255,
+    "volume": 1645.75,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "feed": "fixture-feed",
+    "price": 2711.89,
+    "bid": 2711.86,
+    "ask": 2711.91,
+    "volume": 1316.94,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  }
+]

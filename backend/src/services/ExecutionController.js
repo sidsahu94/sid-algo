@@ -137,7 +137,7 @@ export class ExecutionController {
     const configuredBrokers = readiness.brokers.filter(b => b.configured);
     if (configuredBrokers.length === 0) {
       this.db?.recordAudit?.(actor, 'LIVE_AUTHORIZATION_BLOCKED', { reason: 'No configured live broker credentials' });
-      const err = new Error('LIVE execution blocked: no verified live broker credentials configured (OANDA or BINANCE credentials missing). Remaining in PAPER environment.');
+      const err = new Error('LIVE execution blocked: no verified live broker credentials configured (OANDA_API_KEY or BINANCE_API_KEY missing). Remaining in PAPER environment.');
       err.code = 'LIVE_BROKER_UNCONFIGURED';
       err.statusCode = 403;
       throw err;

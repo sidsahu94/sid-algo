@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-12-06T04:30:54.500Z",
+  "vulnerabilities": {
+    "info": 0,
+    "low": 0,
+    "moderate": 2,
+    "high": 3,
+    "critical": 0,
+    "total": 5
+  }
+}

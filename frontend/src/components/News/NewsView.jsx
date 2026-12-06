@@ -1,20 +1,24 @@
 import React, { useState, useEffect } from 'react';
 
-export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
+export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice }) {
   const [headlines, setHeadlines] = useState([]);
   const [calendar, setCalendar] = useState([]);
   const [calSource, setCalSource] = useState('');
   const [embargo, setEmbargo] = useState(null);
   const [secFacts, setSecFacts] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [impactFilter, setImpactFilter] = useState('ALL');
+  const [currencyFilter, setCurrencyFilter] = useState('ALL');
+  const [newsSearch, setNewsSearch] = useState('');
 
   const loadFeed = async () => {
     setLoading(true);
     try {
-      const syms = [selectedSymbol, 'BTCUSDT', 'XAUUSD', 'TSLA', 'NVDA', 'SPY'].filter((v, i, a) => a.indexOf(v) === i);
+      const syms = [selectedSymbol, 'BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'TSLA', 'NVDA'].filter((v, i, a) => a.indexOf(v) === i);
+      const calUrl = currencyFilter === 'ALL' ? '/api/economic-calendar' : `/api/economic-calendar?currency=${encodeURIComponent(currencyFilter)}`;
       const [newsRes, calRes, secRes] = await Promise.all([
         fetch(`/api/news?symbols=${encodeURIComponent(syms.join(','))}`),
-        fetch('/api/economic-calendar?currency=USD'),
+        fetch(calUrl),
         fetch(`/api/analyst/facts/${encodeURIComponent(selectedSymbol)}`)
       ]);
       const [newsJson, calJson, secJson] = await Promise.all([newsRes.json(), calRes.json(), secRes.json()]);
@@ -32,7 +36,21 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
 
   useEffect(() => {
     loadFeed();
-  }, [selectedSymbol]);
+  }, [selectedSymbol, currencyFilter]);
+
+  const computeObservedEventMove = (scheduledTs) => {
+    if (!candles || candles.length < 2 || scheduledTs > Date.now()) return { label: 'Pending release', pct: null };
+    const pre = [...candles].reverse().find(b => b.timestamp <= scheduledTs);
+    const post = candles.find(b => b.timestamp >= scheduledTs + 30 * 60000);
+    if (!pre || !post || !pre.close) return { label: 'Outside loaded bars', pct: null };
+    const pct = Number((((post.close - pre.close) / pre.close) * 100).toFixed(2));
+    return { label: `${selectedSymbol} +30m observed move: ${pct >= 0 ? '+' : ''}${pct}% (non-causal)`, pct };
+  };
+
+  const filteredHeadlines = headlines.filter(h =>
+    !newsSearch.trim() || h.title?.toLowerCase().includes(newsSearch.toLowerCase()) || h.ticker?.toLowerCase().includes(newsSearch.toLowerCase())
+  );
+  const filteredCalendar = calendar.filter(evt => impactFilter === 'ALL' || evt.impact === impactFilter);
 
   const fmtMoney = (m) => {
     if (!m || !Number.isFinite(m.val)) return '--';
@@ -52,9 +70,31 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
             Real-time RSS headline stream, US 10-Q/10-K XBRL Fundamentals, and live weekly USD Calendar Embargoes.
           </span>
         </div>
-        <button onClick={loadFeed} disabled={loading} className="btn btn-primary">
-          {loading ? 'Refreshing...' : '↻ Refresh Live Intel'}
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            aria-label="Filter news headlines"
+            value={newsSearch}
+            onChange={(e) => setNewsSearch(e.target.value)}
+            placeholder="Search news or ticker..."
+            style={{ padding: '6px 10px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          />
+          <select aria-label="Filter calendar currency" value={currencyFilter} onChange={(e) => setCurrencyFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <option value="ALL">All Currencies</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+            <option value="GBP">GBP</option>
+            <option value="JPY">JPY</option>
+          </select>
+          <select aria-label="Filter event impact" value={impactFilter} onChange={(e) => setImpactFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <option value="ALL">All Impact</option>
+            <option value="RED">High (RED)</option>
+            <option value="ORANGE">Medium</option>
+            <option value="YELLOW">Low</option>
+          </select>
+          <button onClick={loadFeed} disabled={loading} className="btn btn-primary">
+            {loading ? 'Refreshing...' : '↻ Refresh Intel'}
+          </button>
+        </div>
       </div>
 
       {embargo?.active && (
@@ -106,9 +146,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Breaking Headlines ({headlines.length})
+            Breaking Headlines ({filteredHeadlines.length})
           </h3>
-          {headlines.map((h) => (
+          {filteredHeadlines.map((h) => (
             <div key={h.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                 <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', fontSize: '10px' }}>{h.ticker}</span>
@@ -132,26 +172,33 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
 
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
-            Weekly Economic Calendar ({calSource || 'LIVE'})
+            Economic Calendar &amp; Historical Reactions ({calSource || 'UNAVAILABLE'})
           </h3>
-          {calendar.map(evt => (
-            <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Fwd: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+          {filteredCalendar.map(evt => {
+            const obs = computeObservedEventMove(evt.scheduledTime);
+            const isFuture = evt.scheduledTime > Date.now();
+            return (
+              <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+                  </div>
+                  <div style={{ fontSize: '10px', color: obs.pct != null ? (obs.pct >= 0 ? '#34d399' : '#f87171') : 'var(--text-muted)', marginTop: '3px' }}>
+                    {obs.label}
+                  </div>
                 </div>
+                <span className="badge" style={{
+                  background: evt.impact === 'RED' ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)',
+                  color: evt.impact === 'RED' ? '#f87171' : '#fbbf24'
+                }}>
+                  {evt.impact}
+                </span>
               </div>
-              <span className="badge" style={{
-                background: evt.impact === 'RED' ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)',
-                color: evt.impact === 'RED' ? '#f87171' : '#fbbf24'
-              }}>
-                {evt.impact}
-              </span>
-            </div>
-          ))}
-          {calendar.length === 0 && !loading && (
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No upcoming USD events in active calendar feed window.</div>
+            );
+          })}
+          {filteredCalendar.length === 0 && !loading && (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No economic events matching current filter ({calSource || 'UNAVAILABLE'}).</div>
           )}
         </div>
       </div>

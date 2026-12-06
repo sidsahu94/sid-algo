@@ -113,10 +113,10 @@ export class AiService {
     };
   }
 
-  challengeSetup({ symbol, side, entryPrice, stopLoss, takeProfit, confluenceScore = 70 }) {
+  challengeSetup({ symbol, side, entryPrice, entry: entryAlias, stopLoss, takeProfit, confluenceScore = 70 }) {
     const objections = [];
     const normSide = String(side || 'BUY').toUpperCase();
-    const entry = Number(entryPrice);
+    const entry = Number(entryPrice ?? entryAlias);
     const stop = Number(stopLoss);
     const target = Number(takeProfit);
     const macro = this.getMacroDashboard(symbol);

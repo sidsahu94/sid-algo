@@ -111,11 +111,11 @@ export class PaperBrokerService {
     const timeInForce = String(orderRequest.timeInForce || 'GTC').toUpperCase();
     const qty = Number(orderRequest.qty);
 
-    // Server authoritative fill price for MARKET orders; LIMIT / STOP_MARKET preserve target trigger price
+    // Server authoritative fill price for client MARKET orders; triggered pending orders (_forceFill) & LIMIT/STOP preserve trigger price
     const liveTick = this.db.getLatestTick(sym);
     const requestedPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
     let fillPrice = requestedPrice;
-    if (orderType === 'MARKET' && liveTick?.price > 0) {
+    if (orderType === 'MARKET' && !orderRequest._forceFill && liveTick?.price > 0) {
       if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
         fillPrice = liveTick.price;
       } else {

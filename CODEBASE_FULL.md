@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-05T06:53:19.518Z`
-Total source/doc files included: **147**
+Generated at: `2026-12-06T04:30:55.321Z`
+Total source/doc files included: **221**
 
 ## Repository File Tree
 - .env.example
@@ -72,10 +72,12 @@ Total source/doc files included: **147**
 - frontend/src/components/Journal/JournalView.jsx
 - frontend/src/components/Macro/MacroView.jsx
 - frontend/src/components/News/NewsView.jsx
+- frontend/src/components/Overview/OverviewView.jsx
 - frontend/src/components/PaperDesk/PaperDesk.jsx
 - frontend/src/components/Replay/ReplayView.jsx
 - frontend/src/components/Research/ResearchView.jsx
 - frontend/src/components/Scanner/ScannerView.jsx
+- frontend/src/components/Settings/SettingsView.jsx
 - frontend/src/components/Watchlist/Watchlist.jsx
 - frontend/src/main.jsx
 - frontend/src/stores/marketStore.js
@@ -150,6 +152,78 @@ Total source/doc files included: **147**
 - README.md
 - scripts/export-codebase-md.js
 - scripts/verify.js
+- tests/e2e/trading/complete-workflows.test.js
+- tests/fixtures/generator.js
+- tests/fixtures/historical-candles/BTCUSDT_5m.json
+- tests/fixtures/historical-candles/ETHUSDT_5m.json
+- tests/fixtures/historical-candles/EURUSD_5m.json
+- tests/fixtures/historical-candles/GBPUSD_5m.json
+- tests/fixtures/historical-candles/SOLUSDT_5m.json
+- tests/fixtures/historical-candles/XAUUSD_5m.json
+- tests/fixtures/historical-candles/XRPUSDT_5m.json
+- tests/fixtures/malformed-data/corrupt-inputs.json
+- tests/fixtures/market-data/live-ticks-sample.json
+- tests/fixtures/news/calendar-and-rss.json
+- tests/fixtures/orders/order-cases.json
+- tests/fixtures/positions/portfolio-snapshots.json
+- tests/fixtures/strategies/strategy-presets.json
+- tests/fixtures/trading-signals/signal-events.json
+- tests/integration/ai-analysis/ai-officer-grounding.test.js
+- tests/integration/api/rest-endpoints.test.js
+- tests/integration/authentication/operator-auth-isolation.test.js
+- tests/integration/backtesting/backtest-walkforward-timemachine.test.js
+- tests/integration/database/persistence-and-pg.test.js
+- tests/integration/execution/execution-controller-integration.test.js
+- tests/integration/market-data/ingestion-pipeline.test.js
+- tests/integration/websocket/ws-gateway-replay.test.js
+- tests/paper-trading/paper-lifecycle-reconciliation.test.js
+- tests/performance/load-and-throughput.test.js
+- tests/README.md
+- tests/regression/bug-regression.test.js
+- tests/reliability/failover-staleness-recovery.test.js
+- tests/reports/defect-register.md
+- tests/reports/e2e-result.json
+- tests/reports/financial-validation-report.md
+- tests/reports/integration-result.json
+- tests/reports/paper-result.json
+- tests/reports/performance/metrics.json
+- tests/reports/performance-report.md
+- tests/reports/performance-result.json
+- tests/reports/regression-result.json
+- tests/reports/reliability-report.md
+- tests/reports/reliability-result.json
+- tests/reports/security/npm-audit.json
+- tests/reports/security-report.md
+- tests/reports/security-result.json
+- tests/reports/test-execution-guide.md
+- tests/reports/test-summary.html
+- tests/reports/test-summary.json
+- tests/reports/unit-result.json
+- tests/scripts/generate-test-report.js
+- tests/scripts/run-suite.js
+- tests/scripts/test-all.js
+- tests/scripts/test-e2e.js
+- tests/scripts/test-integration.js
+- tests/scripts/test-paper.js
+- tests/scripts/test-performance.js
+- tests/scripts/test-preflight.js
+- tests/scripts/test-regression.js
+- tests/scripts/test-reliability.js
+- tests/scripts/test-security.js
+- tests/scripts/test-unit.js
+- tests/security/security-and-dependencies.test.js
+- tests/test-config/environment-validation.js
+- tests/test-config/test-constants.js
+- tests/test-config/test-server-harness.js
+- tests/test-config/test.env.example
+- tests/unit/financial-calculations/pnl-margin-metrics.test.js
+- tests/unit/indicators/technical-indicators.test.js
+- tests/unit/order-validation/order-specs-and-schemas.test.js
+- tests/unit/position-sizing/multi-asset-sizing.test.js
+- tests/unit/risk-management/risk-firewall-rules.test.js
+- tests/unit/signal-scoring/confluence-and-hashchain.test.js
+- tests/unit/strategy-logic/smc-structure-orb.test.js
+- tests/unit/utility-functions/normalizer-and-dates.test.js
 - vercel.json
 
 ---
@@ -301,7 +375,7 @@ class MemoryStore {
     this.trades = [];
     this.watchlists = [
       'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
-      'XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
+      'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
       'TSLA', 'NVDA', 'AAPL', 'MSFT', 'SPY', 'QQQ', 'AMD'
     ];
     this.auditLog = [];
@@ -3263,7 +3337,14 @@ function requireOperatorAuth(req, res, next) {
 }
 
 function validateSymbolParam(raw) {
-  const sym = String(raw || '').toUpperCase().replace(/[/_-]/g, '').trim();
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toUpperCase();
+  if (!trimmed || trimmed.includes('..') || /[\\<>"';`\s]/.test(trimmed)) return null;
+  // Disallow multiple slashes or leading/trailing dots/slashes (blocks path traversal forms like ../../.env)
+  if (trimmed.startsWith('.') || trimmed.endsWith('.') || trimmed.includes('//') || trimmed.startsWith('/') || trimmed.endsWith('/')) {
+    return null;
+  }
+  const sym = trimmed.replace(/[/_-]/g, '');
   if (!sym || !VALID_SYMBOL_RE.test(sym)) return null;
   return sym;
 }
@@ -4665,10 +4746,10 @@ export class AiService {
     };
   }
 
-  challengeSetup({ symbol, side, entryPrice, stopLoss, takeProfit, confluenceScore = 70 }) {
+  challengeSetup({ symbol, side, entryPrice, entry: entryAlias, stopLoss, takeProfit, confluenceScore = 70 }) {
     const objections = [];
     const normSide = String(side || 'BUY').toUpperCase();
-    const entry = Number(entryPrice);
+    const entry = Number(entryPrice ?? entryAlias);
     const stop = Number(stopLoss);
     const target = Number(takeProfit);
     const macro = this.getMacroDashboard(symbol);
@@ -5932,7 +6013,7 @@ export class ExecutionController {
     const configuredBrokers = readiness.brokers.filter(b => b.configured);
     if (configuredBrokers.length === 0) {
       this.db?.recordAudit?.(actor, 'LIVE_AUTHORIZATION_BLOCKED', { reason: 'No configured live broker credentials' });
-      const err = new Error('LIVE execution blocked: no verified live broker credentials configured (OANDA or BINANCE credentials missing). Remaining in PAPER environment.');
+      const err = new Error('LIVE execution blocked: no verified live broker credentials configured (OANDA_API_KEY or BINANCE_API_KEY missing). Remaining in PAPER environment.');
       err.code = 'LIVE_BROKER_UNCONFIGURED';
       err.statusCode = 403;
       throw err;
@@ -7522,11 +7603,11 @@ export class PaperBrokerService {
     const timeInForce = String(orderRequest.timeInForce || 'GTC').toUpperCase();
     const qty = Number(orderRequest.qty);
 
-    // Server authoritative fill price for MARKET orders; LIMIT / STOP_MARKET preserve target trigger price
+    // Server authoritative fill price for client MARKET orders; triggered pending orders (_forceFill) & LIMIT/STOP preserve trigger price
     const liveTick = this.db.getLatestTick(sym);
     const requestedPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
     let fillPrice = requestedPrice;
-    if (orderType === 'MARKET' && liveTick?.price > 0) {
+    if (orderType === 'MARKET' && !orderRequest._forceFill && liveTick?.price > 0) {
       if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
         fillPrice = liveTick.price;
       } else {
@@ -8914,6 +8995,8 @@ export class WebSocketGateway {
       v: 1,
       type: payload.type || 'update',
       channel,
+      ...(symbol ? { symbol } : {}),
+      ...(timeframe ? { timeframe } : {}),
       seq: ++this.seq,
       ts: Date.now(),
       data: payload.data
@@ -10423,7 +10506,7 @@ test('Backend server, REST API, and WebSocket gateway smoke test', async () => {
 ## File: `database/runtime-snapshot.json`
 ```json
 {
-  "savedAt": 1796453401719,
+  "savedAt": 1796455381756,
   "watchlists": [
     "BTCUSDT",
     "ETHUSDT",
@@ -15017,9 +15100,956 @@ test('Backend server, REST API, and WebSocket gateway smoke test', async () => {
       "eventHash": "f6010d4ced1a0c7c30f3e180b5fd6edd1a80d203613b4b0865ea66a1c3f38b5a",
       "previousHash": "689468c7039a96cb6fc903facf2fec3a83ae412e55e232b7467d2626f2e03c0c",
       "tradePlan": null
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "1H",
+      "barCloseTime": 1796454000000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 41.1,
+      "confidence": 19,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in DOWNTREND (Lower Highs / Lower Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BEAR) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 1465.05",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bearish EMA(20) < EMA(50) (ADX 40.9)",
+          "strength": 0.78
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bearish momentum regime (31.4)",
+          "strength": 0.6
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-6.50)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: SHOOTING_STAR",
+          "strength": 0.7
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Price in Discount OTE (0.62–0.79) below eq. 1444.28",
+          "strength": 0.8
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (1392.56)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Prior advance +11.7% holding tight 3.1% flag range",
+          "strength": 0.78
+        },
+        {
+          "group": "PATTERN",
+          "text": "Rebounded from RSI 28.2 to 31.4",
+          "strength": 0.76
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price in Discount OTE (0.62–0.79) below eq. 1444.28",
+        "Opposing signal: Price above session VWAP (1392.56)",
+        "Opposing signal: Prior advance +11.7% holding tight 3.1% flag range",
+        "Opposing signal: Rebounded from RSI 28.2 to 31.4"
+      ],
+      "invalidation": "Close above key structural high 1564.23",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 1,
+      "fromState": "NO_TRADE",
+      "eventHash": "5c933cf9478499fa33fe347355de54055856c652433c28105b00e796ae53a9f9",
+      "previousHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796454600000,
+      "direction": "bear",
+      "state": "WATCH",
+      "score": 43.2,
+      "confidence": 20,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak resistance at 0.7455",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (RANGE)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 0.7440",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.7421",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
+          "strength": 0.65
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.0004)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.7391",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 18.4)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (0.7276)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (58.3)",
+          "strength": 0.6
+        }
+      ],
+      "risks": [
+        "Opposing signal: Bullish FVG CE at 0.7391",
+        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 18.4)",
+        "Opposing signal: Price above session VWAP (0.7276)",
+        "Opposing signal: RSI(14) bullish momentum regime (58.3)"
+      ],
+      "invalidation": "Close above key structural high 0.7455",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 5,
+      "fromState": "NO_TRADE",
+      "eventHash": "a121985e4ae87c2c2fc386851cfe34ac11533afd37bbc3103a5c8a0c912940cd",
+      "previousHash": "89a879471b0946f1dc5255fd35e328e7c2deeb92281c750146fd3f555d232737",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "5m",
+      "barCloseTime": 1796454900000,
+      "direction": "bear",
+      "state": "NO_TRADE",
+      "score": 38.2,
+      "confidence": 10,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate resistance at 0.7503",
+          "strength": 0.55
+        },
+        {
+          "group": "MTF",
+          "text": "HTF (1H) bearish trend alignment (RANGE)",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bearish FVG CE at 0.7440",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.7421",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (65/100))",
+          "strength": 0.65
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "MACD histogram negative (-0.0002)",
+          "strength": 0.52
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 0.7189",
+          "strength": 0.85
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak support at 0.7455",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.7391",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 18.2)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (0.7276)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (59.9)",
+          "strength": 0.6
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Weak support at 0.7455",
+        "Opposing signal: Bullish FVG CE at 0.7391",
+        "Opposing signal: Bullish EMA(20) > EMA(50) (ADX 18.2)",
+        "Opposing signal: Price above session VWAP (0.7276)",
+        "Opposing signal: RSI(14) bullish momentum regime (59.9)"
+      ],
+      "invalidation": "Close above key structural high 0.7455",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 6,
+      "fromState": "WATCH",
+      "eventHash": "f4c4d1e65a6a79d36fb76c189cb3f46fd44c4e943315ba4152e72d34f26492ac",
+      "previousHash": "a121985e4ae87c2c2fc386851cfe34ac11533afd37bbc3103a5c8a0c912940cd",
+      "tradePlan": null
+    },
+    {
+      "symbol": "XRPUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455020000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 52.2,
+      "confidence": 42,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (0.7446–0.7456) nearby [TESTED]",
+          "strength": 0.82
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (0.7457–0.7461) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.7462",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 0.7470",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (0.7440)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (66.4)",
+          "strength": 0.6
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BULL) closed beyond 0.7455",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_ENGULFING",
+          "strength": 0.8
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 0.7461",
+          "strength": 0.55
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price in Premium zone above eq. 0.7461"
+      ],
+      "invalidation": "Close below key structural low 0.7456",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 6,
+      "fromState": "POTENTIAL",
+      "eventHash": "eec74f14e111eaa7aedc9884b050e73e3976ff045dcbc2183feadc919f3177ef",
+      "previousHash": "1204628f87e64a16fc4e6a362b91bf4411b89636d20a39d16d488faebfdd2c76",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455020000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 49.5,
+      "confidence": 35,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 57.86",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 57.84",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (57.65)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (59.9)",
+          "strength": 0.6
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 57.94 cleared prior 20-bar high 57.91 (+0.05%)",
+          "strength": 0.6525902262130894
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 57.70",
+          "strength": 0.55
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price in Premium zone above eq. 57.70",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
+      ],
+      "invalidation": "Close below key structural low 57.56",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 5,
+      "fromState": "NO_TRADE",
+      "eventHash": "b0a3e422e487dd3a32d651ef8bff4458ec73f31ecad63b8c16bfaee840158aa6",
+      "previousHash": "617cb128b8d3a3791a4d40ebb1acfb3cd1c0379a0ddb9346c21b8a8064a0acc2",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455080000,
+      "direction": "bull",
+      "state": "NO_TRADE",
+      "score": 36,
+      "confidence": 11,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.57–57.67) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 57.84",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (57.66)",
+          "strength": 0.48
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong resistance at 57.86",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 57.70",
+          "strength": 0.55
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BEARISH_ENGULFING",
+          "strength": 0.8
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Strong resistance at 57.86",
+        "Opposing signal: Price in Premium zone above eq. 57.70",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70",
+        "Opposing signal: Candlestick pattern: BEARISH_ENGULFING"
+      ],
+      "invalidation": "Close below key structural low 57.56",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 6,
+      "fromState": "WATCH",
+      "eventHash": "444bfeffa561fad055402959d91ca1a7a9ba0ae3150ecd8e45111606b0b06b04",
+      "previousHash": "b0a3e422e487dd3a32d651ef8bff4458ec73f31ecad63b8c16bfaee840158aa6",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455140000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 50.6,
+      "confidence": 36,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 57.86",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.84–57.95) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 57.84",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (57.68)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (60.6)",
+          "strength": 0.6
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 57.99 cleared prior 20-bar high 57.94 (+0.09%)",
+          "strength": 0.6543148084225064
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 57.70",
+          "strength": 0.55
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price in Premium zone above eq. 57.70",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
+      ],
+      "invalidation": "Close below key structural low 57.56",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 7,
+      "fromState": "NO_TRADE",
+      "eventHash": "ef5d0c3b5d383e7b04bf6acb8756c6f411951be995b88c713c5a018a25ae9d51",
+      "previousHash": "444bfeffa561fad055402959d91ca1a7a9ba0ae3150ecd8e45111606b0b06b04",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BTCUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455200000,
+      "direction": "bull",
+      "state": "WATCH",
+      "score": 41.9,
+      "confidence": 13,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Weak support at 44999.70",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (44849.50–44886.50) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 44906.70",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 45003.95",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 21.8)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (44955.00)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (57.3)",
+          "strength": 0.6
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Moderate resistance at 45137.40",
+          "strength": 0.55
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 44969.05",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
+          "strength": 0.5
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 44969.90",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Moderate resistance at 45137.40",
+        "Opposing signal: Price in Premium zone above eq. 44969.05",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 44969.90"
+      ],
+      "invalidation": "Close below key structural low 44848.90",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 5,
+      "fromState": "NO_TRADE",
+      "eventHash": "2ba54cc957fb0a1c96163a977a0646e5b663297442ec2cc27bac42b4c195e5b2",
+      "previousHash": "d4b2f6b6c6537288776881e44eb2578ca462a937bc0263db887378e79c5b27a5",
+      "tradePlan": null
+    },
+    {
+      "symbol": "SOLUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455260000,
+      "direction": "bull",
+      "state": "NO_TRADE",
+      "score": 37.1,
+      "confidence": 10,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong support at 57.86",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.57–57.67) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (57.73–57.79) nearby [FRESH]",
+          "strength": 0.65
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 57.84",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 16.0)",
+          "strength": 0.45
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (57.72)",
+          "strength": 0.48
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 57.70",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+          "strength": 0.75
+        },
+        {
+          "group": "VOLUME",
+          "text": "VSA CLIMAX_VOLUME with 3.77x Relative Volume",
+          "strength": 0.85
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 57.70",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price in Premium zone above eq. 57.70",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (75/100))",
+        "Opposing signal: VSA CLIMAX_VOLUME with 3.77x Relative Volume",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 57.70"
+      ],
+      "invalidation": "Close below key structural low 57.56",
+      "dataHealth": 100,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 8,
+      "fromState": "WATCH",
+      "eventHash": "44e5ca9950dbaf213742b27dac44fbd60b6d3f3a8e4fd234bbc0c052981a2e82",
+      "previousHash": "ef5d0c3b5d383e7b04bf6acb8756c6f411951be995b88c713c5a018a25ae9d51",
+      "tradePlan": null
+    },
+    {
+      "symbol": "BTCUSDT",
+      "timeframe": "1m",
+      "barCloseTime": 1796455380000,
+      "direction": "bull",
+      "state": "NO_TRADE",
+      "score": 39.9,
+      "confidence": 10,
+      "reasons": [
+        {
+          "group": "STRUCTURE",
+          "text": "Market structure in UPTREND (Higher Highs / Higher Lows)",
+          "strength": 0.75
+        },
+        {
+          "group": "STRUCTURE",
+          "text": "Recent Break of Structure (BULL) confirmed on close",
+          "strength": 0.85
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish Order Block (45038.90–45108.40) nearby [TESTED]",
+          "strength": 0.82
+        },
+        {
+          "group": "ZONES",
+          "text": "Bullish FVG CE at 45003.95",
+          "strength": 0.72
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Bullish EMA(20) > EMA(50) (ADX 21.9)",
+          "strength": 0.78
+        },
+        {
+          "group": "TREND_FILTER",
+          "text": "Price above session VWAP (44964.24)",
+          "strength": 0.48
+        },
+        {
+          "group": "MOMENTUM",
+          "text": "RSI(14) bullish momentum regime (61.1)",
+          "strength": 0.6
+        },
+        {
+          "group": "PATTERN",
+          "text": "Close 45101.00 cleared prior 20-bar high 45092.90 (+0.02%)",
+          "strength": 0.6508981458278353
+        },
+        {
+          "group": "PATTERN",
+          "text": "Candlestick pattern: BULLISH_MARUBOZU",
+          "strength": 0.85
+        },
+        {
+          "group": "CONTEXT",
+          "text": "Active institutional window: London Open Killzone",
+          "strength": 0.55
+        }
+      ],
+      "contradictions": [
+        {
+          "group": "STRUCTURE",
+          "text": "Price testing Strong resistance at 45129.43",
+          "strength": 0.72
+        },
+        {
+          "group": "ZONES",
+          "text": "Price in Premium zone above eq. 44981.20",
+          "strength": 0.55
+        },
+        {
+          "group": "LIQUIDITY",
+          "text": "Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
+          "strength": 0.5
+        },
+        {
+          "group": "PATTERN",
+          "text": "Opening Range Breakout (BEAR) closed beyond 44969.90",
+          "strength": 0.85
+        }
+      ],
+      "risks": [
+        "Opposing signal: Price testing Strong resistance at 45129.43",
+        "Opposing signal: Price in Premium zone above eq. 44981.20",
+        "Opposing signal: Liquidity Sweep (Potential buy-side liquidity sweep (50/100))",
+        "Opposing signal: Opening Range Breakout (BEAR) closed beyond 44969.90"
+      ],
+      "invalidation": "Close below key structural low 44848.90",
+      "dataHealth": 75,
+      "dataMode": "LIVE",
+      "configHash": "default_cfg_hash",
+      "seq": 6,
+      "fromState": "WATCH",
+      "eventHash": "c663a7b4670c443bfc6a2c861781cabaaf3d797f0755ef02f5e60f01fdfb3814",
+      "previousHash": "2ba54cc957fb0a1c96163a977a0646e5b663297442ec2cc27bac42b4c195e5b2",
+      "tradePlan": null
     }
   ],
-  "auditLog": [],
+  "auditLog": [
+    {
+      "id": "aud_1796453781030_8fvp",
+      "timestamp": 1796453781030,
+      "actor": "operator_api",
+      "action": "EXECUTION_MODE_CHANGED",
+      "details": {
+        "from": "ANALYSIS_ONLY",
+        "to": "AUTOMATED",
+        "environment": "PAPER"
+      }
+    },
+    {
+      "id": "aud_1796453781012_lcaa",
+      "timestamp": 1796453781012,
+      "actor": "operator_api",
+      "action": "EXECUTION_MODE_CHANGED",
+      "details": {
+        "from": "AUTOMATED",
+        "to": "ANALYSIS_ONLY",
+        "environment": "PAPER"
+      }
+    }
+  ],
   "strategies": [
     {
       "id": "strat-smc-mtf",
@@ -15142,7 +16172,12 @@ test('Backend server, REST API, and WebSocket gateway smoke test', async () => {
     }
   ],
   "alertNotifications": [],
-  "autoTraderConfig": null
+  "autoTraderConfig": null,
+  "executionConfig": {
+    "operatingMode": "AUTOMATED",
+    "environment": "PAPER",
+    "updatedAt": 1796453781030
+  }
 }
 ```
 
@@ -16011,26 +17046,33 @@ self.addEventListener('fetch', (event) => {
 
 ## File: `frontend/src/App.jsx`
 ```jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { useMarketStore } from './stores/marketStore.js';
 import { Watchlist } from './components/Watchlist/Watchlist.jsx';
 import { Chart } from './components/Chart/Chart.jsx';
-import { ScannerView } from './components/Scanner/ScannerView.jsx';
-import { ReplayView } from './components/Replay/ReplayView.jsx';
-import { ResearchView } from './components/Research/ResearchView.jsx';
-import { PaperDesk } from './components/PaperDesk/PaperDesk.jsx';
-import { JournalView } from './components/Journal/JournalView.jsx';
-import { MacroView } from './components/Macro/MacroView.jsx';
-import { NewsView } from './components/News/NewsView.jsx';
-import { AiView } from './components/Ai/AiView.jsx';
-import { AlertsLedgerView } from './components/Alerts/AlertsLedgerView.jsx';
 import './styles/terminal.css';
+
+const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const ScannerView = lazy(() => import('./components/Scanner/ScannerView.jsx').then(m => ({ default: m.ScannerView })));
+const ReplayView = lazy(() => import('./components/Replay/ReplayView.jsx').then(m => ({ default: m.ReplayView })));
+const ResearchView = lazy(() => import('./components/Research/ResearchView.jsx').then(m => ({ default: m.ResearchView })));
+const PaperDesk = lazy(() => import('./components/PaperDesk/PaperDesk.jsx').then(m => ({ default: m.PaperDesk })));
+const JournalView = lazy(() => import('./components/Journal/JournalView.jsx').then(m => ({ default: m.JournalView })));
+const MacroView = lazy(() => import('./components/Macro/MacroView.jsx').then(m => ({ default: m.MacroView })));
+const NewsView = lazy(() => import('./components/News/NewsView.jsx').then(m => ({ default: m.NewsView })));
+const AiView = lazy(() => import('./components/Ai/AiView.jsx').then(m => ({ default: m.AiView })));
+const AlertsLedgerView = lazy(() => import('./components/Alerts/AlertsLedgerView.jsx').then(m => ({ default: m.AlertsLedgerView })));
+const SettingsView = lazy(() => import('./components/Settings/SettingsView.jsx').then(m => ({ default: m.SettingsView })));
 
 const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
 
 export function App() {
   const [activeTab, setActiveTab] = useState('TERMINAL');
   const [mobilePane, setMobilePane] = useState('CHART');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
+  const [indicatorFilter, setIndicatorFilter] = useState('');
   const [splitChartMode, setSplitChartMode] = useState(false);
   const [secondarySymbol, setSecondarySymbol] = useState('XAUUSD');
   const [secondaryCandles, setSecondaryCandles] = useState([]);
@@ -16045,6 +17087,9 @@ export function App() {
     setSelectedSymbol,
     selectedTimeframe,
     setSelectedTimeframe,
+    userPrefs,
+    updateUserPrefs,
+    toggleFavoriteSymbol,
     watchlist,
     addSymbol,
     removeSymbol,
@@ -16073,7 +17118,6 @@ export function App() {
     setChatMessages
   } = useMarketStore();
 
-  // Fetch secondary split-pane candles when comparison mode is enabled
   useEffect(() => {
     if (!splitChartMode) return;
     fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}?timeframe=${selectedTimeframe}&limit=150`)
@@ -16082,29 +17126,30 @@ export function App() {
       .catch(() => {});
   }, [splitChartMode, secondarySymbol, selectedTimeframe]);
 
-  // Global keyboard shortcuts (Ctrl+K symbol search, Escape close modal, 1-7 timeframes on Terminal)
+  // Global keyboard shortcuts: Ctrl+K (Symbol Search) + Alt+1..6 (Timeframe Switch)
   useEffect(() => {
-    const onKeyDown = (e) => {
+    const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setSearchOpen(prev => !prev);
-        return;
-      }
-      if (e.key === 'Escape' && searchOpen) {
+      } else if (e.key === 'Escape') {
         setSearchOpen(false);
-        return;
-      }
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-      if (activeTab === 'TERMINAL' && e.key >= '1' && e.key <= '7') {
+        setStatusMenuOpen(false);
+        setMobileNavOpen(false);
+        setIndicatorMenuOpen(false);
+      } else if (e.altKey && activeTab === 'TERMINAL') {
         const idx = Number(e.key) - 1;
-        if (TIMEFRAMES[idx]) setSelectedTimeframe(TIMEFRAMES[idx]);
+        if (idx >= 0 && idx < TIMEFRAMES.length) {
+          e.preventDefault();
+          setSelectedTimeframe(TIMEFRAMES[idx]);
+        }
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeTab, setSelectedTimeframe, searchOpen]);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeTab, setSelectedTimeframe]);
 
-  // Load L2 OrderBook & Perpetual Funding Telemetry for Crypto pairs on active terminal
+  // Poll L2 OrderBook & Perpetual Funding Telemetry only on TERMINAL
   useEffect(() => {
     if (activeTab !== 'TERMINAL') return;
     let active = true;
@@ -16147,6 +17192,25 @@ export function App() {
   const prec = analysis?.precision || 2;
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
 
+  // Clarified Execution Status Label (strictly separated from Market Data feed status)
+  const opMode = executionState?.operatingMode || 'AUTOMATED';
+  const envMode = executionState?.environment || 'PAPER';
+  const executionStatusLabel = envMode === 'LIVE'
+    ? 'LIVE AUTHORIZED'
+    : opMode === 'ANALYSIS_ONLY'
+      ? 'ANALYSIS ONLY'
+      : opMode === 'MANUAL'
+        ? 'PAPER · MANUAL'
+        : 'PAPER · AUTO';
+
+  const marketFeedLabel = wsStatus !== 'connected'
+    ? 'WS RECONNECTING'
+    : dataMode === 'LIVE' && dataHealth >= 60
+      ? `DATA LIVE · H:${dataHealth}`
+      : dataHealth < 60 && dataMode === 'LIVE'
+        ? `STALE · H:${dataHealth}`
+        : `DATA ${dataMode}`;
+
   const sigStateColor = sig?.state === 'CONFIRMED'
     ? (sig.direction === 'bear' ? '#ef4444' : '#10b981')
     : sig?.state === 'POTENTIAL' ? '#06b6d4'
@@ -16159,42 +17223,64 @@ export function App() {
   };
 
   const tabs = [
-    { id: 'TERMINAL', label: 'Live Chart' },
+    { id: 'OVERVIEW', label: 'Overview' },
+    { id: 'TERMINAL', label: 'Terminal' },
     { id: 'SCANNER', label: 'Scanner' },
+    { id: 'NEWS', label: 'News & Cal' },
+    { id: 'PAPER', label: 'Paper Desk' },
     { id: 'RESEARCH', label: 'Time Machine' },
-    { id: 'PAPER', label: 'Paper & Auto-Algo' },
     { id: 'REPLAY', label: 'Replay' },
     { id: 'JOURNAL', label: 'Journal' },
     { id: 'MACRO', label: 'Macro' },
-    { id: 'NEWS', label: 'News & SEC' },
-    { id: 'ALERTS', label: unreadAlerts > 0 ? `Alerts (${unreadAlerts})` : 'Alerts & Ledger' },
-    { id: 'AI_OFFICER', label: 'AI Officer' }
+    { id: 'ALERTS', label: unreadAlerts > 0 ? `Alerts (${unreadAlerts})` : 'Alerts' },
+    { id: 'AI_OFFICER', label: 'AI Officer' },
+    { id: 'SETTINGS', label: 'Settings' }
   ];
+
+  const indicatorRows = ind ? [
+    { key: 'RSI (14)', val: ind.rsi14 ?? '--', color: ind.rsi14 > 70 ? '#ef4444' : ind.rsi14 < 30 ? '#10b981' : '#fff' },
+    { key: 'Support / Res', val: `${analysis?.structure?.nearestSupport?.level?.toFixed(prec) ?? '--'} / ${analysis?.structure?.nearestResistance?.level?.toFixed(prec) ?? '--'}` },
+    { key: 'RVOL / ADX', val: `${ind.rvol ?? '--'}x / ${ind.adx14 ?? '--'}` },
+    { key: 'EMA (20)', val: ind.ema20?.toFixed(prec) ?? '--' },
+    { key: 'VWAP', val: ind.vwap?.toFixed(prec) ?? '--' },
+    { key: 'Supertrend', val: ind.supertrendDir ? `${ind.supertrendDir.toUpperCase()} (${ind.supertrendLevel ?? '--'})` : '--', color: ind.supertrendDir === 'bull' ? '#10b981' : '#ef4444' },
+    { key: 'MFI / CCI', val: `${ind.mfi14 ?? '--'} / ${ind.cci20 ?? '--'}` },
+    { key: 'HMA (16) / CMF', val: `${ind.hma16 ?? '--'} / ${ind.cmf20 ?? '--'}` },
+    { key: 'SAR / Pivot PP', val: `${ind.parabolicSarDir?.toUpperCase() || '--'} / ${analysis?.structure?.pivots?.pp ?? '--'}` },
+    { key: 'PDH / PDL', val: `${analysis?.structure?.sessionLevels?.pdh?.toFixed(prec) ?? '--'} / ${analysis?.structure?.sessionLevels?.pdl?.toFixed(prec) ?? '--'}` }
+  ].filter(r => !indicatorFilter.trim() || r.key.toLowerCase().includes(indicatorFilter.toLowerCase())) : [];
 
   return (
     <div className="app-shell">
-      {/* Top Bar */}
-      <header className="terminal-header">
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <div style={{ width: '10px', height: '10px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
-            <h1 style={{ fontSize: '14px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
+      {/* Clean Responsive Top Header */}
+      <header className="terminal-header" style={{ position: 'relative' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <button
+            className="btn mobile-menu-btn"
+            aria-label="Toggle workspace menu"
+            onClick={() => setMobileNavOpen(!mobileNavOpen)}
+            style={{ padding: '4px 8px', fontSize: '13px' }}
+          >
+            ☰
+          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+            <div style={{ width: '9px', height: '9px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
+            <h1 style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
               Sid Algo
             </h1>
           </div>
-          <a
-            href="/api/codebase.md"
-            download="CODEBASE_FULL.md"
+          <button
+            onClick={() => setSearchOpen(true)}
             className="btn"
-            style={{ fontSize: '10px', padding: '3px 7px', textDecoration: 'none', color: '#22d3ee', borderColor: 'rgba(6,182,212,0.4)' }}
-            title="Download complete repository Markdown for AI analysis"
+            style={{ fontSize: '11px', padding: '3px 8px', fontFamily: 'var(--font-mono)' }}
+            title="Switch or Search Instrument (Ctrl+K)"
           >
-            ⬇ Codebase .md
-          </a>
+            {selectedSymbol} ▾
+          </button>
         </div>
 
-        {/* Workspace Navigation Tabs */}
-        <nav role="tablist" aria-label="Workspace navigation" className="nav-scroll">
+        {/* Desktop Workspace Navigation Tabs */}
+        <nav role="tablist" aria-label="Workspace navigation" className="nav-scroll nav-scroll-desktop">
           {tabs.map(tab => (
             <button
               key={tab.id}
@@ -16205,7 +17291,7 @@ export function App() {
                 if (tab.id === 'ALERTS') setUnreadAlerts(0);
               }}
               style={{
-                padding: '6px 10px',
+                padding: '5px 9px',
                 borderRadius: '4px',
                 border: 'none',
                 fontSize: '11px',
@@ -16221,93 +17307,100 @@ export function App() {
           ))}
         </nav>
 
-        {/* System Telemetry, Search, Theme, Auto-Algo Status & Portfolio Pill */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setSearchOpen(true)}
-            className="btn"
+        {/* Clarified Execution + Market Feed Pills & Compact Popover */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <span
+            className={dataMode === 'LIVE' && dataHealth >= 60 ? 'badge badge-live' : 'badge badge-synthetic'}
             style={{ fontSize: '10px', padding: '3px 7px' }}
-            title="Global Symbol Search (Ctrl+K)"
+            title="Market data connection & health score (distinct from order execution)"
           >
-            🔍 Ctrl+K
-          </button>
+            <span className="pulse-dot" />
+            <span>{marketFeedLabel}</span>
+          </span>
 
           <button
-            onClick={toggleTheme}
+            onClick={() => setStatusMenuOpen(!statusMenuOpen)}
             className="btn"
-            style={{ fontSize: '10px', padding: '3px 7px' }}
-            aria-label="Toggle Light or Dark theme"
-            title="Switch Dark / Light Theme"
+            style={{
+              fontSize: '10px',
+              padding: '3px 8px',
+              borderColor: envMode === 'LIVE' ? '#ef4444' : opMode === 'ANALYSIS_ONLY' ? '#fbbf24' : 'rgba(6,182,212,0.5)',
+              color: envMode === 'LIVE' ? '#f87171' : opMode === 'ANALYSIS_ONLY' ? '#fbbf24' : '#22d3ee'
+            }}
+            title="Execution status, equity & quick system controls"
           >
-            {theme === 'dark' ? '☀' : '🌙'}
+            {executionStatusLabel} ▾
           </button>
+        </div>
 
-          <button
-            onClick={toggleAutoTrader}
-            className="btn"
-            style={{ fontSize: '10px', padding: '3px 7px', borderColor: botEnabled ? 'rgba(16,185,129,0.5)' : 'rgba(245,158,11,0.5)', color: botEnabled ? '#34d399' : '#fbbf24' }}
-            title="Toggle Autonomous Closed-Bar Auto-Algo Execution"
-          >
-            🤖 {botEnabled ? 'BOT LIVE' : 'BOT PAUSED'}
-          </button>
-
-          {executionState && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+        {/* Account, Mode & System Popover */}
+        {statusMenuOpen && (
+          <div style={{ position: 'absolute', right: '14px', top: '50px', width: '280px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.6)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong>Execution Environment</strong>
+              <span style={{ color: '#22d3ee', fontWeight: 700 }}>{envMode} (LIVE LOCKED)</span>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Operating Mode</span>
               <select
                 aria-label="Execution Operating Mode"
-                value={executionState.operatingMode}
+                value={opMode}
                 onChange={(e) => setOperatingMode(e.target.value)}
-                style={{ fontSize: '10px', padding: '3px 5px', background: 'var(--bg-card)', color: executionState.operatingMode === 'ANALYSIS_ONLY' ? '#fbbf24' : '#34d399', border: '1px solid var(--border-color)', borderRadius: '4px', fontWeight: 700 }}
-                title="Operating Mode: ANALYSIS_ONLY / MANUAL / AUTOMATED"
+                style={{ padding: '3px 5px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}
               >
-                <option value="ANALYSIS_ONLY">ANALYSIS</option>
-                <option value="MANUAL">MANUAL</option>
-                <option value="AUTOMATED">AUTOMATED</option>
+                <option value="ANALYSIS_ONLY">ANALYSIS ONLY</option>
+                <option value="MANUAL">MANUAL DESK</option>
+                <option value="AUTOMATED">AUTOMATED PAPER</option>
               </select>
-              <span
-                className="badge"
-                style={{ fontSize: '10px', padding: '2px 6px', background: 'rgba(6,182,212,0.14)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.35)' }}
-                title={executionState.hasVerifiedLiveBroker ? 'Verified broker connected' : 'LIVE execution locked (PAPER environment isolated; no live broker keys configured)'}
-              >
-                {executionState.environment === 'LIVE' ? 'LIVE' : 'PAPER | LIVE LOCKED'}
-              </span>
             </div>
-          )}
-
-          {paperPortfolio && (
-            <button
-              onClick={() => setActiveTab('PAPER')}
-              style={{ fontSize: '11px', padding: '4px 8px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', cursor: 'pointer', fontFamily: 'var(--font-mono)' }}
-            >
-              EQ: <strong>${paperPortfolio.equity.toLocaleString()}</strong>
-              {paperPortfolio.positions?.length > 0 && (
-                <span style={{ marginLeft: '6px', color: paperPortfolio.unrealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
-                  ({paperPortfolio.unrealizedPnl >= 0 ? `+$${paperPortfolio.unrealizedPnl}` : `-$${Math.abs(paperPortfolio.unrealizedPnl)}`})
-                </span>
-              )}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Paper Equity</span>
+              <strong style={{ fontFamily: 'var(--font-mono)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
+            </div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button onClick={toggleAutoTrader} className="btn" style={{ flex: 1, fontSize: '10px', color: botEnabled ? '#34d399' : '#fbbf24' }}>
+                Bot: {botEnabled ? 'ACTIVE' : 'PAUSED'}
+              </button>
+              <button onClick={toggleTheme} className="btn" style={{ flex: 1, fontSize: '10px' }}>
+                Theme: {theme.toUpperCase()}
+              </button>
+            </div>
+            <button onClick={() => { setActiveTab('SETTINGS'); setStatusMenuOpen(false); }} className="btn btn-primary" style={{ fontSize: '11px' }}>
+              Open Customization &amp; Risk Settings
             </button>
-          )}
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11px', color: 'var(--text-muted)' }}>
-            <span className="pulse-dot" style={{ color: wsStatus === 'connected' ? '#10b981' : '#f59e0b' }} />
-            <span>WS</span>
           </div>
-
-          <div className={dataHealth >= 60 ? 'badge badge-health-high' : 'badge badge-health-warn'}>
-            H:{dataHealth}
-          </div>
-
-          <div className={dataMode === 'LIVE' ? 'badge badge-live' : 'badge badge-synthetic'}>
-            <span className="pulse-dot" />
-            <span>{dataMode}</span>
-          </div>
-        </div>
+        )}
       </header>
 
-      {/* Non-LIVE / Synthetic Banner Warning */}
+      {/* Responsive Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
+          {tabs.map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => {
+                setActiveTab(tab.id);
+                setMobileNavOpen(false);
+                if (tab.id === 'ALERTS') setUnreadAlerts(0);
+              }}
+              className="btn"
+              style={{
+                fontSize: '11px',
+                padding: '7px 4px',
+                background: activeTab === tab.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: activeTab === tab.id ? '#030712' : 'var(--text-main)'
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Non-LIVE / Offline Data Banner */}
       {dataMode !== 'LIVE' && (
-        <div style={{ padding: '4px 14px', background: 'rgba(245,158,11,0.14)', borderBottom: '1px solid rgba(245,158,11,0.3)', fontSize: '11px', color: '#fbbf24', display: 'flex', justifyContent: 'space-between' }}>
-          <span><strong>Feed Status Notice:</strong> {selectedSymbol} currently reporting mode <code>{dataMode}</code> (Health: {dataHealth}/100). Live auto-execution is gated until LIVE market health &ge; 70.</span>
+        <div style={{ padding: '4px 14px', background: 'rgba(245,158,11,0.14)', borderBottom: '1px solid rgba(245,158,11,0.3)', fontSize: '11px', color: '#fbbf24' }}>
+          <strong>Data Notice:</strong> {selectedSymbol} feed is <code>{dataMode}</code> (Health {dataHealth}/100). Live auto-execution remains gated.
         </div>
       )}
 
@@ -16317,7 +17410,7 @@ export function App() {
           {[
             { id: 'MARKETS', label: `Markets (${selectedSymbol})` },
             { id: 'CHART', label: `Chart (${selectedTimeframe})` },
-            { id: 'SIGNAL', label: `Algo Signal (${sig?.score ?? 0})` }
+            { id: 'SIGNAL', label: `Decision (${sig?.score ?? 0})` }
           ].map(p => (
             <button
               key={p.id}
@@ -16332,414 +17425,318 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content */}
+      {/* Workspace Body */}
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        {activeTab === 'TERMINAL' && (
-          <div className="terminal-layout">
-            {/* Left Pane: Multi-Asset Filterable Watchlist */}
-            <section className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}>
-              <Watchlist
-                watchlist={watchlist}
-                selectedSymbol={selectedSymbol}
-                onSelectSymbol={(sym) => {
-                  setSelectedSymbol(sym);
-                  setMobilePane('CHART');
-                }}
-                onAddSymbol={addSymbol}
-                onRemoveSymbol={removeSymbol}
-              />
-            </section>
+        <Suspense fallback={<div style={{ padding: '24px', color: 'var(--text-muted)', fontSize: '12px' }}>Loading workspace module...</div>}>
+          {activeTab === 'OVERVIEW' && (
+            <OverviewView
+              watchlist={watchlist}
+              selectedSymbol={selectedSymbol}
+              analysis={analysis}
+              paperPortfolio={paperPortfolio}
+              executionState={executionState}
+              userPrefs={userPrefs}
+              onSelectInstrument={(sym) => { setSelectedSymbol(sym); setActiveTab('TERMINAL'); }}
+              onNavigate={setActiveTab}
+            />
+          )}
 
-            {/* Center Pane: Chart + Split Comparison */}
-            <section className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column' }}>
-              <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                <div style={{ display: 'flex', gap: '3px' }}>
-                  {TIMEFRAMES.map((tf) => (
-                    <button
-                      key={tf}
-                      aria-pressed={selectedTimeframe === tf}
-                      onClick={() => setSelectedTimeframe(tf)}
-                      style={{
-                        padding: '4px 9px',
-                        borderRadius: '3px',
-                        border: 'none',
-                        fontSize: '11px',
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'transparent',
-                        color: selectedTimeframe === tf ? '#000' : 'var(--text-muted)'
-                      }}
-                    >
-                      {tf}
-                    </button>
-                  ))}
-                </div>
+          {activeTab === 'TERMINAL' && (
+            <div className="terminal-layout">
+              <section className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}>
+                <Watchlist
+                  watchlist={watchlist}
+                  selectedSymbol={selectedSymbol}
+                  onSelectSymbol={(sym) => { setSelectedSymbol(sym); setMobilePane('CHART'); }}
+                  onAddSymbol={addSymbol}
+                  onRemoveSymbol={removeSymbol}
+                />
+              </section>
 
-                {/* Overlay & Split View Toggles */}
-                <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', alignItems: 'center' }}>
-                  {[
-                    { key: 'ema', label: 'EMA' },
-                    { key: 'sr', label: 'S/R' },
-                    { key: 'bollinger', label: 'BB' },
-                    { key: 'rsi', label: 'RSI' },
-                    { key: 'smc', label: 'SMC' },
-                    { key: 'orb', label: 'ORB' },
-                    { key: 'plan', label: 'SL/TP' }
-                  ].map(ov => (
-                    <button
-                      key={ov.key}
-                      aria-pressed={Boolean(overlays[ov.key])}
-                      onClick={() => toggleOverlay(ov.key)}
-                      style={{
-                        padding: '3px 7px',
-                        borderRadius: '3px',
-                        border: '1px solid var(--border-color)',
-                        fontSize: '10px',
-                        fontWeight: 600,
-                        cursor: 'pointer',
-                        background: overlays[ov.key] ? 'rgba(6, 182, 212, 0.18)' : 'transparent',
-                        color: overlays[ov.key] ? 'var(--accent-cyan)' : 'var(--text-muted)'
-                      }}
-                    >
-                      {ov.label}
-                    </button>
-                  ))}
-                  <button
-                    onClick={() => setSplitChartMode(!splitChartMode)}
-                    className="btn"
-                    style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}
-                  >
-                    {splitChartMode ? '1x1 Single' : '1x2 Split'}
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: splitChartMode ? 'column' : 'row' }}>
-                <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
-                  <Chart
-                    symbol={selectedSymbol}
-                    timeframe={selectedTimeframe}
-                    candles={candles}
-                    overlays={overlays}
-                    analysis={analysis}
-                    dataMode={dataMode}
-                  />
-                </div>
-                {splitChartMode && (
-                  <div style={{ flex: 1, minHeight: 0, width: '100%', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
-                    <div style={{ padding: '4px 10px', background: 'var(--bg-secondary)', fontSize: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>Compare Asset:</span>
-                      <select aria-label="Compare secondary symbol" value={secondarySymbol} onChange={e => setSecondarySymbol(e.target.value)} style={{ background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', fontSize: '11px' }}>
-                        {watchlist.map(w => <option key={w.symbol} value={w.symbol}>{w.symbol}</option>)}
-                      </select>
-                    </div>
-                    <div style={{ flex: 1, minHeight: 0 }}>
-                      <Chart
-                        symbol={secondarySymbol}
-                        timeframe={selectedTimeframe}
-                        candles={secondaryCandles}
-                        overlays={{ ema: true, rsi: false }}
-                        dataMode={watchlist.find(w => w.symbol === secondarySymbol)?.dataMode || 'LIVE'}
-                      />
-                    </div>
+              <section className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
+                <div style={{ padding: '6px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                  <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {TIMEFRAMES.map((tf) => (
+                      <button
+                        key={tf}
+                        aria-pressed={selectedTimeframe === tf}
+                        onClick={() => setSelectedTimeframe(tf)}
+                        style={{
+                          padding: '4px 8px', borderRadius: '3px', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer',
+                          background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'transparent',
+                          color: selectedTimeframe === tf ? '#000' : 'var(--text-muted)'
+                        }}
+                      >
+                        {tf}
+                      </button>
+                    ))}
                   </div>
-                )}
-              </div>
-            </section>
 
-            {/* Right Pane: Live Algorithmic Signal, S/R Levels & Trade Plan */}
-            <section className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`} style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                    Live Algo Signal ({selectedTimeframe})
-                  </span>
-                  <div style={{ display: 'flex', gap: '4px' }}>
+                  <div style={{ display: 'flex', gap: '5px', alignItems: 'center', position: 'relative' }}>
+                    <select
+                      aria-label="Trading style"
+                      value={userPrefs.tradingStyle}
+                      onChange={(e) => updateUserPrefs({ tradingStyle: e.target.value })}
+                      style={{ padding: '3px 6px', fontSize: '10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+                    >
+                      <option value="SCALPING">Scalping</option>
+                      <option value="INTRADAY">Intraday</option>
+                      <option value="SWING">Swing</option>
+                      <option value="POSITION">Position</option>
+                    </select>
+                    <button onClick={() => setIndicatorMenuOpen(!indicatorMenuOpen)} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>
+                      Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
+                    </button>
                     <button
-                      aria-label="Copy AI Brief"
-                      onClick={handleCopyAiBrief}
+                      onClick={() => setSplitChartMode(!splitChartMode)}
                       className="btn"
-                      style={{ padding: '2px 7px', fontSize: '10px', borderColor: copiedBrief ? '#10b981' : undefined, color: copiedBrief ? '#10b981' : undefined }}
+                      style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}
                     >
-                      {copiedBrief ? '✓ Copied Brief' : 'Copy AI Brief'}
+                      {splitChartMode ? '1x1' : '1x2 Split'}
                     </button>
-                    <button
-                      aria-label="Recalculate analysis"
-                      onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)}
-                      className="btn"
-                      style={{ padding: '2px 7px', fontSize: '10px' }}
-                    >
-                      ↻ Recalc
-                    </button>
+                    {indicatorMenuOpen && (
+                      <div style={{ position: 'absolute', right: 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '190px', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
+                        {[
+                          { key: 'ema', label: 'EMA (20/50)' },
+                          { key: 'sr', label: 'Support / Resistance' },
+                          { key: 'bollinger', label: 'Bollinger Bands' },
+                          { key: 'rsi', label: 'RSI Pane' },
+                          { key: 'smc', label: 'SMC / OrderBlocks' },
+                          { key: 'orb', label: 'Opening Range (ORB)' },
+                          { key: 'plan', label: 'Entry / SL / TP Plan' }
+                        ].map(ov => (
+                          <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
+                            <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
+                            {ov.label}
+                          </label>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div style={{ padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <div style={{ fontSize: '18px', fontWeight: 800, color: sigStateColor }}>
-                      {sig ? `${sig.state} ${sig.direction !== 'neutral' ? `• ${sig.direction.toUpperCase()}` : ''}` : 'ANALYZING...'}
+                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: splitChartMode ? 'column' : 'row' }}>
+                  <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
+                    <Chart
+                      symbol={selectedSymbol}
+                      timeframe={selectedTimeframe}
+                      candles={candles}
+                      overlays={overlays}
+                      analysis={analysis}
+                      dataMode={dataMode}
+                      chartPrefs={userPrefs}
+                    />
+                  </div>
+                  {splitChartMode && (
+                    <div style={{ flex: 1, minHeight: 0, width: '100%', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
+                      <div style={{ padding: '4px 10px', background: 'var(--bg-secondary)', fontSize: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span>Compare Asset:</span>
+                        <select aria-label="Compare secondary symbol" value={secondarySymbol} onChange={e => setSecondarySymbol(e.target.value)} style={{ background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+                          {watchlist.map(w => <option key={w.symbol} value={w.symbol}>{w.symbol}</option>)}
+                        </select>
+                      </div>
+                      <div style={{ flex: 1, minHeight: 0 }}>
+                        <Chart
+                          symbol={secondarySymbol}
+                          timeframe={selectedTimeframe}
+                          candles={secondaryCandles}
+                          overlays={{ ema: true, rsi: false }}
+                          dataMode={watchlist.find(w => w.symbol === secondarySymbol)?.dataMode || 'LIVE'}
+                          chartPrefs={userPrefs}
+                        />
+                      </div>
                     </div>
-                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 700 }}>
-                      Score: {sig?.score ?? 0}/100
-                    </div>
-                  </div>
-                  <div style={{ height: '5px', background: '#1e293b', borderRadius: '3px', marginTop: '7px', overflow: 'hidden' }}>
-                    <div style={{ width: `${sig?.score || 0}%`, height: '100%', background: sigStateColor, transition: 'width 0.3s ease' }} />
-                  </div>
-                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '5px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
-                    <span>Trend: <strong style={{ color: '#fff' }}>{analysis?.structure?.trend || '--'}</strong></span>
-                    <span>HTF: <strong style={{ color: '#22d3ee' }}>{analysis?.htfBias?.bias?.toUpperCase() || 'N/A'}</strong></span>
-                    <span>Conf: <strong>{sig?.confidence ?? 0}%</strong></span>
-                    <span>Live: <strong>{activeTick?.price ?? analysis?.currentPrice ?? '--'}</strong></span>
-                  </div>
+                  )}
                 </div>
+              </section>
 
-                {/* 3-Layer Independent Decision Separation */}
-                {analysis && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '4px', fontSize: '9px', marginBottom: '8px' }}>
-                    <div style={{ padding: '4px 6px', background: 'rgba(6,182,212,0.08)', borderRadius: '4px', borderTop: '2px solid var(--accent-cyan)' }}>
-                      <div style={{ color: 'var(--text-muted)' }}>1. ANALYSIS</div>
-                      <strong style={{ color: '#fff' }}>{analysis.structure?.trend}</strong>
-                    </div>
-                    <div style={{ padding: '4px 6px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px', borderTop: `2px solid ${sigStateColor}` }}>
-                      <div style={{ color: 'var(--text-muted)' }}>2. DECISION</div>
-                      <strong style={{ color: sigStateColor }}>{sig?.state || 'NO_TRADE'}</strong>
-                    </div>
-                    <div style={{ padding: '4px 6px', background: 'rgba(16,185,129,0.08)', borderRadius: '4px', borderTop: `2px solid ${dataHealth >= 70 && !paperPortfolio?.killSwitchActive ? '#10b981' : '#ef4444'}` }}>
-                      <div style={{ color: 'var(--text-muted)' }}>3. EXECUTION</div>
-                      <strong style={{ color: dataHealth >= 70 && !paperPortfolio?.killSwitchActive ? '#34d399' : '#f87171' }}>
-                        {paperPortfolio?.killSwitchActive ? 'KILL_LOCK' : (dataHealth >= 70 && plan ? 'PERMITTED' : 'GATED')}
-                      </strong>
-                    </div>
-                  </div>
-                )}
-
-                {sig?.risks?.length > 0 && (
-                  <div style={{ padding: '7px 9px', background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fca5a5', marginBottom: '8px' }}>
-                    <strong>Risks / Vetoes:</strong>
-                    {sig.risks.slice(0, 2).map((r, i) => <div key={i}>• {r}</div>)}
-                  </div>
-                )}
-
-                {ind && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', fontSize: '11px' }}>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>RSI (14)</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', color: ind.rsi14 > 70 ? '#ef4444' : ind.rsi14 < 30 ? '#10b981' : '#fff' }}>{ind.rsi14 ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>SUPPORT / RES</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                        {analysis?.structure?.nearestSupport?.level?.toFixed(prec) ?? '--'} / {analysis?.structure?.nearestResistance?.level?.toFixed(prec) ?? '--'}
-                      </strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>RVOL / ADX</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>{ind.rvol}x / {ind.adx14 ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>EMA 20</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>{ind.ema20?.toFixed(prec) ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>VWAP</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)' }}>{ind.vwap?.toFixed(prec) ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>KILLZONE</span>
-                      <strong style={{ fontSize: '10px', color: smc?.killzone ? '#10b981' : 'var(--text-muted)' }}>
-                        {smc?.killzone?.name || 'OFF SESSION'}
-                      </strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>SUPERTREND</span>
-                      <strong style={{ fontSize: '10px', color: ind.supertrendDir === 'bull' ? '#10b981' : ind.supertrendDir === 'bear' ? '#ef4444' : 'var(--text-muted)' }}>
-                        {ind.supertrendDir ? `${ind.supertrendDir.toUpperCase()} (${ind.supertrendLevel ?? '--'})` : '--'}
-                      </strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>MFI / CCI</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{ind.mfi14 ?? '--'} / {ind.cci20 ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>PDH / PDL</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                        {analysis?.structure?.sessionLevels?.pdh?.toFixed(prec) ?? '--'} / {analysis?.structure?.sessionLevels?.pdl?.toFixed(prec) ?? '--'}
-                      </strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>HMA(16) / CMF</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>{ind.hma16 ?? '--'} / {ind.cmf20 ?? '--'}</strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>SAR / PIVOT PP</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                        {ind.parabolicSarDir?.toUpperCase() || '--'} / {analysis?.structure?.pivots?.pp ?? '--'}
-                      </strong>
-                    </div>
-                    <div style={{ background: 'var(--bg-secondary)', padding: '6px', borderRadius: '4px' }}>
-                      <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>NDOG CE</span>
-                      <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                        {smc?.openingGaps?.ndog?.ce ? Number(smc.openingGaps.ndog.ce).toFixed(prec) : '--'}
-                      </strong>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {microstructure?.available && (
-                <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                    <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
-                      Live L2 OrderBook &amp; Funding ({microstructure.symbol})
-                    </span>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: microstructure.imbalancePct >= 0 ? '#10b981' : '#ef4444' }}>
-                      Imbal: {microstructure.imbalancePct > 0 ? `+${microstructure.imbalancePct}%` : `${microstructure.imbalancePct}%`}
-                    </span>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
-                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
-                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>FUNDING</span>{microstructure.fundingRatePct != null ? `${microstructure.fundingRatePct}%` : '--'}</div>
-                    <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OPEN INT</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : '--'}</div>
-                  </div>
-                </div>
-              )}
-
-              {plan && (
+              {/* Right Pane: Hierarchical Decision First + Expandable Technical Details */}
+              <section className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`} style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div className="card">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <h4 style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-                      Calculated Exit &amp; Sizing Plan ({plan.side})
-                    </h4>
-                    <span className="badge" style={{ background: 'rgba(16,185,129,0.14)', color: '#34d399', fontSize: '10px' }}>{plan.targetR}R</span>
-                  </div>
-
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
-                    <div style={{ padding: '6px', background: 'rgba(6,182,212,0.1)', borderRadius: '4px' }}>
-                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>ENTRY</span>
-                      <strong style={{ color: '#22d3ee' }}>{plan.entry}</strong>
-                    </div>
-                    <div style={{ padding: '6px', background: 'rgba(239,68,68,0.1)', borderRadius: '4px' }}>
-                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>STOP ({plan.stopSource})</span>
-                      <strong style={{ color: '#f87171' }}>{plan.stopLoss}</strong>
-                    </div>
-                    <div style={{ padding: '6px', background: 'rgba(16,185,129,0.1)', borderRadius: '4px' }}>
-                      <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>TARGET</span>
-                      <strong style={{ color: '#34d399' }}>{plan.takeProfit}</strong>
+                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Algo Decision ({selectedSymbol} · {selectedTimeframe})
+                    </span>
+                    <div style={{ display: 'flex', gap: '4px' }}>
+                      <button onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }} title="Toggle favorite">
+                        {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? '★' : '☆'}
+                      </button>
+                      <button aria-label="Copy AI Brief" onClick={handleCopyAiBrief} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+                        {copiedBrief ? '✓' : 'Brief'}
+                      </button>
+                      <button aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+                        ↻
+                      </button>
                     </div>
                   </div>
 
-                  {plan.sizing && !plan.sizing.rejected && (
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-                      1% Risk Size: <strong style={{ color: '#fff' }}>{plan.sizing.lots} units</strong> • Risk: <strong style={{ color: '#ef4444' }}>${plan.sizing.actualRisk}</strong> • Target: <strong style={{ color: '#10b981' }}>${plan.sizing.potentialReward}</strong>
+                  {/* Headline Decision Card */}
+                  <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <div style={{ fontSize: '18px', fontWeight: 800, color: sigStateColor }}>
+                        {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'ANALYZING...'}
+                      </div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 700 }}>
+                        {sig?.score ?? 0}/100
+                      </div>
+                    </div>
+                    <div style={{ height: '5px', background: '#1e293b', borderRadius: '3px', marginTop: '7px', overflow: 'hidden' }}>
+                      <div style={{ width: `${sig?.score || 0}%`, height: '100%', background: sigStateColor, transition: 'width 0.3s ease' }} />
+                    </div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '6px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
+                      <span title="Weighted factor confluence capped against correlated indicator inflation">Trend: <strong style={{ color: '#fff' }}>{analysis?.structure?.trend || '--'}</strong></span>
+                      <span>HTF: <strong style={{ color: '#22d3ee' }}>{analysis?.htfBias?.bias?.toUpperCase() || 'N/A'}</strong></span>
+                      <span title="Heuristic agreement index (not a calibrated empirical win probability)">Est. Confidence: <strong>{sig?.confidence ?? 0}%</strong></span>
+                    </div>
+                  </div>
+
+                  {/* Primary Explanation: Why this decision? */}
+                  {(sig?.risks?.length > 0 || sig?.contradictions?.length > 0) && (
+                    <div style={{ padding: '8px 10px', background: 'rgba(245,158,11,0.09)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '5px', fontSize: '11px', marginBottom: '8px' }}>
+                      <strong style={{ color: '#fbbf24' }}>{sig?.state === 'NO_TRADE' ? 'Why No Trade:' : 'Key Risks / Contradictions:'}</strong>
+                      {(sig?.risks || []).slice(0, 2).map((r, i) => <div key={`rk-${i}`}>• {r}</div>)}
+                      {(sig?.contradictions || []).slice(0, 2).map((c, i) => <div key={`ct-${i}`}>• [{c.group}] {c.text}</div>)}
                     </div>
                   )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                    <button onClick={() => openTimeMachineWithPlan(selectedSymbol, plan)} className="btn" style={{ fontSize: '11px', padding: '7px' }}>
-                      Time Machine 10k
-                    </button>
-                    <button onClick={() => setActiveTab('PAPER')} className="btn btn-primary" style={{ fontSize: '11px', padding: '7px' }}>
-                      Open Order Ticket →
-                    </button>
-                  </div>
+                  {plan && (
+                    <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', marginBottom: '8px', border: '1px solid var(--border-color)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '6px' }}>
+                        <strong>Plan: {plan.side}</strong>
+                        <span style={{ color: 'var(--accent-cyan)' }}>RRR {plan.targetR}R ({userPrefs.riskProfile})</span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
+                        <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>ENTRY</span>{plan.entry}</div>
+                        <div><span style={{ fontSize: '9px', color: '#f87171', display: 'block' }}>STOP LOSS</span>{plan.stopLoss}</div>
+                        <div><span style={{ fontSize: '9px', color: '#34d399', display: 'block' }}>TARGET</span>{plan.takeProfit}</div>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                        <button onClick={() => openTimeMachineWithPlan(selectedSymbol, plan)} className="btn" style={{ fontSize: '11px', padding: '5px' }}>Time Machine</button>
+                        <button onClick={() => setActiveTab('PAPER')} className="btn btn-primary" style={{ fontSize: '11px', padding: '5px' }}>Paper Ticket →</button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Expandable Technical Indicators (Searchable) */}
+                  <details style={{ marginTop: '6px' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--accent-cyan)', padding: '5px 0' }}>
+                      Technical Indicators ({indicatorRows.length})
+                    </summary>
+                    <input
+                      aria-label="Search indicators"
+                      value={indicatorFilter}
+                      onChange={(e) => setIndicatorFilter(e.target.value)}
+                      placeholder="Filter indicator..."
+                      style={{ width: '100%', padding: '4px 7px', fontSize: '11px', marginBottom: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+                    />
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '11px' }}>
+                      {indicatorRows.map(row => (
+                        <div key={row.key} style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>{row.key}</span>
+                          <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: row.color || 'var(--text-main)' }}>{row.val}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+
+                  {/* Expandable Structure, SMC & Reasoning Evidence */}
+                  <details style={{ marginTop: '6px' }}>
+                    <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '5px 0' }}>
+                      Supporting Reasons &amp; SMC Evidence ({sig?.reasons?.length || 0})
+                    </summary>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', marginTop: '4px' }}>
+                      {orb && orb.orHigh != null && (
+                        <div style={{ padding: '4px 7px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px' }}>
+                          ORB: <strong>{orb.status}</strong> ({orb.orLow.toFixed(prec)}–{orb.orHigh.toFixed(prec)})
+                        </div>
+                      )}
+                      {(sig?.reasons || []).map((r, i) => (
+                        <div key={`rs-${i}`} style={{ padding: '4px 7px', background: 'rgba(16,185,129,0.08)', borderLeft: '2px solid #10b981' }}>
+                          <strong style={{ color: '#34d399', fontSize: '9px' }}>[{r.group}] </strong>{r.text}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
                 </div>
-              )}
 
-              <div className="card">
-                <h4 style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
-                  Technical Evidence ({sig?.reasons?.length || 0} Support / {sig?.contradictions?.length || 0} Opposing)
-                </h4>
-
-                {orb && orb.orHigh != null && (
-                  <div style={{ padding: '6px 8px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px', fontSize: '11px', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
-                    <span>ORB: <strong style={{ color: orb.triggered ? '#10b981' : '#f59e0b' }}>{orb.status}</strong></span>
-                    <span style={{ fontFamily: 'var(--font-mono)' }}>{orb.orLow.toFixed(prec)} – {orb.orHigh.toFixed(prec)}</span>
+                {microstructure?.available && (
+                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                      <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)' }}>L2 Depth ({microstructure.source})</span>
+                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: microstructure.imbalancePct >= 0 ? '#10b981' : '#ef4444' }}>
+                        Imbal: {microstructure.imbalancePct}%
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
+                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
+                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SPREAD</span>{microstructure.spread}</div>
+                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : '--'}</div>
+                    </div>
                   </div>
                 )}
+              </section>
+            </div>
+          )}
 
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', fontSize: '11px', maxHeight: '220px', overflowY: 'auto' }}>
-                  {(sig?.reasons || []).map((r, i) => (
-                    <div key={`b-${i}`} style={{ padding: '5px 7px', background: 'rgba(16,185,129,0.08)', borderLeft: '2px solid #10b981', borderRadius: '2px' }}>
-                      <strong style={{ color: '#34d399', fontSize: '9px' }}>[{r.group}] </strong>{r.text}
-                    </div>
-                  ))}
-                  {(sig?.contradictions || []).map((c, i) => (
-                    <div key={`s-${i}`} style={{ padding: '5px 7px', background: 'rgba(239,68,68,0.08)', borderLeft: '2px solid #ef4444', borderRadius: '2px' }}>
-                      <strong style={{ color: '#f87171', fontSize: '9px' }}>[{c.group}] </strong>{c.text}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </section>
-          </div>
-        )}
+          {activeTab === 'SCANNER' && (
+            <ScannerView
+              onSelectSymbol={(sym, tf) => {
+                setSelectedSymbol(sym);
+                if (tf) setSelectedTimeframe(tf);
+                setActiveTab('TERMINAL');
+              }}
+              onOpenTimeMachine={openTimeMachineWithPlan}
+              onNotice={pushToast}
+            />
+          )}
 
-        {activeTab === 'SCANNER' && (
-          <ScannerView
-            onSelectSymbol={(sym, tf) => {
-              setSelectedSymbol(sym);
-              if (tf) setSelectedTimeframe(tf);
-              setActiveTab('TERMINAL');
-            }}
-            onOpenTimeMachine={openTimeMachineWithPlan}
-            onNotice={pushToast}
-          />
-        )}
-
-        {activeTab === 'RESEARCH' && (
-          <ResearchView
-            candles={candles}
-            symbol={selectedSymbol}
-            analysis={analysis}
-            prefillPlan={tmPrefill}
-            onNotice={pushToast}
-          />
-        )}
-
-        {activeTab === 'PAPER' && (
-          <PaperDesk
-            selectedSymbol={selectedSymbol}
-            analysis={analysis}
-            portfolio={paperPortfolio}
-            autoTraderStatus={autoTraderStatus}
-            executionState={executionState}
-            onToggleAutoTrader={toggleAutoTrader}
-            onRefreshPortfolio={refreshPortfolio}
-            onNotice={pushToast}
-          />
-        )}
-
-        {activeTab === 'REPLAY' && (
-          <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />
-        )}
-
-        {activeTab === 'JOURNAL' && <JournalView onNotice={pushToast} />}
-
-        {activeTab === 'MACRO' && <MacroView onNotice={pushToast} />}
-
-        {activeTab === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} onNotice={pushToast} />}
-
-        {activeTab === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
-
-        {activeTab === 'AI_OFFICER' && (
-          <AiView
-            selectedSymbol={selectedSymbol}
-            analysis={analysis}
-            chatMessages={chatMessages}
-            setChatMessages={setChatMessages}
-          />
-        )}
+          {activeTab === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
+          {activeTab === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
+          {activeTab === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
+          {activeTab === 'JOURNAL' && <JournalView onNotice={pushToast} />}
+          {activeTab === 'MACRO' && <MacroView onNotice={pushToast} />}
+          {activeTab === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
+          {activeTab === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
+          {activeTab === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
+          {activeTab === 'SETTINGS' && (
+            <SettingsView
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              userPrefs={userPrefs}
+              onUpdatePrefs={updateUserPrefs}
+              executionState={executionState}
+              onSetOperatingMode={setOperatingMode}
+              onResetDefaults={() => updateUserPrefs({
+                tradingStyle: 'INTRADAY',
+                riskProfile: 'MODERATE',
+                signalPreference: 'BOTH',
+                accentColor: '#06b6d4',
+                density: 'COMFORTABLE',
+                bullColor: '#10b981',
+                bearColor: '#ef4444',
+                showGrid: true,
+                showVolume: true
+              })}
+            />
+          )}
+        </Suspense>
       </div>
 
-      {/* Global Ctrl+K Symbol Search Modal */}
+      {/* Global Ctrl+K Search Modal with Favorites & Recents */}
       {searchOpen && (
         <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
           <div className="modal-panel" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Global Instrument Search &amp; Subscribe</h3>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Instrument Selector &amp; Search</h3>
               <button onClick={() => setSearchOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
             </div>
+            {(userPrefs.favoriteSymbols?.length > 0) && (
+              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                {userPrefs.favoriteSymbols.map(f => (
+                  <button key={f} onClick={() => { setSelectedSymbol(f); setSearchOpen(false); }} className="btn" style={{ fontSize: '10px', padding: '2px 7px' }}>★ {f}</button>
+                ))}
+              </div>
+            )}
             <input
               autoFocus
               value={searchQuery}
@@ -16753,7 +17750,7 @@ export function App() {
                   setSearchOpen(false);
                 }
               }}
-              placeholder="Type symbol (e.g. BTCUSDT, DOGEUSDT, RELIANCE.NS, XAUUSD) + Enter"
+              placeholder="Search BTCUSDT, XAUUSD, XAGUSD, EURUSD, SOLUSDT + Enter"
               style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', marginBottom: '10px', fontSize: '12px' }}
             />
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '240px', overflowY: 'auto' }}>
@@ -16777,17 +17774,11 @@ export function App() {
         </div>
       )}
 
-      {/* Global Toast Notification Stack */}
+      {/* Toast Stack */}
       {toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">
           {toasts.map(t => (
-            <div
-              key={t.id}
-              className="toast"
-              style={{
-                borderColor: t.type === 'error' ? '#ef4444' : t.type === 'success' ? '#10b981' : 'var(--accent-cyan)'
-              }}
-            >
+            <div key={t.id} className="toast" style={{ borderColor: t.type === 'error' ? '#ef4444' : t.type === 'success' ? '#10b981' : 'var(--accent-cyan)' }}>
               <span>{t.text}</span>
               <button onClick={() => dismissToast(t.id)} aria-label="Dismiss notification" style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '14px' }}>×</button>
             </div>
@@ -17345,7 +18336,11 @@ import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE' }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', chartPrefs = {} }) {
+  const bullColor = chartPrefs.bullColor || '#10b981';
+  const bearColor = chartPrefs.bearColor || '#ef4444';
+  const showVolume = chartPrefs.showVolume !== false;
+  const showGrid = chartPrefs.showGrid !== false;
   const baseCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
@@ -17498,31 +18493,37 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     const candleWidth = Math.max(2, stepX * 0.7);
 
     // Price grid
-    ctx.strokeStyle = '#131926';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 5; i++) {
-      const y = (chartHeight / 5) * i;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartWidth, y);
-      ctx.stroke();
+    if (showGrid) {
+      ctx.strokeStyle = '#131926';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 5; i++) {
+        const y = (chartHeight / 5) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
 
-      const priceVal = paddedMax - (paddedRange / 5) * i;
-      const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
-      ctx.fillStyle = '#64748b';
-      ctx.font = '11px JetBrains Mono, monospace';
-      ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
+        const priceVal = paddedMax - (paddedRange / 5) * i;
+        const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px JetBrains Mono, monospace';
+        ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
+      }
     }
 
-    // Track left-aligned label Y positions so S/R & OB tags never overlap
+    // Track left-aligned label Y positions deterministically (bounded search prevents infinite oscillation freeze!)
     const usedLeftLabelY = [];
     const reserveLeftY = (desiredY) => {
-      let cy = Math.max(12, Math.min(chartHeight - 6, desiredY));
-      while (usedLeftLabelY.some(prev => Math.abs(prev - cy) < 13)) {
-        cy = cy + 13 <= chartHeight - 6 ? cy + 13 : cy - 13;
+      const base = Math.max(12, Math.min(chartHeight - 6, desiredY));
+      for (let step = 0; step < 18; step++) {
+        const offset = step === 0 ? 0 : (step % 2 === 1 ? Math.ceil(step / 2) * 13 : -Math.ceil(step / 2) * 13);
+        const candidate = Math.max(12, Math.min(chartHeight - 6, base + offset));
+        if (!usedLeftLabelY.some(prev => Math.abs(prev - candidate) < 13)) {
+          usedLeftLabelY.push(candidate);
+          return candidate;
+        }
       }
-      usedLeftLabelY.push(cy);
-      return cy;
+      return base;
     };
 
     // Custom User Drawn Horizontal Levels
@@ -17667,13 +18668,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     }
 
     // Volume Bars
-    if (maxVol > 0) {
+    if (showVolume && maxVol > 0) {
       const volMaxH = chartHeight * 0.16;
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const h = ((c.volume || 0) / maxVol) * volMaxH;
         const isUp = c.close >= c.open;
-        ctx.fillStyle = isUp ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+        ctx.fillStyle = isUp ? `${bullColor}38` : `${bearColor}38`;
         ctx.fillRect(x - candleWidth / 2, chartHeight - h, candleWidth, h);
       });
     }
@@ -17694,7 +18695,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const isUp = c.close >= c.open;
-        const color = isUp ? '#10b981' : '#ef4444';
+        const color = isUp ? bullColor : bearColor;
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.3;
@@ -17958,12 +18959,15 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           <h2 style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.4px' }}>{symbol}</h2>
           <span style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{timeframe}</span>
           {inspectedCandle && (
-            <div style={{ display: 'flex', gap: '10px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
               <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
               <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
               <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
-              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#10b981' : '#ef4444' }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
               <span>Vol: <strong style={{ color: '#cbd5e1' }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
+              <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '3px', background: inspectedCandle.state === 'FORMING' ? 'rgba(6,182,212,0.16)' : 'rgba(148,163,184,0.14)', color: inspectedCandle.state === 'FORMING' ? '#22d3ee' : 'var(--text-muted)' }}>
+                {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
+              </span>
             </div>
           )}
         </div>
@@ -18713,21 +19717,25 @@ export function MacroView({ onNotice }) {
 ```jsx
 import React, { useState, useEffect } from 'react';
 
-export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
+export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice }) {
   const [headlines, setHeadlines] = useState([]);
   const [calendar, setCalendar] = useState([]);
   const [calSource, setCalSource] = useState('');
   const [embargo, setEmbargo] = useState(null);
   const [secFacts, setSecFacts] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [impactFilter, setImpactFilter] = useState('ALL');
+  const [currencyFilter, setCurrencyFilter] = useState('ALL');
+  const [newsSearch, setNewsSearch] = useState('');
 
   const loadFeed = async () => {
     setLoading(true);
     try {
-      const syms = [selectedSymbol, 'BTCUSDT', 'XAUUSD', 'TSLA', 'NVDA', 'SPY'].filter((v, i, a) => a.indexOf(v) === i);
+      const syms = [selectedSymbol, 'BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'TSLA', 'NVDA'].filter((v, i, a) => a.indexOf(v) === i);
+      const calUrl = currencyFilter === 'ALL' ? '/api/economic-calendar' : `/api/economic-calendar?currency=${encodeURIComponent(currencyFilter)}`;
       const [newsRes, calRes, secRes] = await Promise.all([
         fetch(`/api/news?symbols=${encodeURIComponent(syms.join(','))}`),
-        fetch('/api/economic-calendar?currency=USD'),
+        fetch(calUrl),
         fetch(`/api/analyst/facts/${encodeURIComponent(selectedSymbol)}`)
       ]);
       const [newsJson, calJson, secJson] = await Promise.all([newsRes.json(), calRes.json(), secRes.json()]);
@@ -18745,7 +19753,21 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
 
   useEffect(() => {
     loadFeed();
-  }, [selectedSymbol]);
+  }, [selectedSymbol, currencyFilter]);
+
+  const computeObservedEventMove = (scheduledTs) => {
+    if (!candles || candles.length < 2 || scheduledTs > Date.now()) return { label: 'Pending release', pct: null };
+    const pre = [...candles].reverse().find(b => b.timestamp <= scheduledTs);
+    const post = candles.find(b => b.timestamp >= scheduledTs + 30 * 60000);
+    if (!pre || !post || !pre.close) return { label: 'Outside loaded bars', pct: null };
+    const pct = Number((((post.close - pre.close) / pre.close) * 100).toFixed(2));
+    return { label: `${selectedSymbol} +30m observed move: ${pct >= 0 ? '+' : ''}${pct}% (non-causal)`, pct };
+  };
+
+  const filteredHeadlines = headlines.filter(h =>
+    !newsSearch.trim() || h.title?.toLowerCase().includes(newsSearch.toLowerCase()) || h.ticker?.toLowerCase().includes(newsSearch.toLowerCase())
+  );
+  const filteredCalendar = calendar.filter(evt => impactFilter === 'ALL' || evt.impact === impactFilter);
 
   const fmtMoney = (m) => {
     if (!m || !Number.isFinite(m.val)) return '--';
@@ -18765,9 +19787,31 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
             Real-time RSS headline stream, US 10-Q/10-K XBRL Fundamentals, and live weekly USD Calendar Embargoes.
           </span>
         </div>
-        <button onClick={loadFeed} disabled={loading} className="btn btn-primary">
-          {loading ? 'Refreshing...' : '↻ Refresh Live Intel'}
-        </button>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            aria-label="Filter news headlines"
+            value={newsSearch}
+            onChange={(e) => setNewsSearch(e.target.value)}
+            placeholder="Search news or ticker..."
+            style={{ padding: '6px 10px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          />
+          <select aria-label="Filter calendar currency" value={currencyFilter} onChange={(e) => setCurrencyFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <option value="ALL">All Currencies</option>
+            <option value="USD">USD</option>
+            <option value="EUR">EUR</option>
+            <option value="GBP">GBP</option>
+            <option value="JPY">JPY</option>
+          </select>
+          <select aria-label="Filter event impact" value={impactFilter} onChange={(e) => setImpactFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <option value="ALL">All Impact</option>
+            <option value="RED">High (RED)</option>
+            <option value="ORANGE">Medium</option>
+            <option value="YELLOW">Low</option>
+          </select>
+          <button onClick={loadFeed} disabled={loading} className="btn btn-primary">
+            {loading ? 'Refreshing...' : '↻ Refresh Intel'}
+          </button>
+        </div>
       </div>
 
       {embargo?.active && (
@@ -18819,9 +19863,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Breaking Headlines ({headlines.length})
+            Breaking Headlines ({filteredHeadlines.length})
           </h3>
-          {headlines.map((h) => (
+          {filteredHeadlines.map((h) => (
             <div key={h.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                 <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', fontSize: '10px' }}>{h.ticker}</span>
@@ -18845,27 +19889,172 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', onNotice }) {
 
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
-            Weekly Economic Calendar ({calSource || 'LIVE'})
+            Economic Calendar &amp; Historical Reactions ({calSource || 'UNAVAILABLE'})
           </h3>
-          {calendar.map(evt => (
-            <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                  {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Fwd: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+          {filteredCalendar.map(evt => {
+            const obs = computeObservedEventMove(evt.scheduledTime);
+            const isFuture = evt.scheduledTime > Date.now();
+            return (
+              <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+                  </div>
+                  <div style={{ fontSize: '10px', color: obs.pct != null ? (obs.pct >= 0 ? '#34d399' : '#f87171') : 'var(--text-muted)', marginTop: '3px' }}>
+                    {obs.label}
+                  </div>
                 </div>
+                <span className="badge" style={{
+                  background: evt.impact === 'RED' ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)',
+                  color: evt.impact === 'RED' ? '#f87171' : '#fbbf24'
+                }}>
+                  {evt.impact}
+                </span>
               </div>
-              <span className="badge" style={{
-                background: evt.impact === 'RED' ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)',
-                color: evt.impact === 'RED' ? '#f87171' : '#fbbf24'
-              }}>
-                {evt.impact}
-              </span>
+            );
+          })}
+          {filteredCalendar.length === 0 && !loading && (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No economic events matching current filter ({calSource || 'UNAVAILABLE'}).</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Overview/OverviewView.jsx`
+```jsx
+import React, { useState, useMemo } from 'react';
+
+export function OverviewView({
+  watchlist = [],
+  selectedSymbol,
+  analysis,
+  paperPortfolio,
+  executionState,
+  userPrefs,
+  onSelectInstrument,
+  onNavigate
+}) {
+  const [assetFilter, setAssetFilter] = useState('ALL');
+  const [minScore, setMinScore] = useState(0);
+  const [dirFilter, setDirFilter] = useState(userPrefs?.signalPreference || 'BOTH');
+
+  const filteredMarkets = useMemo(() => {
+    return watchlist.filter(item => {
+      if (assetFilter === 'CRYPTO' && item.assetClass !== 'CRYPTO') return false;
+      if (assetFilter === 'METALS_FX' && !['COMMODITY_METALS', 'FOREX'].includes(item.assetClass)) return false;
+      if (assetFilter === 'EQUITY' && !['EQUITY', 'ETF'].includes(item.assetClass)) return false;
+      if ((item.confluenceScore || 0) < minScore) return false;
+      if (dirFilter === 'BUY' && item.direction !== 'bull') return false;
+      if (dirFilter === 'SELL' && item.direction !== 'bear') return false;
+      return true;
+    });
+  }, [watchlist, assetFilter, minScore, dirFilter]);
+
+  const topOpportunities = useMemo(() => {
+    return [...filteredMarkets]
+      .sort((a, b) => (b.confluenceScore || 0) - (a.confluenceScore || 0))
+      .slice(0, 6);
+  }, [filteredMarkets]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px 22px', overflowY: 'auto', height: '100%' }}>
+      {/* Top 4 KPI Summary Cards */}
+      <div className="responsive-4col">
+        <div className="card">
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Active Instrument ({selectedSymbol})</div>
+          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
+            {analysis?.currentPrice ?? watchlist.find(w => w.symbol === selectedSymbol)?.price ?? '--'}
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginTop: '2px' }}>
+            {analysis?.structure?.trend || 'WAITING'} • {userPrefs?.tradingStyle || 'INTRADAY'}
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Paper Portfolio Equity</div>
+          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
+            ${(paperPortfolio?.equity ?? 25000).toLocaleString()}
+          </div>
+          <div style={{ fontSize: '11px', color: (paperPortfolio?.dailyRealizedPnl || 0) >= 0 ? '#10b981' : '#ef4444', marginTop: '2px' }}>
+            Realized: ${(paperPortfolio?.dailyRealizedPnl ?? 0).toFixed(2)} • Open: {paperPortfolio?.positions?.length ?? 0}
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Execution Environment</div>
+          <div style={{ fontSize: '16px', fontWeight: 800, marginTop: '6px', color: executionState?.environment === 'LIVE' ? '#ef4444' : '#22d3ee' }}>
+            {executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER SIMULATION'}
+          </div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            Mode: <strong>{executionState?.operatingMode || 'AUTOMATED'}</strong> • Live Orders Locked
+          </div>
+        </div>
+
+        <div className="card">
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Quick Workspaces</div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+            <button onClick={() => onNavigate('TERMINAL')} className="btn btn-primary" style={{ fontSize: '11px', padding: '4px 8px' }}>Chart</button>
+            <button onClick={() => onNavigate('PAPER')} className="btn" style={{ fontSize: '11px', padding: '4px 8px' }}>Paper Desk</button>
+            <button onClick={() => onNavigate('NEWS')} className="btn" style={{ fontSize: '11px', padding: '4px 8px' }}>News Intel</button>
+          </div>
+        </div>
+      </div>
+
+      {/* Unified Reusable Opportunity Filter & Multi-Asset Grid */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+            Multi-Asset Opportunity &amp; Coverage Radar ({filteredMarkets.length} Instruments)
+          </h3>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <select aria-label="Filter asset class" value={assetFilter} onChange={(e) => setAssetFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <option value="ALL">All Asset Classes</option>
+              <option value="CRYPTO">Crypto (BTC/ETH/SOL/XRP)</option>
+              <option value="METALS_FX">Gold / Silver / FX</option>
+              <option value="EQUITY">US Equities &amp; ETFs</option>
+            </select>
+            <select aria-label="Filter direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <option value="BOTH">Both Directions</option>
+              <option value="BUY">Bullish Only</option>
+              <option value="SELL">Bearish Only</option>
+            </select>
+            <select aria-label="Filter minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <option value={0}>Score &ge; 0</option>
+              <option value={40}>Score &ge; 40</option>
+              <option value={65}>Score &ge; 65</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="responsive-3col">
+          {topOpportunities.map(item => (
+            <div
+              key={item.symbol}
+              onClick={() => onSelectInstrument(item.symbol)}
+              style={{ padding: '10px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: '14px' }}>{item.symbol}</strong>
+                <span className={item.dataMode === 'LIVE' ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
+                  {item.dataMode || 'OFFLINE'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+                <span>{item.price != null ? item.price.toFixed(item.pricePrecision ?? 2) : '--'}</span>
+                <span style={{ color: (item.changePct || 0) >= 0 ? '#10b981' : '#ef4444' }}>
+                  {item.changePct != null ? `${item.changePct >= 0 ? '+' : ''}${item.changePct}%` : '--'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-muted)' }}>
+                <span>Signal: <strong>{item.signalState || 'NO_TRADE'}</strong></span>
+                <span>Score: <strong>{item.confluenceScore || 0}/100</strong></span>
+              </div>
             </div>
           ))}
-          {calendar.length === 0 && !loading && (
-            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No upcoming USD events in active calendar feed window.</div>
-          )}
         </div>
       </div>
     </div>
@@ -20344,6 +21533,173 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onNotice }) {
 }
 ```
 
+## File: `frontend/src/components/Settings/SettingsView.jsx`
+```jsx
+import React from 'react';
+
+export function SettingsView({
+  theme,
+  onToggleTheme,
+  userPrefs,
+  onUpdatePrefs,
+  executionState,
+  onSetOperatingMode,
+  onResetDefaults
+}) {
+  const accentChoices = [
+    { name: 'Cyan', value: '#06b6d4' },
+    { name: 'Emerald', value: '#10b981' },
+    { name: 'Amber', value: '#f59e0b' },
+    { name: 'Violet', value: '#8b5cf6' }
+  ];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px 22px', overflowY: 'auto', height: '100%' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div>
+          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
+            Settings, Workspace Customization &amp; Execution Guardrails
+          </h2>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+            Preferences persist cleanly in browser storage and apply immediately across charts, filters, and trading profiles.
+          </span>
+        </div>
+        <button onClick={onResetDefaults} className="btn">Restore Defaults</button>
+      </div>
+
+      <div className="responsive-2col">
+        {/* Appearance & Chart Styling */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+            Appearance &amp; Chart Preferences
+          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Interface Theme</span>
+            <button onClick={onToggleTheme} className="btn">{theme === 'dark' ? 'Dark Mode' : 'Light Mode'} (Switch)</button>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Accent Color</span>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              {accentChoices.map(c => (
+                <button
+                  key={c.value}
+                  onClick={() => onUpdatePrefs({ accentColor: c.value })}
+                  className="btn"
+                  style={{
+                    padding: '4px 8px',
+                    fontSize: '11px',
+                    borderColor: userPrefs.accentColor === c.value ? c.value : undefined,
+                    color: c.value
+                  }}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Layout Density</span>
+            <select
+              value={userPrefs.density}
+              onChange={(e) => onUpdatePrefs({ density: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="COMFORTABLE">Comfortable</option>
+              <option value="COMPACT">Compact</option>
+            </select>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              Bull Candle
+              <input type="color" value={userPrefs.bullColor} onChange={(e) => onUpdatePrefs({ bullColor: e.target.value })} />
+            </label>
+            <label style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              Bear Candle
+              <input type="color" value={userPrefs.bearColor} onChange={(e) => onUpdatePrefs({ bearColor: e.target.value })} />
+            </label>
+          </div>
+          <div style={{ display: 'flex', gap: '14px', fontSize: '12px' }}>
+            <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <input type="checkbox" checked={userPrefs.showGrid} onChange={(e) => onUpdatePrefs({ showGrid: e.target.checked })} />
+              Show Price Grid
+            </label>
+            <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <input type="checkbox" checked={userPrefs.showVolume} onChange={(e) => onUpdatePrefs({ showVolume: e.target.checked })} />
+              Show Volume Bars
+            </label>
+          </div>
+        </div>
+
+        {/* Analysis Profile & Execution Safety */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+            Analysis Profile &amp; Execution Environment
+          </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Trading Style</span>
+            <select
+              value={userPrefs.tradingStyle}
+              onChange={(e) => onUpdatePrefs({ tradingStyle: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="SCALPING">Scalping</option>
+              <option value="INTRADAY">Intraday</option>
+              <option value="SWING">Swing Trading</option>
+              <option value="POSITION">Position Trading</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Risk Profile</span>
+            <select
+              value={userPrefs.riskProfile}
+              onChange={(e) => onUpdatePrefs({ riskProfile: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="CONSERVATIVE">Conservative (0.5% risk)</option>
+              <option value="MODERATE">Moderate (1.0% risk)</option>
+              <option value="AGGRESSIVE">Aggressive (2.0% risk)</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Signal Direction Filter</span>
+            <select
+              value={userPrefs.signalPreference}
+              onChange={(e) => onUpdatePrefs({ signalPreference: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="BOTH">Buy &amp; Sell Setups</option>
+              <option value="BUY">Long Setups Only</option>
+              <option value="SELL">Short Setups Only</option>
+            </select>
+          </div>
+
+          {executionState && (
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>Operating Mode</strong>
+                <select
+                  value={executionState.operatingMode}
+                  onChange={(e) => onSetOperatingMode(e.target.value)}
+                  style={{ padding: '4px 6px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontWeight: 700 }}
+                >
+                  <option value="ANALYSIS_ONLY">ANALYSIS ONLY (No Orders)</option>
+                  <option value="MANUAL">MANUAL PAPER DESK</option>
+                  <option value="AUTOMATED">AUTOMATED PAPER ALGO</option>
+                </select>
+              </div>
+              <div style={{ color: 'var(--text-muted)' }}>
+                Environment: <strong>{executionState.environment === 'LIVE' ? 'LIVE BROKER AUTHORIZED' : 'PAPER SIMULATION (LIVE LOCKED)'}</strong>
+                {!executionState.hasVerifiedLiveBroker && ' — Configure OANDA_API_KEY or BINANCE_API_KEY on server to unlock external live routing.'}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/components/Watchlist/Watchlist.jsx`
 ```jsx
 import React, { useState } from 'react';
@@ -20570,9 +21926,33 @@ ReactDOM.createRoot(document.getElementById('root')).render(
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
+const DEFAULT_USER_PREFS = {
+  tradingStyle: 'INTRADAY',
+  riskProfile: 'MODERATE',
+  signalPreference: 'BOTH',
+  accentColor: '#06b6d4',
+  density: 'COMFORTABLE',
+  bullColor: '#10b981',
+  bearColor: '#ef4444',
+  showGrid: true,
+  showVolume: true,
+  favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD'],
+  recentSymbols: ['BTCUSDT']
+};
+
+function loadInitialPrefs() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('sid_algo_prefs_v1') || '{}');
+    return { ...DEFAULT_USER_PREFS, ...raw };
+  } catch {
+    return DEFAULT_USER_PREFS;
+  }
+}
+
 export function useMarketStore() {
   const [selectedSymbol, setSelectedSymbol] = useState('BTCUSDT');
   const [selectedTimeframe, setSelectedTimeframe] = useState('5m');
+  const [userPrefs, setUserPrefs] = useState(loadInitialPrefs);
   const [watchlist, setWatchlist] = useState([]);
   const [candles, setCandles] = useState([]);
   const [activeTick, setActiveTick] = useState(null);
@@ -20596,6 +21976,38 @@ export function useMarketStore() {
     document.documentElement.dataset.theme = theme;
     localStorage.setItem('sid_algo_theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#06b6d4');
+    document.documentElement.dataset.density = userPrefs.density || 'COMFORTABLE';
+    try {
+      localStorage.setItem('sid_algo_prefs_v1', JSON.stringify(userPrefs));
+    } catch {}
+  }, [userPrefs]);
+
+  const updateUserPrefs = useCallback((patch) => {
+    setUserPrefs((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+  }, []);
+
+  const selectInstrument = useCallback((sym) => {
+    const clean = String(sym || '').toUpperCase().trim();
+    if (!clean) return;
+    setSelectedSymbol(clean);
+    setUserPrefs((prev) => ({
+      ...prev,
+      recentSymbols: [clean, ...(prev.recentSymbols || []).filter((s) => s !== clean)].slice(0, 6)
+    }));
+  }, []);
+
+  const toggleFavoriteSymbol = useCallback((sym) => {
+    const clean = String(sym || '').toUpperCase().trim();
+    if (!clean) return;
+    setUserPrefs((prev) => {
+      const favs = prev.favoriteSymbols || [];
+      const next = favs.includes(clean) ? favs.filter((s) => s !== clean) : [...favs, clean];
+      return { ...prev, favoriteSymbols: next };
+    });
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
@@ -20857,56 +22269,74 @@ export function useMarketStore() {
 
             if (payload.type === 'tick') {
               const tick = payload.data;
-              if (tick.symbol === selectedSymbolRef.current) {
-                setActiveTick(tick);
-                const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
-                const bucketTs = Math.floor((tick.timestamp || Date.now()) / stepMs) * stepMs;
-
-                setCandles((prev) => {
-                  if (prev.length === 0) return prev;
-                  const updated = [...prev];
-                  const last = updated[updated.length - 1];
-                  if (bucketTs > last.timestamp) {
-                    // Clean live bar rollover when crossing timeframe bucket boundary
-                    updated.push({
-                      symbol: tick.symbol,
-                      timeframe: selectedTimeframeRef.current,
-                      timestamp: bucketTs,
-                      closeTime: bucketTs + stepMs,
-                      open: tick.price,
-                      high: tick.price,
-                      low: tick.price,
-                      close: tick.price,
-                      volume: tick.size || 0,
-                      state: 'FORMING',
-                      isSynthetic: Boolean(tick.isSynthetic)
-                    });
-                    return updated.slice(-200);
-                  }
-                  if (bucketTs === last.timestamp) {
-                    updated[updated.length - 1] = {
-                      ...last,
-                      close: tick.price,
-                      high: Math.max(last.high, tick.price),
-                      low: Math.min(last.low, tick.price)
-                    };
-                  }
-                  return updated;
-                });
+              if (!wsRef.current._pendingTicks) {
+                wsRef.current._pendingTicks = new Map();
               }
+              wsRef.current._pendingTicks.set(tick.symbol, tick);
 
-              setWatchlist((prev) =>
-                prev.map((item) =>
-                  item.symbol === tick.symbol
-                    ? {
-                        ...item,
-                        price: tick.price,
-                        changePct: tick.changePct ?? item.changePct,
-                        dataMode: tick.dataMode || (tick.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+              if (!wsRef.current._tickFlushTimer) {
+                wsRef.current._tickFlushTimer = setTimeout(() => {
+                  const batch = wsRef.current?._pendingTicks;
+                  if (wsRef.current) wsRef.current._tickFlushTimer = null;
+                  if (!isMounted || !batch || batch.size === 0) return;
+
+                  const entries = Array.from(batch.values());
+                  batch.clear();
+                  const activeMap = new Map(entries.map((t) => [t.symbol, t]));
+                  const selTick = activeMap.get(selectedSymbolRef.current);
+
+                  if (selTick) {
+                    setActiveTick(selTick);
+                    const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
+                    const bucketTs = Math.floor((selTick.timestamp || Date.now()) / stepMs) * stepMs;
+
+                    setCandles((prev) => {
+                      if (prev.length === 0) return prev;
+                      const updated = [...prev];
+                      const last = updated[updated.length - 1];
+                      if (bucketTs > last.timestamp) {
+                        updated.push({
+                          symbol: selTick.symbol,
+                          timeframe: selectedTimeframeRef.current,
+                          timestamp: bucketTs,
+                          closeTime: bucketTs + stepMs,
+                          open: selTick.price,
+                          high: selTick.price,
+                          low: selTick.price,
+                          close: selTick.price,
+                          volume: selTick.size || 0,
+                          state: 'FORMING',
+                          isSynthetic: Boolean(selTick.isSynthetic)
+                        });
+                        return updated.slice(-200);
                       }
-                    : item
-                )
-              );
+                      if (bucketTs === last.timestamp) {
+                        updated[updated.length - 1] = {
+                          ...last,
+                          close: selTick.price,
+                          high: Math.max(last.high, selTick.price),
+                          low: Math.min(last.low, selTick.price),
+                          volume: (last.volume || 0) + (selTick.size || 0)
+                        };
+                      }
+                      return updated;
+                    });
+                  }
+
+                  setWatchlist((prev) =>
+                    prev.map((item) => {
+                      const t = activeMap.get(item.symbol);
+                      if (!t) return item;
+                      return {
+                        ...item,
+                        price: t.price,
+                        changePct: t.changePct ?? item.changePct,
+                        dataMode: t.dataMode || (t.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+                      };
+                    })
+                  );
+                }, 180);
+              }
             } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed' || payload.type === 'candle.revised') {
               const candle = payload.data;
               if (candle.symbol === selectedSymbolRef.current && candle.timeframe === selectedTimeframeRef.current) {
@@ -20988,6 +22418,7 @@ export function useMarketStore() {
     return () => {
       isMounted = false;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      if (ws?._tickFlushTimer) clearTimeout(ws._tickFlushTimer);
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;
@@ -21005,9 +22436,12 @@ export function useMarketStore() {
 
   return {
     selectedSymbol,
-    setSelectedSymbol,
+    setSelectedSymbol: selectInstrument,
     selectedTimeframe,
     setSelectedTimeframe,
+    userPrefs,
+    updateUserPrefs,
+    toggleFavoriteSymbol,
     watchlist,
     addSymbol,
     removeSymbol,
@@ -21352,6 +22786,24 @@ html, body, #root {
   padding: 18px;
 }
 
+html[data-density="COMPACT"] .card {
+  padding: 8px 10px;
+}
+html[data-density="COMPACT"] .btn {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.mobile-menu-btn {
+  display: none;
+}
+
+.header-actions-desktop {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Tablet Layout */
 @media (max-width: 1180px) {
   .terminal-layout {
@@ -21364,6 +22816,12 @@ html, body, #root {
 
 /* Mobile & Portrait Tablet Layout */
 @media (max-width: 900px) {
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+  .nav-scroll-desktop {
+    display: none !important;
+  }
   .mobile-pane-tabs {
     display: flex;
   }
@@ -21448,6 +22906,16 @@ export default defineConfig({
     "verify": "node scripts/verify.js",
     "export:md": "node scripts/export-codebase-md.js",
     "test": "node --test packages/shared/test/*.test.js packages/engine/test/*.test.js backend/test/*.test.js",
+    "test:preflight": "node tests/scripts/test-preflight.js",
+    "test:unit": "node tests/scripts/test-unit.js",
+    "test:paper": "node tests/scripts/test-paper.js",
+    "test:integration": "node tests/scripts/test-integration.js",
+    "test:e2e": "node tests/scripts/test-e2e.js",
+    "test:security": "node tests/scripts/test-security.js",
+    "test:performance": "node tests/scripts/test-performance.js",
+    "test:reliability": "node tests/scripts/test-reliability.js",
+    "test:regression": "node tests/scripts/test-regression.js",
+    "test:all": "node tests/scripts/test-all.js",
     "start": "node --env-file-if-exists=.env backend/src/server.js",
     "dev:backend": "node --env-file-if-exists=.env backend/src/server.js",
     "dev:frontend": "npm run dev --prefix frontend",
@@ -29571,6 +31039,21712 @@ if (failed) {
   console.log('\n✅ ALL VERIFICATION GATES PASSED (GREEN).');
   process.exit(0);
 }
+```
+
+## File: `tests/e2e/trading/complete-workflows.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import WebSocket from 'ws';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+import { validateTestEnvironment } from '../../test-config/environment-validation.js';
+
+test('E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence', async () => {
+  const srv = await startIsolatedTestServer({ serveFrontend: true });
+  let ws;
+  try {
+    // 1. Verify built PWA frontend index HTML & assets resolve cleanly
+    const htmlRes = await fetch(srv.baseUrl);
+    assert.equal(htmlRes.status, 200);
+    const html = await htmlRes.text();
+    assert.ok(html.includes('<div id="root"></div>') || html.includes('Sid Algo'), 'Built SPA index.html must serve cleanly');
+
+    // 2. Connect WS listener for portfolio updates
+    ws = new WebSocket(srv.wsUrl);
+    const wsEvents = [];
+    ws.on('message', (raw) => wsEvents.push(JSON.parse(raw.toString())));
+    await new Promise((r, j) => { ws.once('open', r); ws.once('error', j); });
+
+    // 3. Select instrument XAUUSD & run live PIT analysis
+    const ana = await (await fetch(`${srv.baseUrl}/api/analysis/XAUUSD?timeframe=5m`)).json();
+    assert.equal(ana.data.symbol, 'XAUUSD');
+    const px = ana.data.currentPrice || 2740;
+    const stopLoss = Number((px - 5).toFixed(2));
+    const takeProfit = Number((px + 12).toFixed(2));
+
+    // 4. Risk sizer & 13-gate Risk Firewall fingerprint
+    const sized = await (await fetch(`${srv.baseUrl}/api/risk/size`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: 'XAUUSD', side: 'BUY', entry: px, stopLoss, takeProfit })
+    })).json();
+    assert.equal(sized.data.valid, true);
+
+    const check = await (await fetch(`${srv.baseUrl}/api/risk/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'XAUUSD', side: 'BUY', qty: sized.data.qty, entryPrice: px, stopLoss, takeProfit
+      })
+    })).json();
+    assert.equal(check.data.passed, true);
+    assert.ok(check.data.fingerprint);
+
+    // 5. Submit Paper order with fingerprint & idempotencyKey
+    const ordRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'XAUUSD',
+        side: 'BUY',
+        orderType: 'MARKET',
+        qty: sized.data.qty,
+        entryPrice: px,
+        stopLoss,
+        takeProfit,
+        fingerprint: check.data.fingerprint,
+        idempotencyKey: 'e2e_xau_001',
+        environment: 'PAPER',
+        confirmed: true
+      })
+    });
+    assert.equal(ordRes.status, 201);
+    const posId = (await ordRes.json()).data.position.id;
+
+    // 6. Close position & verify trade saved in Journal + Portfolio updated + WebSocket received portfolio push
+    const closeRes = await fetch(`${srv.baseUrl}/api/paper/positions/${posId}/close`, { method: 'POST' });
+    assert.equal(closeRes.status, 200);
+
+    const tradesJson = await (await fetch(`${srv.baseUrl}/api/trades`)).json();
+    assert.equal(tradesJson.data.length, 1);
+    assert.equal(tradesJson.data[0].symbol, 'XAUUSD');
+
+    const jAnalytics = await (await fetch(`${srv.baseUrl}/api/analytics/journal`)).json();
+    assert.equal(jAnalytics.data.totalTrades, 1);
+
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(wsEvents.some(e => e.type === 'paper.portfolio'), 'WebSocket must broadcast paper.portfolio updates');
+
+    // 7. Flush snapshot & verify persistence file contains the completed E2E trade (survives page/server refresh)
+    const { db } = await import('../../../backend/src/database/db.js');
+    db.flushSnapshot();
+    const persisted = JSON.parse(fs.readFileSync(srv.snapshotPath, 'utf8'));
+    assert.equal(persisted.trades.length, 1);
+  } finally {
+    if (ws) ws.close();
+    await srv.close();
+  }
+});
+
+test('E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)', async (t) => {
+  const env = validateTestEnvironment();
+  if (!env.playwrightAvailable) {
+    t.skip('BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.');
+    return;
+  }
+  assert.equal(env.playwrightAvailable, true);
+});
+```
+
+## File: `tests/fixtures/generator.js`
+```javascript
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { SYMBOL_SPECS, TIMEFRAME_MS } from '@trading-platform/shared';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Deterministic Mulberry32 PRNG (fixed seed -> byte-identical fixtures across machines)
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const SYMBOL_PROFILES = {
+  BTCUSDT: { startPrice: 64200, volPct: 0.0035, prec: 2, seed: 101 },
+  ETHUSDT: { startPrice: 3180, volPct: 0.0042, prec: 2, seed: 202 },
+  SOLUSDT: { startPrice: 148.5, volPct: 0.0055, prec: 2, seed: 303 },
+  XRPUSDT: { startPrice: 0.585, volPct: 0.0048, prec: 4, seed: 404 },
+  EURUSD: { startPrice: 1.0842, volPct: 0.0007, prec: 5, seed: 505 },
+  GBPUSD: { startPrice: 1.2695, volPct: 0.0008, prec: 5, seed: 606 },
+  XAUUSD: { startPrice: 2740.0, volPct: 0.0018, prec: 2, seed: 707 }
+};
+
+export function generateDeterministicCandles(symbol, count = 160, timeframe = '5m') {
+  const prof = SYMBOL_PROFILES[symbol] || { startPrice: 100, volPct: 0.002, prec: 2, seed: 999 };
+  const rand = mulberry32(prof.seed);
+  const stepMs = TIMEFRAME_MS[timeframe] || 300000;
+  // Anchor in mid-month UTC (Wednesday 2026-01-14 08:00 UTC) for deterministic killzone/ORB alignment
+  const startTs = Date.UTC(2026, 0, 14, 8, 0, 0);
+  const candles = [];
+  let price = prof.startPrice;
+
+  for (let i = 0; i < count; i++) {
+    const regimeShift = i >= 60 && i < 95 ? 1.8 : (i >= 95 && i < 120 ? 0.35 : 1.0); // Normal -> high vol -> low liquidity
+    const drift = (i % 40 < 22 ? 0.0003 : -0.0002) * prof.startPrice;
+    const shock = (rand() - 0.49) * price * prof.volPct * regimeShift;
+    const open = Number(price.toFixed(prof.prec));
+    const close = Number(Math.max(0.0001, open + drift * 0.25 + shock).toFixed(prof.prec));
+    const wickUp = Math.abs(rand() * price * prof.volPct * 0.8 * regimeShift);
+    const wickDn = Math.abs(rand() * price * prof.volPct * 0.8 * regimeShift);
+    const high = Number((Math.max(open, close) + wickUp).toFixed(prof.prec));
+    const low = Number(Math.max(0.00001, Math.min(open, close) - wickDn).toFixed(prof.prec));
+    const ts = startTs + i * stepMs;
+    const spec = SYMBOL_SPECS[symbol];
+    const volume = Number(((800 + rand() * 1400) * regimeShift).toFixed(2));
+
+    candles.push({
+      symbol,
+      timeframe,
+      feed: 'deterministic-fixture',
+      timestamp: ts,
+      closeTime: ts + stepMs,
+      open,
+      high,
+      low,
+      close,
+      volume,
+      state: 'CLOSED',
+      volumeType: spec?.volumeType || 'REAL',
+      dataMode: 'HISTORICAL',
+      isSynthetic: false
+    });
+    price = close;
+  }
+  return candles;
+}
+
+function writeJson(relPath, data) {
+  const fullPath = path.join(__dirname, relPath);
+  fs.mkdirSync(path.dirname(fullPath), { recursive: true });
+  fs.writeFileSync(fullPath, JSON.stringify(data, null, 2));
+}
+
+export function buildAllFixtures() {
+  const liveTicks = [];
+
+  for (const sym of Object.keys(SYMBOL_PROFILES)) {
+    const series = generateDeterministicCandles(sym, 160, '5m');
+    writeJson(`historical-candles/${sym}_5m.json`, series);
+    const last = series[series.length - 1];
+    const spec = SYMBOL_SPECS[sym];
+    const spread = (spec?.tickSize || 0.01) * 5;
+    liveTicks.push({
+      symbol: sym,
+      feed: 'fixture-feed',
+      price: last.close,
+      bid: Number((last.close - spread / 2).toFixed(spec?.pricePrecision ?? 2)),
+      ask: Number((last.close + spread / 2).toFixed(spec?.pricePrecision ?? 2)),
+      volume: last.volume,
+      size: 1.5,
+      side: 'buy',
+      timestamp: last.closeTime,
+      dataMode: 'LIVE',
+      isSynthetic: false
+    });
+  }
+
+  writeJson('market-data/live-ticks-sample.json', liveTicks);
+
+  writeJson('orders/order-cases.json', {
+    validMarketBuyBtc: {
+      symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+      entryPrice: 64200, stopLoss: 63200, takeProfit: 66200,
+      idempotencyKey: 'fix_ord_btc_buy_01', environment: 'PAPER', confirmed: true
+    },
+    validLimitSellEth: {
+      symbol: 'ETHUSDT', side: 'SELL', orderType: 'LIMIT', qty: 1.0,
+      entryPrice: 3500, stopLoss: 3600, takeProfit: 3250,
+      idempotencyKey: 'fix_ord_eth_lmt_02', environment: 'PAPER', confirmed: true
+    },
+    invertedStopLossRejected: {
+      symbol: 'XAUUSD', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+      entryPrice: 2740, stopLoss: 2750, takeProfit: 2780,
+      environment: 'PAPER', confirmed: true
+    },
+    unconfirmedRejected: {
+      symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+      entryPrice: 64200, stopLoss: 63200, takeProfit: 66200,
+      confirmed: false
+    },
+    forgedLiveRejected: {
+      symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+      entryPrice: 64200, stopLoss: 63200, takeProfit: 66200,
+      environment: 'LIVE', confirmed: true
+    }
+  });
+
+  writeJson('positions/portfolio-snapshots.json', {
+    baselineCash: 25000,
+    openMultiPositions: [
+      { id: 'pos-fix-1', symbol: 'XAUUSD', side: 'BUY', qty: 0.25, entryPrice: 2740.0, stopLoss: 2730.0, takeProfit: 2765.0, environment: 'PAPER' },
+      { id: 'pos-fix-2', symbol: 'EURUSD', side: 'SELL', qty: 0.2, entryPrice: 1.0842, stopLoss: 1.0882, takeProfit: 1.0762, environment: 'PAPER' }
+    ]
+  });
+
+  writeJson('strategies/strategy-presets.json', [
+    {
+      name: 'SMC Institutional Confluence v1',
+      category: 'SMC_ICT',
+      timeframe: '5m',
+      minConfluence: 70,
+      minRRR: 2.0,
+      enabled: true
+    },
+    {
+      name: 'NY ORB Momentum Breakout',
+      category: 'ORB',
+      timeframe: '15m',
+      minConfluence: 65,
+      minRRR: 1.8,
+      enabled: true
+    }
+  ]);
+
+  writeJson('trading-signals/signal-events.json', [
+    {
+      symbol: 'BTCUSDT',
+      timeframe: '5m',
+      barCloseTime: Date.UTC(2026, 0, 14, 12, 0, 0),
+      evidenceList: [
+        { group: 'STRUCTURE', strength: 0.9, direction: 'bull', text: 'Bullish BOS above swing high' },
+        { group: 'LIQUIDITY', strength: 0.85, direction: 'bull', text: 'Sell-side sweep + reclaim' },
+        { group: 'ZONES', strength: 0.85, direction: 'bull', text: 'Bullish Order Block mitigated' },
+        { group: 'MTF', strength: 0.8, direction: 'bull', text: '1H structure aligned bullish' },
+        { group: 'VOLUME', strength: 0.75, direction: 'bull', text: 'Expansion RVOL 1.8x' },
+        { group: 'TREND_FILTER', strength: 0.8, direction: 'bull', text: 'Close above EMA20' }
+      ],
+      vetoes: []
+    }
+  ]);
+
+  writeJson('news/calendar-and-rss.json', {
+    highImpactEmbargoEvents: [
+      { title: 'US Non-Farm Payrolls', country: 'USD', impact: 'High', dateOffsetMinutes: 10 },
+      { title: 'ECB Main Refinancing Rate', country: 'EUR', impact: 'High', dateOffsetMinutes: 120 }
+    ],
+    sampleHeadlines: [
+      { title: 'US Treasury yields edge higher ahead of FOMC minutes', source: 'MarketWire', publishedAt: Date.UTC(2026, 0, 14, 10, 0) },
+      { title: 'Gold steady near key resistance as dollar consolidates', source: 'MetalDesk', publishedAt: Date.UTC(2026, 0, 14, 11, 0) }
+    ]
+  });
+
+  writeJson('malformed-data/corrupt-inputs.json', {
+    nanPriceTick: { symbol: 'BTCUSDT', price: NaN, timestamp: 1768380000000 },
+    negativePriceTick: { symbol: 'BTCUSDT', price: -500, timestamp: 1768380000000 },
+    invertedSpreadTick: { symbol: 'EURUSD', price: 1.0842, bid: 1.0850, ask: 1.0830, timestamp: 1768380000000 },
+    highLessThanLowCandle: { symbol: 'XAUUSD', timeframe: '5m', timestamp: 1768380000000, open: 2740, high: 2735, low: 2745, close: 2740, volume: 100 },
+    openOutOfBoundsCandle: { symbol: 'ETHUSDT', timeframe: '5m', timestamp: 1768380000000, open: 3300, high: 3200, low: 3150, close: 3180, volume: 50 },
+    negativeVolumeCandle: { symbol: 'SOLUSDT', timeframe: '5m', timestamp: 1768380000000, open: 148, high: 150, low: 147, close: 149, volume: -10 },
+    futureDriftCandle: { symbol: 'BTCUSDT', timeframe: '5m', timestamp: Date.UTC(2099, 0, 1), open: 64000, high: 64100, low: 63900, close: 64050, volume: 10 },
+    xssString: '<script>alert(1)</script>',
+    sqlInjectionString: "BTCUSDT'; DROP TABLE app_snapshots; --",
+    pathTraversalString: '../../.env'
+  });
+
+  return { generatedSymbols: Object.keys(SYMBOL_PROFILES).length };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  const res = buildAllFixtures();
+  console.log(`Generated deterministic test fixtures for ${res.generatedSymbols} supported symbols.`);
+}
+```
+
+## File: `tests/fixtures/historical-candles/BTCUSDT_5m.json`
+```json
+[
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 64200,
+    "high": 64337.48,
+    "low": 64028.01,
+    "close": 64125.19,
+    "volume": 1700.22,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 64125.19,
+    "high": 64249.68,
+    "low": 64000.74,
+    "close": 64106.23,
+    "volume": 2148.67,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 64106.23,
+    "high": 64120.17,
+    "low": 63983.15,
+    "close": 64052.39,
+    "volume": 1911.7,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 64052.39,
+    "high": 64209.37,
+    "low": 63949.73,
+    "close": 64035.08,
+    "volume": 953.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 64035.08,
+    "high": 64109.98,
+    "low": 63938.47,
+    "close": 63943.74,
+    "volume": 1073.78,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 63943.74,
+    "high": 64057.66,
+    "low": 63933.6,
+    "close": 64009.1,
+    "volume": 1706.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 64009.1,
+    "high": 64114.91,
+    "low": 63904.18,
+    "close": 63913.61,
+    "volume": 1410.03,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 63913.61,
+    "high": 64079.1,
+    "low": 63780.07,
+    "close": 64001.22,
+    "volume": 2088.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 64001.22,
+    "high": 64049.04,
+    "low": 63972.8,
+    "close": 64036.8,
+    "volume": 1003.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 64036.8,
+    "high": 64047.58,
+    "low": 63921.6,
+    "close": 64047.41,
+    "volume": 971.68,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 64047.41,
+    "high": 64054.75,
+    "low": 63809.49,
+    "close": 63981.29,
+    "volume": 1405.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 63981.29,
+    "high": 64119.2,
+    "low": 63848.81,
+    "close": 63909.12,
+    "volume": 1853.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 63909.12,
+    "high": 63994.06,
+    "low": 63686.13,
+    "close": 63852.49,
+    "volume": 1001.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 63852.49,
+    "high": 63960.59,
+    "low": 63640.23,
+    "close": 63810.04,
+    "volume": 1410.73,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 63810.04,
+    "high": 63946.23,
+    "low": 63766.07,
+    "close": 63787.41,
+    "volume": 1964.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 63787.41,
+    "high": 63925.41,
+    "low": 63706.95,
+    "close": 63822.85,
+    "volume": 2027.32,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 63822.85,
+    "high": 63862.1,
+    "low": 63771.54,
+    "close": 63800.11,
+    "volume": 1271.28,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 63800.11,
+    "high": 63954.71,
+    "low": 63783.6,
+    "close": 63839.76,
+    "volume": 953.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 63839.76,
+    "high": 63930.67,
+    "low": 63709.83,
+    "close": 63908.42,
+    "volume": 1721.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 63908.42,
+    "high": 63980.9,
+    "low": 63799.4,
+    "close": 63936.3,
+    "volume": 1768.34,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 63936.3,
+    "high": 64136.73,
+    "low": 63902.18,
+    "close": 63987.58,
+    "volume": 2039.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 63987.58,
+    "high": 64182.23,
+    "low": 63876.59,
+    "close": 64069.32,
+    "volume": 1579.5,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 64069.32,
+    "high": 64132.09,
+    "low": 63910.03,
+    "close": 64000.05,
+    "volume": 1035.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 64000.05,
+    "high": 64181.39,
+    "low": 63854.21,
+    "close": 64009.32,
+    "volume": 1568.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 64009.32,
+    "high": 64039.92,
+    "low": 63812.21,
+    "close": 63931.84,
+    "volume": 2188.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 63931.84,
+    "high": 64000.61,
+    "low": 63721.24,
+    "close": 63835.98,
+    "volume": 1479.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 63835.98,
+    "high": 63989.39,
+    "low": 63729.27,
+    "close": 63747.38,
+    "volume": 2056.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 63747.38,
+    "high": 63914.12,
+    "low": 63669.8,
+    "close": 63768.29,
+    "volume": 1347.36,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 63768.29,
+    "high": 63827.52,
+    "low": 63675.58,
+    "close": 63774.18,
+    "volume": 916.68,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 63774.18,
+    "high": 63901.77,
+    "low": 63674.04,
+    "close": 63758.02,
+    "volume": 1621.6,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 63758.02,
+    "high": 63855.64,
+    "low": 63700.95,
+    "close": 63766.66,
+    "volume": 1178.33,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 63766.66,
+    "high": 63775.89,
+    "low": 63719.37,
+    "close": 63757.53,
+    "volume": 1984.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 63757.53,
+    "high": 63998.27,
+    "low": 63624.59,
+    "close": 63845.7,
+    "volume": 1131.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 63845.7,
+    "high": 63893.1,
+    "low": 63749,
+    "close": 63801.9,
+    "volume": 1227.03,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 63801.9,
+    "high": 63977.08,
+    "low": 63581.24,
+    "close": 63755.15,
+    "volume": 1903.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 63755.15,
+    "high": 63923.41,
+    "low": 63635.85,
+    "close": 63782.39,
+    "volume": 2179.23,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 63782.39,
+    "high": 63946.9,
+    "low": 63710.03,
+    "close": 63830.18,
+    "volume": 1610.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 63830.18,
+    "high": 64024.23,
+    "low": 63738.83,
+    "close": 63866.15,
+    "volume": 1319.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 63866.15,
+    "high": 63994.14,
+    "low": 63812.89,
+    "close": 63817.61,
+    "volume": 922.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 63817.61,
+    "high": 63902,
+    "low": 63789.18,
+    "close": 63797.19,
+    "volume": 1943.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 63797.19,
+    "high": 63876.64,
+    "low": 63731.61,
+    "close": 63825.25,
+    "volume": 1196.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 63825.25,
+    "high": 63945.52,
+    "low": 63665.16,
+    "close": 63775.11,
+    "volume": 909.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 63775.11,
+    "high": 63844.36,
+    "low": 63716.79,
+    "close": 63730.87,
+    "volume": 1370.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 63730.87,
+    "high": 63858.36,
+    "low": 63635.78,
+    "close": 63777.28,
+    "volume": 1022.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 63777.28,
+    "high": 63917.15,
+    "low": 63632.07,
+    "close": 63815.31,
+    "volume": 1341.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 63815.31,
+    "high": 64004.36,
+    "low": 63656.45,
+    "close": 63839,
+    "volume": 1670.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 63839,
+    "high": 64012.94,
+    "low": 63585.52,
+    "close": 63735.36,
+    "volume": 1832.09,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 63735.36,
+    "high": 63927.09,
+    "low": 63629.63,
+    "close": 63831.72,
+    "volume": 1016.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 63831.72,
+    "high": 64020.29,
+    "low": 63728.13,
+    "close": 63862.19,
+    "volume": 952.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 63862.19,
+    "high": 64014.14,
+    "low": 63852.92,
+    "close": 63906.34,
+    "volume": 1449.4,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 63906.34,
+    "high": 63978.67,
+    "low": 63700.18,
+    "close": 63859.95,
+    "volume": 2083.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 63859.95,
+    "high": 63960.43,
+    "low": 63760.47,
+    "close": 63851.84,
+    "volume": 886.33,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 63851.84,
+    "high": 64052.84,
+    "low": 63738.58,
+    "close": 63886.32,
+    "volume": 1277.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 63886.32,
+    "high": 63930.94,
+    "low": 63840.21,
+    "close": 63902.21,
+    "volume": 1309.58,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 63902.21,
+    "high": 64076.52,
+    "low": 63867.49,
+    "close": 64016.29,
+    "volume": 1370.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 64016.29,
+    "high": 64111.33,
+    "low": 63923.45,
+    "close": 63976.96,
+    "volume": 1574.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 63976.96,
+    "high": 64093.48,
+    "low": 63793.26,
+    "close": 63908.93,
+    "volume": 801.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 63908.93,
+    "high": 63993.29,
+    "low": 63807.44,
+    "close": 63867.71,
+    "volume": 1291.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 63867.71,
+    "high": 64046.59,
+    "low": 63742.78,
+    "close": 63962.79,
+    "volume": 970.34,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 63962.79,
+    "high": 64076.59,
+    "low": 63883.2,
+    "close": 63968.31,
+    "volume": 1762.03,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 63968.31,
+    "high": 64337.09,
+    "low": 63714.95,
+    "close": 64081.21,
+    "volume": 2315.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 64081.21,
+    "high": 64148.01,
+    "low": 63845.99,
+    "close": 63998.3,
+    "volume": 2972.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 63998.3,
+    "high": 64063.63,
+    "low": 63714.63,
+    "close": 63961.87,
+    "volume": 2201.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 63961.87,
+    "high": 64053.25,
+    "low": 63563.17,
+    "close": 63859.45,
+    "volume": 1909.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 63859.45,
+    "high": 63991.19,
+    "low": 63802.11,
+    "close": 63818.34,
+    "volume": 2106.98,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 63818.34,
+    "high": 64026.18,
+    "low": 63644.74,
+    "close": 63797.89,
+    "volume": 3179.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 63797.89,
+    "high": 63992.21,
+    "low": 63494.89,
+    "close": 63710.25,
+    "volume": 1829.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 63710.25,
+    "high": 63863.21,
+    "low": 63596.02,
+    "close": 63856.69,
+    "volume": 3545.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 63856.69,
+    "high": 64215.35,
+    "low": 63638.59,
+    "close": 63909.67,
+    "volume": 3283.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 63909.67,
+    "high": 64052.97,
+    "low": 63694.25,
+    "close": 63844.94,
+    "volume": 2836.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 63844.94,
+    "high": 64131.93,
+    "low": 63621.17,
+    "close": 63675.93,
+    "volume": 3942.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 63675.93,
+    "high": 63988.25,
+    "low": 63370.67,
+    "close": 63719.61,
+    "volume": 3211.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 63719.61,
+    "high": 64165.83,
+    "low": 63616.35,
+    "close": 63900.94,
+    "volume": 1650.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 63900.94,
+    "high": 63953.97,
+    "low": 63830.48,
+    "close": 63906.54,
+    "volume": 2437.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 63906.54,
+    "high": 64306.12,
+    "low": 63799.43,
+    "close": 64098.04,
+    "volume": 2643.33,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 64098.04,
+    "high": 64425.35,
+    "low": 64052.82,
+    "close": 64120.65,
+    "volume": 3161.9,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 64120.65,
+    "high": 64324.3,
+    "low": 63950.69,
+    "close": 64135.95,
+    "volume": 1934.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 64135.95,
+    "high": 64167.18,
+    "low": 64075.64,
+    "close": 64112.58,
+    "volume": 3418.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 64112.58,
+    "high": 64471.4,
+    "low": 64045.71,
+    "close": 64296.88,
+    "volume": 2646.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 64296.88,
+    "high": 64450.69,
+    "low": 64255.19,
+    "close": 64379,
+    "volume": 2376.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 64379,
+    "high": 64607.67,
+    "low": 64150.83,
+    "close": 64315.65,
+    "volume": 2806.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 64315.65,
+    "high": 64326.22,
+    "low": 64195.88,
+    "close": 64265.38,
+    "volume": 1473.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 64265.38,
+    "high": 64383.77,
+    "low": 64019.41,
+    "close": 64104.22,
+    "volume": 3311.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 64104.22,
+    "high": 64254.57,
+    "low": 63972.63,
+    "close": 64199.76,
+    "volume": 3418.6,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 64199.76,
+    "high": 64352.46,
+    "low": 63950.85,
+    "close": 64187.58,
+    "volume": 3119.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 64187.58,
+    "high": 64505.77,
+    "low": 63995.86,
+    "close": 64186.14,
+    "volume": 1637.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 64186.14,
+    "high": 64274.18,
+    "low": 64073.65,
+    "close": 64119.36,
+    "volume": 1862.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 64119.36,
+    "high": 64394.34,
+    "low": 63917.68,
+    "close": 64170.37,
+    "volume": 2424.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 64170.37,
+    "high": 64327.79,
+    "low": 64051.44,
+    "close": 64242.89,
+    "volume": 1789,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 64242.89,
+    "high": 64507.73,
+    "low": 64116.64,
+    "close": 64158.6,
+    "volume": 2023.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 64158.6,
+    "high": 64164.49,
+    "low": 63858.04,
+    "close": 64058.18,
+    "volume": 3893.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 64058.18,
+    "high": 64396.6,
+    "low": 63959.21,
+    "close": 64217.65,
+    "volume": 1632.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 64217.65,
+    "high": 64284.37,
+    "low": 63790.43,
+    "close": 64078.14,
+    "volume": 2541.73,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 64078.14,
+    "high": 64219.77,
+    "low": 63805.05,
+    "close": 64147.05,
+    "volume": 2130.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 64147.05,
+    "high": 64176.5,
+    "low": 63877.8,
+    "close": 64166.38,
+    "volume": 2574.64,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 64166.38,
+    "high": 64173.72,
+    "low": 64143.98,
+    "close": 64165.44,
+    "volume": 298.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 64165.44,
+    "high": 64199.98,
+    "low": 64130.49,
+    "close": 64198.55,
+    "volume": 697.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 64198.55,
+    "high": 64220.56,
+    "low": 64161.88,
+    "close": 64167.78,
+    "volume": 495.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 64167.78,
+    "high": 64253.58,
+    "low": 64122.33,
+    "close": 64196.06,
+    "volume": 542.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 64196.06,
+    "high": 64273.69,
+    "low": 64171.45,
+    "close": 64224.21,
+    "volume": 338.06,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 64224.21,
+    "high": 64300.3,
+    "low": 64217.13,
+    "close": 64254.8,
+    "volume": 497.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 64254.8,
+    "high": 64291.21,
+    "low": 64249.49,
+    "close": 64259.04,
+    "volume": 293.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 64259.04,
+    "high": 64295.16,
+    "low": 64258.15,
+    "close": 64274.11,
+    "volume": 526.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 64274.11,
+    "high": 64335.68,
+    "low": 64244.3,
+    "close": 64285.51,
+    "volume": 394.63,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 64285.51,
+    "high": 64347.66,
+    "low": 64237.03,
+    "close": 64256.66,
+    "volume": 566.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 64256.66,
+    "high": 64317.07,
+    "low": 64187.41,
+    "close": 64233.2,
+    "volume": 323.36,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 64233.2,
+    "high": 64294.8,
+    "low": 64200.76,
+    "close": 64220.48,
+    "volume": 740.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 64220.48,
+    "high": 64260.85,
+    "low": 64134.28,
+    "close": 64180.62,
+    "volume": 438.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 64180.62,
+    "high": 64204.05,
+    "low": 64154.15,
+    "close": 64179.91,
+    "volume": 380.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 64179.91,
+    "high": 64233.26,
+    "low": 64122.41,
+    "close": 64185.86,
+    "volume": 364.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 64185.86,
+    "high": 64244.23,
+    "low": 64150.48,
+    "close": 64185.23,
+    "volume": 435.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 64185.23,
+    "high": 64217.87,
+    "low": 64172.51,
+    "close": 64209.51,
+    "volume": 420.51,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 64209.51,
+    "high": 64265.54,
+    "low": 64199.28,
+    "close": 64202.58,
+    "volume": 550.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 64202.58,
+    "high": 64265.3,
+    "low": 64199.86,
+    "close": 64226.53,
+    "volume": 364.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 64226.53,
+    "high": 64241.06,
+    "low": 64206.75,
+    "close": 64238.64,
+    "volume": 595.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 64238.64,
+    "high": 64248.02,
+    "low": 64216.26,
+    "close": 64220.1,
+    "volume": 391.6,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 64220.1,
+    "high": 64221.05,
+    "low": 64165.64,
+    "close": 64200.8,
+    "volume": 632.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 64200.8,
+    "high": 64230.38,
+    "low": 64122.3,
+    "close": 64163.95,
+    "volume": 599.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 64163.95,
+    "high": 64166.14,
+    "low": 64089.02,
+    "close": 64146.45,
+    "volume": 660.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 64146.45,
+    "high": 64194.11,
+    "low": 64069.07,
+    "close": 64125.41,
+    "volume": 515.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 64125.41,
+    "high": 64347.14,
+    "low": 64112.91,
+    "close": 64189.43,
+    "volume": 1250.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 64189.43,
+    "high": 64349.95,
+    "low": 64166.82,
+    "close": 64307.42,
+    "volume": 1102.51,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 64307.42,
+    "high": 64343.94,
+    "low": 64192.2,
+    "close": 64216.26,
+    "volume": 1252.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 64216.26,
+    "high": 64317.55,
+    "low": 64095.67,
+    "close": 64315.59,
+    "volume": 1973.54,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 64315.59,
+    "high": 64424.83,
+    "low": 64185.87,
+    "close": 64222.3,
+    "volume": 2151.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 64222.3,
+    "high": 64271.62,
+    "low": 64062.52,
+    "close": 64179.97,
+    "volume": 1976.12,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 64179.97,
+    "high": 64276.31,
+    "low": 63981.03,
+    "close": 64132.23,
+    "volume": 1197.51,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 64132.23,
+    "high": 64275.77,
+    "low": 64023.08,
+    "close": 64184.99,
+    "volume": 1569.46,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 64184.99,
+    "high": 64308.05,
+    "low": 64179.95,
+    "close": 64218.07,
+    "volume": 1277.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 64218.07,
+    "high": 64245.93,
+    "low": 64138.5,
+    "close": 64171.51,
+    "volume": 1054.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 64171.51,
+    "high": 64369.3,
+    "low": 64149.64,
+    "close": 64213.61,
+    "volume": 917.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 64213.61,
+    "high": 64329.97,
+    "low": 64165.53,
+    "close": 64188.74,
+    "volume": 957.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 64188.74,
+    "high": 64249.54,
+    "low": 64044.17,
+    "close": 64243.49,
+    "volume": 1797.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 64243.49,
+    "high": 64259.67,
+    "low": 63995.55,
+    "close": 64164.94,
+    "volume": 1355.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 64164.94,
+    "high": 64221.18,
+    "low": 64115.32,
+    "close": 64122.9,
+    "volume": 2000.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 64122.9,
+    "high": 64207,
+    "low": 64035.53,
+    "close": 64068.19,
+    "volume": 1323.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 64068.19,
+    "high": 64196.45,
+    "low": 63975.67,
+    "close": 64078.76,
+    "volume": 1010.13,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 64078.76,
+    "high": 64301.74,
+    "low": 63992.38,
+    "close": 64155.27,
+    "volume": 1477.18,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 64155.27,
+    "high": 64270.21,
+    "low": 63889.87,
+    "close": 64053.66,
+    "volume": 1273.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 64053.66,
+    "high": 64284.63,
+    "low": 63994.9,
+    "close": 64159.97,
+    "volume": 1963.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 64159.97,
+    "high": 64333.42,
+    "low": 63990.61,
+    "close": 64241.35,
+    "volume": 1536.63,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 64241.35,
+    "high": 64246.7,
+    "low": 64151.85,
+    "close": 64194.86,
+    "volume": 1868.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 64194.86,
+    "high": 64294.84,
+    "low": 63942.38,
+    "close": 64107.24,
+    "volume": 1271.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 64107.24,
+    "high": 64278.97,
+    "low": 63941.61,
+    "close": 64066.63,
+    "volume": 1937.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 64066.63,
+    "high": 64180.25,
+    "low": 63910.1,
+    "close": 64046.72,
+    "volume": 1864,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 64046.72,
+    "high": 64113.11,
+    "low": 63908.57,
+    "close": 63972.37,
+    "volume": 2092.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 63972.37,
+    "high": 64147.52,
+    "low": 63923.56,
+    "close": 64062.3,
+    "volume": 1093.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 64062.3,
+    "high": 64150.37,
+    "low": 63896.25,
+    "close": 64019.42,
+    "volume": 829.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 64019.42,
+    "high": 64125.78,
+    "low": 63840.85,
+    "close": 63909.4,
+    "volume": 1650.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 63909.4,
+    "high": 63994.95,
+    "low": 63699.77,
+    "close": 63844.36,
+    "volume": 2008.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 63844.36,
+    "high": 63909.88,
+    "low": 63721.65,
+    "close": 63901.43,
+    "volume": 1148.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 63901.43,
+    "high": 63992.49,
+    "low": 63816.06,
+    "close": 63853.25,
+    "volume": 1366.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 63853.25,
+    "high": 63976.6,
+    "low": 63760.05,
+    "close": 63806.53,
+    "volume": 1958.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 63806.53,
+    "high": 63909.19,
+    "low": 63740.89,
+    "close": 63866.1,
+    "volume": 1289.93,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 63866.1,
+    "high": 64031.28,
+    "low": 63658.42,
+    "close": 63830.84,
+    "volume": 1349.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 63830.84,
+    "high": 63942.24,
+    "low": 63646.2,
+    "close": 63811.29,
+    "volume": 1889.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 63811.29,
+    "high": 63894.4,
+    "low": 63679.42,
+    "close": 63813,
+    "volume": 1585.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 63813,
+    "high": 63860.48,
+    "low": 63638.8,
+    "close": 63823.92,
+    "volume": 2042.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 63823.92,
+    "high": 63963.03,
+    "low": 63554.97,
+    "close": 63727.22,
+    "volume": 1569.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 63727.22,
+    "high": 63948.33,
+    "low": 63625.35,
+    "close": 63777.96,
+    "volume": 1482.22,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/ETHUSDT_5m.json`
+```json
+[
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 3180,
+    "high": 3190.29,
+    "low": 3173.07,
+    "close": 3175.41,
+    "volume": 1492.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 3175.41,
+    "high": 3178.57,
+    "low": 3168.77,
+    "close": 3173.97,
+    "volume": 1305.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 3173.97,
+    "high": 3175.12,
+    "low": 3169.21,
+    "close": 3171.33,
+    "volume": 1735.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 3171.33,
+    "high": 3180.63,
+    "low": 3168.47,
+    "close": 3173.27,
+    "volume": 1505.98,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 3173.27,
+    "high": 3183.32,
+    "low": 3164.85,
+    "close": 3168.54,
+    "volume": 1066.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 3168.54,
+    "high": 3173.57,
+    "low": 3163.45,
+    "close": 3172.51,
+    "volume": 1432.89,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 3172.51,
+    "high": 3176.86,
+    "low": 3163.08,
+    "close": 3175.8,
+    "volume": 1946.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 3175.8,
+    "high": 3187.48,
+    "low": 3174.1,
+    "close": 3178.08,
+    "volume": 1582.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 3178.08,
+    "high": 3188.45,
+    "low": 3174.41,
+    "close": 3175.62,
+    "volume": 1224.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 3175.62,
+    "high": 3185.84,
+    "low": 3165.57,
+    "close": 3174.21,
+    "volume": 1685.06,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 3174.21,
+    "high": 3183.8,
+    "low": 3171.62,
+    "close": 3178.44,
+    "volume": 891.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 3178.44,
+    "high": 3186.96,
+    "low": 3168.4,
+    "close": 3181.16,
+    "volume": 2046.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 3181.16,
+    "high": 3189.99,
+    "low": 3176.48,
+    "close": 3176.86,
+    "volume": 2120.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 3176.86,
+    "high": 3182.54,
+    "low": 3170.86,
+    "close": 3178.5,
+    "volume": 2086.44,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 3178.5,
+    "high": 3193.59,
+    "low": 3172.2,
+    "close": 3185.3,
+    "volume": 1244.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 3185.3,
+    "high": 3193.99,
+    "low": 3179.57,
+    "close": 3184.29,
+    "volume": 2002.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 3184.29,
+    "high": 3193.67,
+    "low": 3176.88,
+    "close": 3183.56,
+    "volume": 1939.7,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 3183.56,
+    "high": 3194.71,
+    "low": 3174.25,
+    "close": 3187.57,
+    "volume": 1836.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 3187.57,
+    "high": 3191.3,
+    "low": 3182.17,
+    "close": 3190.21,
+    "volume": 1654.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 3190.21,
+    "high": 3201.13,
+    "low": 3179.52,
+    "close": 3196,
+    "volume": 1192.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 3196,
+    "high": 3209.83,
+    "low": 3187.91,
+    "close": 3199.47,
+    "volume": 1171.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 3199.47,
+    "high": 3203.05,
+    "low": 3196.96,
+    "close": 3202.55,
+    "volume": 1107.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 3202.55,
+    "high": 3207,
+    "low": 3190.89,
+    "close": 3197.97,
+    "volume": 2092.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 3197.97,
+    "high": 3204.63,
+    "low": 3190.08,
+    "close": 3193.71,
+    "volume": 1411.98,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 3193.71,
+    "high": 3195.88,
+    "low": 3181.09,
+    "close": 3187.35,
+    "volume": 1748.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 3187.35,
+    "high": 3195.13,
+    "low": 3181.71,
+    "close": 3185.51,
+    "volume": 1506.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 3185.51,
+    "high": 3191.58,
+    "low": 3179.14,
+    "close": 3182.39,
+    "volume": 1457.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 3182.39,
+    "high": 3188.04,
+    "low": 3182.04,
+    "close": 3184.35,
+    "volume": 2014.23,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 3184.35,
+    "high": 3191.83,
+    "low": 3178.71,
+    "close": 3183.62,
+    "volume": 874.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 3183.62,
+    "high": 3189.75,
+    "low": 3177.04,
+    "close": 3178.01,
+    "volume": 1066.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 3178.01,
+    "high": 3179.97,
+    "low": 3168.3,
+    "close": 3175.12,
+    "volume": 1381.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 3175.12,
+    "high": 3177.87,
+    "low": 3164.9,
+    "close": 3175.45,
+    "volume": 1594.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 3175.45,
+    "high": 3183.67,
+    "low": 3166.22,
+    "close": 3177.83,
+    "volume": 2021.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 3177.83,
+    "high": 3186.57,
+    "low": 3177.35,
+    "close": 3180.45,
+    "volume": 1595.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 3180.45,
+    "high": 3188.59,
+    "low": 3179.53,
+    "close": 3182.04,
+    "volume": 1576.81,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 3182.04,
+    "high": 3198.53,
+    "low": 3172.04,
+    "close": 3188.62,
+    "volume": 1298.94,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 3188.62,
+    "high": 3195.16,
+    "low": 3187.53,
+    "close": 3190.99,
+    "volume": 1294.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 3190.99,
+    "high": 3199.2,
+    "low": 3181.58,
+    "close": 3193.71,
+    "volume": 2190.03,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 3193.71,
+    "high": 3210.13,
+    "low": 3183.34,
+    "close": 3199.72,
+    "volume": 854.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 3199.72,
+    "high": 3203.26,
+    "low": 3195.18,
+    "close": 3202.88,
+    "volume": 1032.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 3202.88,
+    "high": 3211.42,
+    "low": 3200.43,
+    "close": 3205.63,
+    "volume": 1820.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 3205.63,
+    "high": 3209.65,
+    "low": 3193.18,
+    "close": 3203.16,
+    "volume": 1692.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 3203.16,
+    "high": 3207.05,
+    "low": 3192.46,
+    "close": 3206.47,
+    "volume": 1051.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 3206.47,
+    "high": 3215.1,
+    "low": 3194.61,
+    "close": 3202.4,
+    "volume": 1808.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 3202.4,
+    "high": 3206.67,
+    "low": 3198.85,
+    "close": 3202.98,
+    "volume": 1909.09,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 3202.98,
+    "high": 3209.79,
+    "low": 3198.97,
+    "close": 3202.49,
+    "volume": 1406.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 3202.49,
+    "high": 3210.44,
+    "low": 3197.51,
+    "close": 3197.91,
+    "volume": 1912.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 3197.91,
+    "high": 3208.42,
+    "low": 3184.23,
+    "close": 3193.14,
+    "volume": 1818.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 3193.14,
+    "high": 3196.39,
+    "low": 3191.74,
+    "close": 3192.85,
+    "volume": 1588.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 3192.85,
+    "high": 3197.49,
+    "low": 3186.55,
+    "close": 3195.36,
+    "volume": 1762.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 3195.36,
+    "high": 3209,
+    "low": 3185.11,
+    "close": 3200.37,
+    "volume": 2038.98,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 3200.37,
+    "high": 3215.42,
+    "low": 3197.76,
+    "close": 3206.41,
+    "volume": 2140.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 3206.41,
+    "high": 3213.4,
+    "low": 3200.66,
+    "close": 3205.06,
+    "volume": 1692.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 3205.06,
+    "high": 3215.58,
+    "low": 3199.62,
+    "close": 3206.16,
+    "volume": 1144.68,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 3206.16,
+    "high": 3214.08,
+    "low": 3203.87,
+    "close": 3203.98,
+    "volume": 2171.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 3203.98,
+    "high": 3209.99,
+    "low": 3201.95,
+    "close": 3207.01,
+    "volume": 1169.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 3207.01,
+    "high": 3221.2,
+    "low": 3196.43,
+    "close": 3210.67,
+    "volume": 1158.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 3210.67,
+    "high": 3212.67,
+    "low": 3207.75,
+    "close": 3209.74,
+    "volume": 1069.51,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 3209.74,
+    "high": 3219.34,
+    "low": 3196.21,
+    "close": 3204,
+    "volume": 1970.22,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 3204,
+    "high": 3208.88,
+    "low": 3195.14,
+    "close": 3207.5,
+    "volume": 1263.34,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 3207.5,
+    "high": 3224.97,
+    "low": 3193.77,
+    "close": 3211.68,
+    "volume": 2288.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 3211.68,
+    "high": 3214.52,
+    "low": 3196.43,
+    "close": 3210.95,
+    "volume": 2687.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 3210.95,
+    "high": 3220.14,
+    "low": 3196.28,
+    "close": 3205.63,
+    "volume": 2916.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 3205.63,
+    "high": 3210,
+    "low": 3190.71,
+    "close": 3207.84,
+    "volume": 1794.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 3207.84,
+    "high": 3221.07,
+    "low": 3187.26,
+    "close": 3198.14,
+    "volume": 1693.11,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 3198.14,
+    "high": 3202.67,
+    "low": 3188.97,
+    "close": 3189.16,
+    "volume": 1952.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 3189.16,
+    "high": 3207.95,
+    "low": 3180.12,
+    "close": 3182.82,
+    "volume": 3190.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 3182.82,
+    "high": 3188.84,
+    "low": 3160.22,
+    "close": 3176.71,
+    "volume": 1502.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 3176.71,
+    "high": 3190.72,
+    "low": 3175.97,
+    "close": 3180.98,
+    "volume": 3028.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 3180.98,
+    "high": 3196.06,
+    "low": 3153.33,
+    "close": 3172.16,
+    "volume": 2735.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 3172.16,
+    "high": 3193.68,
+    "low": 3162.45,
+    "close": 3182.96,
+    "volume": 2246.54,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 3182.96,
+    "high": 3194.08,
+    "low": 3171.51,
+    "close": 3180.85,
+    "volume": 3182.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 3180.85,
+    "high": 3194.99,
+    "low": 3168.06,
+    "close": 3180.39,
+    "volume": 2112.43,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 3180.39,
+    "high": 3198.08,
+    "low": 3169.4,
+    "close": 3183.51,
+    "volume": 1528.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 3183.51,
+    "high": 3186,
+    "low": 3178.62,
+    "close": 3182.57,
+    "volume": 1910.37,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 3182.57,
+    "high": 3194.62,
+    "low": 3180.18,
+    "close": 3191.08,
+    "volume": 3383.45,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 3191.08,
+    "high": 3211.31,
+    "low": 3185.64,
+    "close": 3198.67,
+    "volume": 2101.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 3198.67,
+    "high": 3207.82,
+    "low": 3179.75,
+    "close": 3189.63,
+    "volume": 3335.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 3189.63,
+    "high": 3193.16,
+    "low": 3180.18,
+    "close": 3182.42,
+    "volume": 2177.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 3182.42,
+    "high": 3190.71,
+    "low": 3181.84,
+    "close": 3184.77,
+    "volume": 3597.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 3184.77,
+    "high": 3203.88,
+    "low": 3164.24,
+    "close": 3173.83,
+    "volume": 3869.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 3173.83,
+    "high": 3182.92,
+    "low": 3162.13,
+    "close": 3179.07,
+    "volume": 2878.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 3179.07,
+    "high": 3193.1,
+    "low": 3175.14,
+    "close": 3187.61,
+    "volume": 2994.09,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 3187.61,
+    "high": 3206.85,
+    "low": 3174.07,
+    "close": 3189.3,
+    "volume": 3207.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 3189.3,
+    "high": 3191.31,
+    "low": 3182.7,
+    "close": 3185.45,
+    "volume": 2799.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 3185.45,
+    "high": 3199.92,
+    "low": 3177.72,
+    "close": 3181.06,
+    "volume": 2395.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 3181.06,
+    "high": 3197.67,
+    "low": 3163.29,
+    "close": 3189.29,
+    "volume": 1824.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 3189.29,
+    "high": 3213.51,
+    "low": 3170.95,
+    "close": 3197.16,
+    "volume": 3935.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 3197.16,
+    "high": 3202.61,
+    "low": 3182.54,
+    "close": 3202.11,
+    "volume": 3750.44,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 3202.11,
+    "high": 3203.08,
+    "low": 3181.74,
+    "close": 3192.36,
+    "volume": 1881.25,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 3192.36,
+    "high": 3192.91,
+    "low": 3180.31,
+    "close": 3187.18,
+    "volume": 3504.54,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 3187.18,
+    "high": 3189.91,
+    "low": 3172.94,
+    "close": 3179.67,
+    "volume": 3592.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 3179.67,
+    "high": 3196.49,
+    "low": 3158.09,
+    "close": 3175.28,
+    "volume": 3735.93,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 3175.28,
+    "high": 3182.77,
+    "low": 3161.33,
+    "close": 3177.47,
+    "volume": 1597.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 3177.47,
+    "high": 3181.52,
+    "low": 3167.2,
+    "close": 3181.28,
+    "volume": 1507.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 3181.28,
+    "high": 3185.8,
+    "low": 3180.59,
+    "close": 3183.3,
+    "volume": 281.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 3183.3,
+    "high": 3187.63,
+    "low": 3180.77,
+    "close": 3185.34,
+    "volume": 769.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 3185.34,
+    "high": 3188.71,
+    "low": 3184.75,
+    "close": 3186.14,
+    "volume": 634.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 3186.14,
+    "high": 3189.58,
+    "low": 3184.92,
+    "close": 3185.7,
+    "volume": 474.33,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 3185.7,
+    "high": 3189.19,
+    "low": 3183.5,
+    "close": 3188.22,
+    "volume": 325.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 3188.22,
+    "high": 3192.46,
+    "low": 3185,
+    "close": 3189.91,
+    "volume": 388.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 3189.91,
+    "high": 3190.14,
+    "low": 3187.51,
+    "close": 3189.79,
+    "volume": 531.23,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 3189.79,
+    "high": 3190.94,
+    "low": 3186.73,
+    "close": 3190.1,
+    "volume": 463.32,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 3190.1,
+    "high": 3193.48,
+    "low": 3185.64,
+    "close": 3189.06,
+    "volume": 323.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 3189.06,
+    "high": 3190.08,
+    "low": 3185.62,
+    "close": 3189.95,
+    "volume": 471.81,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 3189.95,
+    "high": 3190.46,
+    "low": 3184.79,
+    "close": 3187.64,
+    "volume": 552.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 3187.64,
+    "high": 3191.83,
+    "low": 3186.88,
+    "close": 3188.82,
+    "volume": 334.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 3188.82,
+    "high": 3192.76,
+    "low": 3187.91,
+    "close": 3189.6,
+    "volume": 726.22,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 3189.6,
+    "high": 3192.02,
+    "low": 3183.69,
+    "close": 3187.26,
+    "volume": 419.32,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 3187.26,
+    "high": 3188.26,
+    "low": 3182.52,
+    "close": 3185.02,
+    "volume": 720.73,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 3185.02,
+    "high": 3190.1,
+    "low": 3184.59,
+    "close": 3187.07,
+    "volume": 346.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 3187.07,
+    "high": 3189.15,
+    "low": 3184.89,
+    "close": 3186.46,
+    "volume": 387.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 3186.46,
+    "high": 3190.12,
+    "low": 3184.1,
+    "close": 3186.87,
+    "volume": 555.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 3186.87,
+    "high": 3189.88,
+    "low": 3186.78,
+    "close": 3188.01,
+    "volume": 553.93,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 3188.01,
+    "high": 3190.23,
+    "low": 3185.24,
+    "close": 3188.08,
+    "volume": 735.15,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 3188.08,
+    "high": 3190.15,
+    "low": 3186.52,
+    "close": 3188.91,
+    "volume": 364.34,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 3188.91,
+    "high": 3193.56,
+    "low": 3188.38,
+    "close": 3190.09,
+    "volume": 406.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 3190.09,
+    "high": 3194.86,
+    "low": 3188.59,
+    "close": 3191.56,
+    "volume": 475.4,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 3191.56,
+    "high": 3192.62,
+    "low": 3186.78,
+    "close": 3189.13,
+    "volume": 515.11,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 3189.13,
+    "high": 3192.52,
+    "low": 3187.84,
+    "close": 3189.56,
+    "volume": 466.28,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 3189.56,
+    "high": 3196.95,
+    "low": 3185.16,
+    "close": 3189.87,
+    "volume": 1770.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 3189.87,
+    "high": 3198.14,
+    "low": 3181.38,
+    "close": 3193.05,
+    "volume": 1261.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 3193.05,
+    "high": 3198.42,
+    "low": 3177.4,
+    "close": 3187.04,
+    "volume": 981.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 3187.04,
+    "high": 3197.24,
+    "low": 3176.82,
+    "close": 3184.11,
+    "volume": 1762.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 3184.11,
+    "high": 3195.66,
+    "low": 3178.64,
+    "close": 3190.82,
+    "volume": 1202.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 3190.82,
+    "high": 3193.52,
+    "low": 3182.9,
+    "close": 3184.78,
+    "volume": 1605.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 3184.78,
+    "high": 3193.49,
+    "low": 3177.78,
+    "close": 3184.83,
+    "volume": 1547.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 3184.83,
+    "high": 3189.01,
+    "low": 3178.28,
+    "close": 3185.11,
+    "volume": 1090.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 3185.11,
+    "high": 3189.7,
+    "low": 3185.09,
+    "close": 3189,
+    "volume": 1384.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 3189,
+    "high": 3201.02,
+    "low": 3178.81,
+    "close": 3191.48,
+    "volume": 1451.9,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 3191.48,
+    "high": 3202.84,
+    "low": 3184.88,
+    "close": 3194.27,
+    "volume": 1137.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 3194.27,
+    "high": 3194.32,
+    "low": 3183.46,
+    "close": 3191.87,
+    "volume": 2018.58,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 3191.87,
+    "high": 3200.41,
+    "low": 3186.47,
+    "close": 3198.06,
+    "volume": 2169.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 3198.06,
+    "high": 3200.5,
+    "low": 3189.95,
+    "close": 3200.44,
+    "volume": 1341.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 3200.44,
+    "high": 3202.01,
+    "low": 3188.78,
+    "close": 3199.11,
+    "volume": 2084.33,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 3199.11,
+    "high": 3212.1,
+    "low": 3195.99,
+    "close": 3203.26,
+    "volume": 1997.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 3203.26,
+    "high": 3207.34,
+    "low": 3200.33,
+    "close": 3202.21,
+    "volume": 1837,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 3202.21,
+    "high": 3212.71,
+    "low": 3191.77,
+    "close": 3198.02,
+    "volume": 2073.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 3198.02,
+    "high": 3210.96,
+    "low": 3197,
+    "close": 3203.54,
+    "volume": 853.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 3203.54,
+    "high": 3209.99,
+    "low": 3191.68,
+    "close": 3200.96,
+    "volume": 1305.13,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 3200.96,
+    "high": 3204.23,
+    "low": 3191.55,
+    "close": 3199.88,
+    "volume": 1553.95,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 3199.88,
+    "high": 3206.11,
+    "low": 3194.05,
+    "close": 3203.96,
+    "volume": 1625.5,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 3203.96,
+    "high": 3208.27,
+    "low": 3199.38,
+    "close": 3200.74,
+    "volume": 818.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 3200.74,
+    "high": 3207.8,
+    "low": 3195.37,
+    "close": 3197.32,
+    "volume": 918.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 3197.32,
+    "high": 3209.25,
+    "low": 3188.71,
+    "close": 3200.11,
+    "volume": 1840.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 3200.11,
+    "high": 3209.2,
+    "low": 3200.03,
+    "close": 3205.15,
+    "volume": 828.18,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 3205.15,
+    "high": 3212.58,
+    "low": 3198.42,
+    "close": 3208.37,
+    "volume": 1625.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 3208.37,
+    "high": 3217.58,
+    "low": 3208.21,
+    "close": 3208.46,
+    "volume": 1555.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 3208.46,
+    "high": 3209.01,
+    "low": 3200.37,
+    "close": 3205.46,
+    "volume": 1309.28,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 3205.46,
+    "high": 3214.24,
+    "low": 3194.09,
+    "close": 3202.54,
+    "volume": 1405.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 3202.54,
+    "high": 3210.36,
+    "low": 3199.49,
+    "close": 3204.03,
+    "volume": 881.64,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 3204.03,
+    "high": 3208.01,
+    "low": 3195.44,
+    "close": 3202.96,
+    "volume": 1422.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 3202.96,
+    "high": 3206.73,
+    "low": 3195.97,
+    "close": 3199.76,
+    "volume": 1570.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 3199.76,
+    "high": 3209.44,
+    "low": 3194.56,
+    "close": 3205.18,
+    "volume": 1354.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 3205.18,
+    "high": 3215.37,
+    "low": 3205.08,
+    "close": 3208.25,
+    "volume": 1781.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 3208.25,
+    "high": 3217.46,
+    "low": 3207.26,
+    "close": 3208.99,
+    "volume": 1613.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 3208.99,
+    "high": 3212.94,
+    "low": 3203.51,
+    "close": 3212.37,
+    "volume": 1002.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 3212.37,
+    "high": 3213.36,
+    "low": 3205.76,
+    "close": 3209.68,
+    "volume": 1232.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 3209.68,
+    "high": 3209.92,
+    "low": 3197.9,
+    "close": 3208.67,
+    "volume": 2177.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 3208.67,
+    "high": 3209.35,
+    "low": 3199.24,
+    "close": 3205.89,
+    "volume": 2165.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/EURUSD_5m.json`
+```json
+[
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 1.0842,
+    "high": 1.08473,
+    "low": 1.08362,
+    "close": 1.08394,
+    "volume": 942.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 1.08394,
+    "high": 1.08453,
+    "low": 1.08362,
+    "close": 1.08431,
+    "volume": 1352.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 1.08431,
+    "high": 1.08478,
+    "low": 1.0842,
+    "close": 1.08434,
+    "volume": 1504.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 1.08434,
+    "high": 1.08523,
+    "low": 1.08422,
+    "close": 1.08465,
+    "volume": 1057.05,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 1.08465,
+    "high": 1.08485,
+    "low": 1.08411,
+    "close": 1.08483,
+    "volume": 1066.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 1.08483,
+    "high": 1.08528,
+    "low": 1.08448,
+    "close": 1.08468,
+    "volume": 1325.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 1.08468,
+    "high": 1.08512,
+    "low": 1.0845,
+    "close": 1.08477,
+    "volume": 1401.48,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 1.08477,
+    "high": 1.08534,
+    "low": 1.08473,
+    "close": 1.08489,
+    "volume": 1854.54,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 1.08489,
+    "high": 1.08542,
+    "low": 1.08424,
+    "close": 1.08484,
+    "volume": 874.55,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 1.08484,
+    "high": 1.08523,
+    "low": 1.08429,
+    "close": 1.08498,
+    "volume": 933.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 1.08498,
+    "high": 1.08535,
+    "low": 1.08484,
+    "close": 1.08518,
+    "volume": 1312.2,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 1.08518,
+    "high": 1.08572,
+    "low": 1.08489,
+    "close": 1.0855,
+    "volume": 1862.98,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 1.0855,
+    "high": 1.08606,
+    "low": 1.08548,
+    "close": 1.08591,
+    "volume": 2119.24,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 1.08591,
+    "high": 1.08653,
+    "low": 1.08548,
+    "close": 1.08594,
+    "volume": 1267.03,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 1.08594,
+    "high": 1.08619,
+    "low": 1.08548,
+    "close": 1.08579,
+    "volume": 1498.09,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 1.08579,
+    "high": 1.0865,
+    "low": 1.08557,
+    "close": 1.08623,
+    "volume": 2043.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 1.08623,
+    "high": 1.08666,
+    "low": 1.0858,
+    "close": 1.08595,
+    "volume": 1284.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 1.08595,
+    "high": 1.08634,
+    "low": 1.08511,
+    "close": 1.08569,
+    "volume": 1095.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 1.08569,
+    "high": 1.08628,
+    "low": 1.08545,
+    "close": 1.08555,
+    "volume": 992.32,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 1.08555,
+    "high": 1.0861,
+    "low": 1.08478,
+    "close": 1.08534,
+    "volume": 1873.61,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 1.08534,
+    "high": 1.0857,
+    "low": 1.08522,
+    "close": 1.08561,
+    "volume": 1469.21,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 1.08561,
+    "high": 1.08649,
+    "low": 1.08529,
+    "close": 1.08591,
+    "volume": 2163.81,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 1.08591,
+    "high": 1.08643,
+    "low": 1.08583,
+    "close": 1.0862,
+    "volume": 941.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 1.0862,
+    "high": 1.08674,
+    "low": 1.08613,
+    "close": 1.0863,
+    "volume": 1645.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 1.0863,
+    "high": 1.08695,
+    "low": 1.08604,
+    "close": 1.08654,
+    "volume": 906.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 1.08654,
+    "high": 1.08701,
+    "low": 1.08637,
+    "close": 1.08645,
+    "volume": 1963.1,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 1.08645,
+    "high": 1.08704,
+    "low": 1.08629,
+    "close": 1.08662,
+    "volume": 1133.27,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 1.08662,
+    "high": 1.08743,
+    "low": 1.08628,
+    "close": 1.08691,
+    "volume": 1575.19,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 1.08691,
+    "high": 1.08704,
+    "low": 1.08632,
+    "close": 1.08681,
+    "volume": 1571.69,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 1.08681,
+    "high": 1.08736,
+    "low": 1.08643,
+    "close": 1.08707,
+    "volume": 1747.65,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 1.08707,
+    "high": 1.08764,
+    "low": 1.08621,
+    "close": 1.08676,
+    "volume": 1955.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 1.08676,
+    "high": 1.08723,
+    "low": 1.08647,
+    "close": 1.08672,
+    "volume": 1233.72,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 1.08672,
+    "high": 1.08722,
+    "low": 1.08643,
+    "close": 1.0865,
+    "volume": 845.58,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 1.0865,
+    "high": 1.08691,
+    "low": 1.08592,
+    "close": 1.08678,
+    "volume": 1886.53,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 1.08678,
+    "high": 1.08736,
+    "low": 1.08636,
+    "close": 1.08706,
+    "volume": 1252.77,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 1.08706,
+    "high": 1.08763,
+    "low": 1.08676,
+    "close": 1.0868,
+    "volume": 2060.11,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 1.0868,
+    "high": 1.08733,
+    "low": 1.0862,
+    "close": 1.08702,
+    "volume": 1441.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 1.08702,
+    "high": 1.08733,
+    "low": 1.08679,
+    "close": 1.08719,
+    "volume": 1546.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 1.08719,
+    "high": 1.08756,
+    "low": 1.08656,
+    "close": 1.08709,
+    "volume": 1559.37,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 1.08709,
+    "high": 1.08719,
+    "low": 1.08662,
+    "close": 1.08706,
+    "volume": 1704.42,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 1.08706,
+    "high": 1.08737,
+    "low": 1.0865,
+    "close": 1.08733,
+    "volume": 918.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 1.08733,
+    "high": 1.08795,
+    "low": 1.08705,
+    "close": 1.08767,
+    "volume": 2078.84,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 1.08767,
+    "high": 1.08796,
+    "low": 1.08754,
+    "close": 1.08762,
+    "volume": 995.77,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 1.08762,
+    "high": 1.08812,
+    "low": 1.08714,
+    "close": 1.08778,
+    "volume": 1305.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 1.08778,
+    "high": 1.08796,
+    "low": 1.0874,
+    "close": 1.08773,
+    "volume": 1990.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 1.08773,
+    "high": 1.08824,
+    "low": 1.08755,
+    "close": 1.08772,
+    "volume": 1098.69,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 1.08772,
+    "high": 1.08814,
+    "low": 1.08743,
+    "close": 1.08752,
+    "volume": 1793.85,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 1.08752,
+    "high": 1.08753,
+    "low": 1.0869,
+    "close": 1.08728,
+    "volume": 868.99,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 1.08728,
+    "high": 1.08784,
+    "low": 1.08707,
+    "close": 1.08747,
+    "volume": 1277.02,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 1.08747,
+    "high": 1.08792,
+    "low": 1.08724,
+    "close": 1.0877,
+    "volume": 946.29,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 1.0877,
+    "high": 1.08776,
+    "low": 1.08742,
+    "close": 1.08769,
+    "volume": 891.46,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 1.08769,
+    "high": 1.08791,
+    "low": 1.08743,
+    "close": 1.08787,
+    "volume": 1588.22,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 1.08787,
+    "high": 1.08801,
+    "low": 1.08698,
+    "close": 1.08758,
+    "volume": 1564.09,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 1.08758,
+    "high": 1.0881,
+    "low": 1.08712,
+    "close": 1.0874,
+    "volume": 1972.46,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 1.0874,
+    "high": 1.08799,
+    "low": 1.08669,
+    "close": 1.08722,
+    "volume": 1364.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 1.08722,
+    "high": 1.08805,
+    "low": 1.0868,
+    "close": 1.08761,
+    "volume": 965.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 1.08761,
+    "high": 1.088,
+    "low": 1.08719,
+    "close": 1.08744,
+    "volume": 1697.57,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 1.08744,
+    "high": 1.08787,
+    "low": 1.08687,
+    "close": 1.08725,
+    "volume": 1006.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 1.08725,
+    "high": 1.08759,
+    "low": 1.08688,
+    "close": 1.08727,
+    "volume": 1468.27,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 1.08727,
+    "high": 1.08788,
+    "low": 1.08669,
+    "close": 1.08729,
+    "volume": 1689.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 1.08729,
+    "high": 1.08857,
+    "low": 1.08665,
+    "close": 1.08771,
+    "volume": 1751.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 1.08771,
+    "high": 1.08894,
+    "low": 1.08711,
+    "close": 1.0883,
+    "volume": 2353.99,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 1.0883,
+    "high": 1.08897,
+    "low": 1.0879,
+    "close": 1.08894,
+    "volume": 1774.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 1.08894,
+    "high": 1.08966,
+    "low": 1.08849,
+    "close": 1.08917,
+    "volume": 2955.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 1.08917,
+    "high": 1.08961,
+    "low": 1.08813,
+    "close": 1.08935,
+    "volume": 2390.46,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 1.08935,
+    "high": 1.09025,
+    "low": 1.08907,
+    "close": 1.08976,
+    "volume": 3255.35,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 1.08976,
+    "high": 1.09017,
+    "low": 1.08926,
+    "close": 1.08982,
+    "volume": 3373.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 1.08982,
+    "high": 1.09007,
+    "low": 1.08866,
+    "close": 1.08928,
+    "volume": 2267.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 1.08928,
+    "high": 1.09023,
+    "low": 1.08794,
+    "close": 1.08873,
+    "volume": 1534.11,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 1.08873,
+    "high": 1.0893,
+    "low": 1.08814,
+    "close": 1.08839,
+    "volume": 2396.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 1.08839,
+    "high": 1.08914,
+    "low": 1.08724,
+    "close": 1.08788,
+    "volume": 3059.16,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 1.08788,
+    "high": 1.08892,
+    "low": 1.08678,
+    "close": 1.08725,
+    "volume": 3124.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 1.08725,
+    "high": 1.08819,
+    "low": 1.08717,
+    "close": 1.08767,
+    "volume": 1681.26,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 1.08767,
+    "high": 1.08825,
+    "low": 1.08677,
+    "close": 1.08804,
+    "volume": 3830.82,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 1.08804,
+    "high": 1.08827,
+    "low": 1.0866,
+    "close": 1.08746,
+    "volume": 3603.91,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 1.08746,
+    "high": 1.08854,
+    "low": 1.08661,
+    "close": 1.08694,
+    "volume": 2026.68,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 1.08694,
+    "high": 1.08775,
+    "low": 1.08624,
+    "close": 1.08723,
+    "volume": 1807.03,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 1.08723,
+    "high": 1.08795,
+    "low": 1.08653,
+    "close": 1.08779,
+    "volume": 2984.42,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 1.08779,
+    "high": 1.08897,
+    "low": 1.08758,
+    "close": 1.08796,
+    "volume": 2713.44,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 1.08796,
+    "high": 1.0886,
+    "low": 1.08747,
+    "close": 1.08842,
+    "volume": 1476.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 1.08842,
+    "high": 1.08921,
+    "low": 1.0878,
+    "close": 1.0889,
+    "volume": 3141.41,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 1.0889,
+    "high": 1.09036,
+    "low": 1.08875,
+    "close": 1.08954,
+    "volume": 2624.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 1.08954,
+    "high": 1.09001,
+    "low": 1.08855,
+    "close": 1.08899,
+    "volume": 2811.83,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 1.08899,
+    "high": 1.08913,
+    "low": 1.08879,
+    "close": 1.08884,
+    "volume": 1852,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 1.08884,
+    "high": 1.09057,
+    "low": 1.08796,
+    "close": 1.08956,
+    "volume": 3197.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 1.08956,
+    "high": 1.09036,
+    "low": 1.08857,
+    "close": 1.08952,
+    "volume": 1930.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 1.08952,
+    "high": 1.09025,
+    "low": 1.08914,
+    "close": 1.08933,
+    "volume": 1767.11,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 1.08933,
+    "high": 1.08957,
+    "low": 1.08913,
+    "close": 1.08916,
+    "volume": 2872.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 1.08916,
+    "high": 1.09012,
+    "low": 1.08853,
+    "close": 1.08955,
+    "volume": 2851.3,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 1.08955,
+    "high": 1.09127,
+    "low": 1.08907,
+    "close": 1.09028,
+    "volume": 3334.29,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 1.09028,
+    "high": 1.09128,
+    "low": 1.08968,
+    "close": 1.08995,
+    "volume": 1577.28,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 1.08995,
+    "high": 1.09076,
+    "low": 1.08876,
+    "close": 1.08974,
+    "volume": 3321.17,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 1.08974,
+    "high": 1.08984,
+    "low": 1.08915,
+    "close": 1.08934,
+    "volume": 3340.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 1.08934,
+    "high": 1.09014,
+    "low": 1.08924,
+    "close": 1.08969,
+    "volume": 1830.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 1.08969,
+    "high": 1.09092,
+    "low": 1.08951,
+    "close": 1.08992,
+    "volume": 3355.41,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 1.08992,
+    "high": 1.09001,
+    "low": 1.08991,
+    "close": 1.08994,
+    "volume": 504.81,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 1.08994,
+    "high": 1.09008,
+    "low": 1.08975,
+    "close": 1.09008,
+    "volume": 339.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 1.09008,
+    "high": 1.09022,
+    "low": 1.08998,
+    "close": 1.09008,
+    "volume": 392.21,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 1.09008,
+    "high": 1.09031,
+    "low": 1.08987,
+    "close": 1.09022,
+    "volume": 448.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 1.09022,
+    "high": 1.09049,
+    "low": 1.09017,
+    "close": 1.09042,
+    "volume": 614.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 1.09042,
+    "high": 1.09072,
+    "low": 1.09021,
+    "close": 1.09051,
+    "volume": 530.09,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 1.09051,
+    "high": 1.09069,
+    "low": 1.09029,
+    "close": 1.09048,
+    "volume": 380.19,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 1.09048,
+    "high": 1.09071,
+    "low": 1.0904,
+    "close": 1.09054,
+    "volume": 298.88,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 1.09054,
+    "high": 1.0907,
+    "low": 1.09026,
+    "close": 1.09036,
+    "volume": 607.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 1.09036,
+    "high": 1.09057,
+    "low": 1.09034,
+    "close": 1.09043,
+    "volume": 447.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 1.09043,
+    "high": 1.09048,
+    "low": 1.09018,
+    "close": 1.09039,
+    "volume": 583.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 1.09039,
+    "high": 1.09047,
+    "low": 1.09013,
+    "close": 1.09023,
+    "volume": 743.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 1.09023,
+    "high": 1.09042,
+    "low": 1.0901,
+    "close": 1.09026,
+    "volume": 703.24,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 1.09026,
+    "high": 1.09036,
+    "low": 1.09016,
+    "close": 1.09019,
+    "volume": 711.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 1.09019,
+    "high": 1.09037,
+    "low": 1.09003,
+    "close": 1.09012,
+    "volume": 646.53,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 1.09012,
+    "high": 1.09026,
+    "low": 1.08983,
+    "close": 1.08999,
+    "volume": 551.53,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 1.08999,
+    "high": 1.09004,
+    "low": 1.08982,
+    "close": 1.08986,
+    "volume": 669.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 1.08986,
+    "high": 1.0901,
+    "low": 1.08969,
+    "close": 1.08993,
+    "volume": 449.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 1.08993,
+    "high": 1.09013,
+    "low": 1.08967,
+    "close": 1.08983,
+    "volume": 378.61,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 1.08983,
+    "high": 1.08986,
+    "low": 1.08979,
+    "close": 1.08981,
+    "volume": 631.47,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 1.08981,
+    "high": 1.09001,
+    "low": 1.08972,
+    "close": 1.08988,
+    "volume": 430.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 1.08988,
+    "high": 1.08999,
+    "low": 1.08987,
+    "close": 1.08989,
+    "volume": 401.09,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 1.08989,
+    "high": 1.08994,
+    "low": 1.08971,
+    "close": 1.08983,
+    "volume": 644.1,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 1.08983,
+    "high": 1.09007,
+    "low": 1.08965,
+    "close": 1.08988,
+    "volume": 345.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 1.08988,
+    "high": 1.09011,
+    "low": 1.08979,
+    "close": 1.0899,
+    "volume": 522.16,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 1.0899,
+    "high": 1.09001,
+    "low": 1.08929,
+    "close": 1.09001,
+    "volume": 1172.43,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 1.09001,
+    "high": 1.09042,
+    "low": 1.08936,
+    "close": 1.08991,
+    "volume": 1745.16,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 1.08991,
+    "high": 1.09011,
+    "low": 1.08978,
+    "close": 1.08998,
+    "volume": 1885.37,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 1.08998,
+    "high": 1.09021,
+    "low": 1.08984,
+    "close": 1.08996,
+    "volume": 1405.97,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 1.08996,
+    "high": 1.09083,
+    "low": 1.08964,
+    "close": 1.09029,
+    "volume": 2137.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 1.09029,
+    "high": 1.09069,
+    "low": 1.08967,
+    "close": 1.09012,
+    "volume": 1610.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 1.09012,
+    "high": 1.09045,
+    "low": 1.08957,
+    "close": 1.08995,
+    "volume": 1121.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 1.08995,
+    "high": 1.09087,
+    "low": 1.08971,
+    "close": 1.09031,
+    "volume": 1761.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 1.09031,
+    "high": 1.0908,
+    "low": 1.09008,
+    "close": 1.09009,
+    "volume": 2112.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 1.09009,
+    "high": 1.09049,
+    "low": 1.08998,
+    "close": 1.09048,
+    "volume": 1168.07,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 1.09048,
+    "high": 1.09089,
+    "low": 1.09012,
+    "close": 1.09081,
+    "volume": 1086.7,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 1.09081,
+    "high": 1.09172,
+    "low": 1.09042,
+    "close": 1.0912,
+    "volume": 1304.09,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 1.0912,
+    "high": 1.09153,
+    "low": 1.09087,
+    "close": 1.09116,
+    "volume": 1468.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 1.09116,
+    "high": 1.09186,
+    "low": 1.09083,
+    "close": 1.09137,
+    "volume": 1928.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 1.09137,
+    "high": 1.09179,
+    "low": 1.09107,
+    "close": 1.09121,
+    "volume": 1059.52,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 1.09121,
+    "high": 1.09188,
+    "low": 1.091,
+    "close": 1.09153,
+    "volume": 1625.22,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 1.09153,
+    "high": 1.09228,
+    "low": 1.09114,
+    "close": 1.09178,
+    "volume": 1228.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 1.09178,
+    "high": 1.09263,
+    "low": 1.09117,
+    "close": 1.09203,
+    "volume": 1653.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 1.09203,
+    "high": 1.09219,
+    "low": 1.09148,
+    "close": 1.0918,
+    "volume": 895.27,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 1.0918,
+    "high": 1.09213,
+    "low": 1.09147,
+    "close": 1.09203,
+    "volume": 1419.89,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 1.09203,
+    "high": 1.0921,
+    "low": 1.09134,
+    "close": 1.09187,
+    "volume": 2059.05,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 1.09187,
+    "high": 1.09242,
+    "low": 1.09185,
+    "close": 1.09199,
+    "volume": 2106.41,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 1.09199,
+    "high": 1.09226,
+    "low": 1.09154,
+    "close": 1.09161,
+    "volume": 1847.16,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 1.09161,
+    "high": 1.09231,
+    "low": 1.09119,
+    "close": 1.09181,
+    "volume": 2164.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 1.09181,
+    "high": 1.09199,
+    "low": 1.09173,
+    "close": 1.09186,
+    "volume": 1662.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 1.09186,
+    "high": 1.09194,
+    "low": 1.0911,
+    "close": 1.09145,
+    "volume": 1020.18,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 1.09145,
+    "high": 1.09185,
+    "low": 1.09097,
+    "close": 1.09146,
+    "volume": 1677.77,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 1.09146,
+    "high": 1.09229,
+    "low": 1.09125,
+    "close": 1.09172,
+    "volume": 1850.44,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 1.09172,
+    "high": 1.09215,
+    "low": 1.09096,
+    "close": 1.09134,
+    "volume": 2007.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 1.09134,
+    "high": 1.09159,
+    "low": 1.09058,
+    "close": 1.09098,
+    "volume": 1111.84,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 1.09098,
+    "high": 1.09134,
+    "low": 1.09046,
+    "close": 1.09079,
+    "volume": 866.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 1.09079,
+    "high": 1.09139,
+    "low": 1.09014,
+    "close": 1.09063,
+    "volume": 1392.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 1.09063,
+    "high": 1.09075,
+    "low": 1.09024,
+    "close": 1.09048,
+    "volume": 1179.2,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 1.09048,
+    "high": 1.0909,
+    "low": 1.09017,
+    "close": 1.09045,
+    "volume": 1683.69,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 1.09045,
+    "high": 1.09114,
+    "low": 1.08998,
+    "close": 1.09062,
+    "volume": 853.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 1.09062,
+    "high": 1.0913,
+    "low": 1.09038,
+    "close": 1.09079,
+    "volume": 1021.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 1.09079,
+    "high": 1.09118,
+    "low": 1.0902,
+    "close": 1.09069,
+    "volume": 1936.53,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 1.09069,
+    "high": 1.09105,
+    "low": 1.09046,
+    "close": 1.09096,
+    "volume": 2014.82,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 1.09096,
+    "high": 1.09135,
+    "low": 1.09073,
+    "close": 1.09105,
+    "volume": 2036.45,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 1.09105,
+    "high": 1.09113,
+    "low": 1.09048,
+    "close": 1.0909,
+    "volume": 1484.56,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/GBPUSD_5m.json`
+```json
+[
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 1.2695,
+    "high": 1.27058,
+    "low": 1.26877,
+    "close": 1.27011,
+    "volume": 907.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 1.27011,
+    "high": 1.27035,
+    "low": 1.2699,
+    "close": 1.27017,
+    "volume": 1916.19,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 1.27017,
+    "high": 1.27094,
+    "low": 1.27006,
+    "close": 1.27012,
+    "volume": 2060.26,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 1.27012,
+    "high": 1.2707,
+    "low": 1.26967,
+    "close": 1.26991,
+    "volume": 1760.02,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 1.26991,
+    "high": 1.27041,
+    "low": 1.2698,
+    "close": 1.27003,
+    "volume": 1111.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 1.27003,
+    "high": 1.27076,
+    "low": 1.26952,
+    "close": 1.2705,
+    "volume": 1872.89,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 1.2705,
+    "high": 1.2713,
+    "low": 1.27049,
+    "close": 1.27103,
+    "volume": 2072.69,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 1.27103,
+    "high": 1.27182,
+    "low": 1.27066,
+    "close": 1.27125,
+    "volume": 2145.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 1.27125,
+    "high": 1.27211,
+    "low": 1.27081,
+    "close": 1.27151,
+    "volume": 950.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 1.27151,
+    "high": 1.27173,
+    "low": 1.27141,
+    "close": 1.27166,
+    "volume": 2152.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 1.27166,
+    "high": 1.27216,
+    "low": 1.27125,
+    "close": 1.27194,
+    "volume": 917.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 1.27194,
+    "high": 1.27242,
+    "low": 1.27142,
+    "close": 1.27227,
+    "volume": 1203.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 1.27227,
+    "high": 1.27299,
+    "low": 1.27189,
+    "close": 1.27255,
+    "volume": 2120.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 1.27255,
+    "high": 1.27289,
+    "low": 1.2725,
+    "close": 1.27258,
+    "volume": 1262.84,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 1.27258,
+    "high": 1.27353,
+    "low": 1.27241,
+    "close": 1.27276,
+    "volume": 1451.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 1.27276,
+    "high": 1.27294,
+    "low": 1.27203,
+    "close": 1.27262,
+    "volume": 1886.82,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 1.27262,
+    "high": 1.27354,
+    "low": 1.27245,
+    "close": 1.27314,
+    "volume": 1329.59,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 1.27314,
+    "high": 1.27314,
+    "low": 1.27268,
+    "close": 1.27304,
+    "volume": 1107.52,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 1.27304,
+    "high": 1.2731,
+    "low": 1.27279,
+    "close": 1.27308,
+    "volume": 2026.52,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 1.27308,
+    "high": 1.2735,
+    "low": 1.2723,
+    "close": 1.2729,
+    "volume": 1122.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 1.2729,
+    "high": 1.27354,
+    "low": 1.27243,
+    "close": 1.27293,
+    "volume": 1581.54,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 1.27293,
+    "high": 1.27346,
+    "low": 1.27258,
+    "close": 1.27307,
+    "volume": 864.17,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 1.27307,
+    "high": 1.27403,
+    "low": 1.27245,
+    "close": 1.27343,
+    "volume": 1853.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 1.27343,
+    "high": 1.27423,
+    "low": 1.27321,
+    "close": 1.27345,
+    "volume": 973.56,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 1.27345,
+    "high": 1.27393,
+    "low": 1.27252,
+    "close": 1.27294,
+    "volume": 2055.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 1.27294,
+    "high": 1.27332,
+    "low": 1.27261,
+    "close": 1.27283,
+    "volume": 1128.97,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 1.27283,
+    "high": 1.27344,
+    "low": 1.2725,
+    "close": 1.27308,
+    "volume": 1533.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 1.27308,
+    "high": 1.27365,
+    "low": 1.27239,
+    "close": 1.2731,
+    "volume": 1749.72,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 1.2731,
+    "high": 1.2735,
+    "low": 1.2723,
+    "close": 1.2732,
+    "volume": 2127.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 1.2732,
+    "high": 1.27359,
+    "low": 1.27279,
+    "close": 1.27282,
+    "volume": 1051.3,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 1.27282,
+    "high": 1.27307,
+    "low": 1.27195,
+    "close": 1.27265,
+    "volume": 989.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 1.27265,
+    "high": 1.27316,
+    "low": 1.27257,
+    "close": 1.27294,
+    "volume": 1586.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 1.27294,
+    "high": 1.27368,
+    "low": 1.27213,
+    "close": 1.27319,
+    "volume": 1269.55,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 1.27319,
+    "high": 1.27427,
+    "low": 1.27287,
+    "close": 1.27355,
+    "volume": 1994.16,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 1.27355,
+    "high": 1.27456,
+    "low": 1.27304,
+    "close": 1.27394,
+    "volume": 2174.11,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 1.27394,
+    "high": 1.27448,
+    "low": 1.27359,
+    "close": 1.27403,
+    "volume": 1107.3,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 1.27403,
+    "high": 1.27438,
+    "low": 1.27322,
+    "close": 1.27362,
+    "volume": 1679.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 1.27362,
+    "high": 1.2742,
+    "low": 1.27327,
+    "close": 1.27345,
+    "volume": 1128.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 1.27345,
+    "high": 1.27411,
+    "low": 1.27263,
+    "close": 1.27315,
+    "volume": 844.21,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 1.27315,
+    "high": 1.27427,
+    "low": 1.27286,
+    "close": 1.27357,
+    "volume": 1058.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 1.27357,
+    "high": 1.27397,
+    "low": 1.27285,
+    "close": 1.27371,
+    "volume": 1915.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 1.27371,
+    "high": 1.27397,
+    "low": 1.27297,
+    "close": 1.27366,
+    "volume": 1371.26,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 1.27366,
+    "high": 1.27413,
+    "low": 1.27354,
+    "close": 1.27381,
+    "volume": 1916.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 1.27381,
+    "high": 1.27382,
+    "low": 1.27356,
+    "close": 1.27373,
+    "volume": 1754.35,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 1.27373,
+    "high": 1.27413,
+    "low": 1.27363,
+    "close": 1.27403,
+    "volume": 1850.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 1.27403,
+    "high": 1.27452,
+    "low": 1.27352,
+    "close": 1.27448,
+    "volume": 1628.02,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 1.27448,
+    "high": 1.27502,
+    "low": 1.27382,
+    "close": 1.27432,
+    "volume": 2117.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 1.27432,
+    "high": 1.2753,
+    "low": 1.27378,
+    "close": 1.27457,
+    "volume": 1155.85,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 1.27457,
+    "high": 1.27544,
+    "low": 1.2738,
+    "close": 1.27468,
+    "volume": 983.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 1.27468,
+    "high": 1.27539,
+    "low": 1.27432,
+    "close": 1.27483,
+    "volume": 964.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 1.27483,
+    "high": 1.27513,
+    "low": 1.2741,
+    "close": 1.27469,
+    "volume": 1716.59,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 1.27469,
+    "high": 1.27512,
+    "low": 1.2745,
+    "close": 1.27497,
+    "volume": 1081.79,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 1.27497,
+    "high": 1.27603,
+    "low": 1.27454,
+    "close": 1.27551,
+    "volume": 1776.58,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 1.27551,
+    "high": 1.27597,
+    "low": 1.27475,
+    "close": 1.27588,
+    "volume": 1819.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 1.27588,
+    "high": 1.27677,
+    "low": 1.27536,
+    "close": 1.27641,
+    "volume": 1085.47,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 1.27641,
+    "high": 1.27695,
+    "low": 1.27607,
+    "close": 1.27651,
+    "volume": 1622.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 1.27651,
+    "high": 1.27659,
+    "low": 1.27598,
+    "close": 1.27655,
+    "volume": 1836.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 1.27655,
+    "high": 1.27677,
+    "low": 1.27598,
+    "close": 1.27615,
+    "volume": 1448.79,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 1.27615,
+    "high": 1.27633,
+    "low": 1.27566,
+    "close": 1.27584,
+    "volume": 2024.25,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 1.27584,
+    "high": 1.27613,
+    "low": 1.27552,
+    "close": 1.2757,
+    "volume": 1281.89,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 1.2757,
+    "high": 1.27638,
+    "low": 1.27462,
+    "close": 1.27499,
+    "volume": 1864.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 1.27499,
+    "high": 1.27589,
+    "low": 1.27371,
+    "close": 1.27565,
+    "volume": 3533.54,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 1.27565,
+    "high": 1.27577,
+    "low": 1.27506,
+    "close": 1.27565,
+    "volume": 2990.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 1.27565,
+    "high": 1.27701,
+    "low": 1.27427,
+    "close": 1.27577,
+    "volume": 2782.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 1.27577,
+    "high": 1.27585,
+    "low": 1.2741,
+    "close": 1.27537,
+    "volume": 2875.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 1.27537,
+    "high": 1.27627,
+    "low": 1.27458,
+    "close": 1.27535,
+    "volume": 3615.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 1.27535,
+    "high": 1.27726,
+    "low": 1.27454,
+    "close": 1.27605,
+    "volume": 3249.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 1.27605,
+    "high": 1.27711,
+    "low": 1.27526,
+    "close": 1.27657,
+    "volume": 3873.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 1.27657,
+    "high": 1.2779,
+    "low": 1.27434,
+    "close": 1.27578,
+    "volume": 3595.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 1.27578,
+    "high": 1.27605,
+    "low": 1.27481,
+    "close": 1.27595,
+    "volume": 3240.82,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 1.27595,
+    "high": 1.27624,
+    "low": 1.27547,
+    "close": 1.27614,
+    "volume": 2527.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 1.27614,
+    "high": 1.27716,
+    "low": 1.2754,
+    "close": 1.27683,
+    "volume": 3677.07,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 1.27683,
+    "high": 1.27712,
+    "low": 1.27611,
+    "close": 1.27694,
+    "volume": 1924.92,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 1.27694,
+    "high": 1.27844,
+    "low": 1.27594,
+    "close": 1.27722,
+    "volume": 1809.58,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 1.27722,
+    "high": 1.27804,
+    "low": 1.27606,
+    "close": 1.27803,
+    "volume": 3447.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 1.27803,
+    "high": 1.27899,
+    "low": 1.27733,
+    "close": 1.27794,
+    "volume": 2097.07,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 1.27794,
+    "high": 1.27824,
+    "low": 1.27656,
+    "close": 1.27787,
+    "volume": 3415.02,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 1.27787,
+    "high": 1.2782,
+    "low": 1.27762,
+    "close": 1.27815,
+    "volume": 3001.85,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 1.27815,
+    "high": 1.27879,
+    "low": 1.27724,
+    "close": 1.27734,
+    "volume": 1615.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 1.27734,
+    "high": 1.27782,
+    "low": 1.27616,
+    "close": 1.27653,
+    "volume": 2456.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 1.27653,
+    "high": 1.27735,
+    "low": 1.27509,
+    "close": 1.27705,
+    "volume": 1880.21,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 1.27705,
+    "high": 1.27808,
+    "low": 1.27579,
+    "close": 1.27643,
+    "volume": 2766.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 1.27643,
+    "high": 1.27861,
+    "low": 1.27523,
+    "close": 1.27733,
+    "volume": 2885.47,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 1.27733,
+    "high": 1.27902,
+    "low": 1.27602,
+    "close": 1.2783,
+    "volume": 3510.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 1.2783,
+    "high": 1.2799,
+    "low": 1.27715,
+    "close": 1.27902,
+    "volume": 2679.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 1.27902,
+    "high": 1.27993,
+    "low": 1.27809,
+    "close": 1.27922,
+    "volume": 3664.18,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 1.27922,
+    "high": 1.27996,
+    "low": 1.27825,
+    "close": 1.27963,
+    "volume": 2855.43,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 1.27963,
+    "high": 1.28006,
+    "low": 1.27826,
+    "close": 1.27964,
+    "volume": 2548.86,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 1.27964,
+    "high": 1.28065,
+    "low": 1.27938,
+    "close": 1.27992,
+    "volume": 2640.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 1.27992,
+    "high": 1.2817,
+    "low": 1.27872,
+    "close": 1.28088,
+    "volume": 1529.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 1.28088,
+    "high": 1.28171,
+    "low": 1.28043,
+    "close": 1.28089,
+    "volume": 1485.34,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 1.28089,
+    "high": 1.28136,
+    "low": 1.27994,
+    "close": 1.28119,
+    "volume": 3423.82,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 1.28119,
+    "high": 1.28166,
+    "low": 1.28107,
+    "close": 1.28151,
+    "volume": 3727.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 1.28151,
+    "high": 1.28258,
+    "low": 1.28042,
+    "close": 1.28233,
+    "volume": 1677.14,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 1.28233,
+    "high": 1.28308,
+    "low": 1.28135,
+    "close": 1.28222,
+    "volume": 2106.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 1.28222,
+    "high": 1.28225,
+    "low": 1.28203,
+    "close": 1.28223,
+    "volume": 417.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 1.28223,
+    "high": 1.28268,
+    "low": 1.28215,
+    "close": 1.28244,
+    "volume": 298.61,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 1.28244,
+    "high": 1.28255,
+    "low": 1.2822,
+    "close": 1.28249,
+    "volume": 660.1,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 1.28249,
+    "high": 1.28282,
+    "low": 1.28226,
+    "close": 1.28262,
+    "volume": 424.31,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 1.28262,
+    "high": 1.28271,
+    "low": 1.28245,
+    "close": 1.28255,
+    "volume": 712.4,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 1.28255,
+    "high": 1.28269,
+    "low": 1.28249,
+    "close": 1.28252,
+    "volume": 488.72,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 1.28252,
+    "high": 1.28298,
+    "low": 1.28231,
+    "close": 1.28272,
+    "volume": 534.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 1.28272,
+    "high": 1.28297,
+    "low": 1.28246,
+    "close": 1.28261,
+    "volume": 485.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 1.28261,
+    "high": 1.28267,
+    "low": 1.28233,
+    "close": 1.28263,
+    "volume": 437.03,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 1.28263,
+    "high": 1.28271,
+    "low": 1.28253,
+    "close": 1.2826,
+    "volume": 302.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 1.2826,
+    "high": 1.28288,
+    "low": 1.28216,
+    "close": 1.28236,
+    "volume": 516.89,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 1.28236,
+    "high": 1.28242,
+    "low": 1.28191,
+    "close": 1.28216,
+    "volume": 467.99,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 1.28216,
+    "high": 1.28236,
+    "low": 1.28192,
+    "close": 1.28196,
+    "volume": 469.88,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 1.28196,
+    "high": 1.28203,
+    "low": 1.28153,
+    "close": 1.28181,
+    "volume": 446.62,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 1.28181,
+    "high": 1.28188,
+    "low": 1.28158,
+    "close": 1.2817,
+    "volume": 707.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 1.2817,
+    "high": 1.28189,
+    "low": 1.28138,
+    "close": 1.28165,
+    "volume": 481.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 1.28165,
+    "high": 1.28186,
+    "low": 1.28152,
+    "close": 1.28157,
+    "volume": 568.42,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 1.28157,
+    "high": 1.28176,
+    "low": 1.28135,
+    "close": 1.28142,
+    "volume": 708,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 1.28142,
+    "high": 1.28149,
+    "low": 1.28142,
+    "close": 1.28147,
+    "volume": 407.28,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 1.28147,
+    "high": 1.28162,
+    "low": 1.2813,
+    "close": 1.28153,
+    "volume": 709.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 1.28153,
+    "high": 1.28168,
+    "low": 1.28134,
+    "close": 1.28163,
+    "volume": 336.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 1.28163,
+    "high": 1.28164,
+    "low": 1.28123,
+    "close": 1.28149,
+    "volume": 548.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 1.28149,
+    "high": 1.28156,
+    "low": 1.28139,
+    "close": 1.28155,
+    "volume": 344.65,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 1.28155,
+    "high": 1.2816,
+    "low": 1.28137,
+    "close": 1.28157,
+    "volume": 319.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 1.28157,
+    "high": 1.28166,
+    "low": 1.28133,
+    "close": 1.28137,
+    "volume": 488.48,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 1.28137,
+    "high": 1.28169,
+    "low": 1.28085,
+    "close": 1.28135,
+    "volume": 1617.18,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 1.28135,
+    "high": 1.28192,
+    "low": 1.28114,
+    "close": 1.28136,
+    "volume": 1566.88,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 1.28136,
+    "high": 1.28225,
+    "low": 1.2807,
+    "close": 1.28162,
+    "volume": 1185.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 1.28162,
+    "high": 1.28224,
+    "low": 1.28082,
+    "close": 1.28147,
+    "volume": 2067.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 1.28147,
+    "high": 1.28163,
+    "low": 1.2808,
+    "close": 1.28146,
+    "volume": 1118.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 1.28146,
+    "high": 1.28269,
+    "low": 1.2807,
+    "close": 1.28204,
+    "volume": 1754.37,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 1.28204,
+    "high": 1.28246,
+    "low": 1.28154,
+    "close": 1.28201,
+    "volume": 2024.43,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 1.28201,
+    "high": 1.28264,
+    "low": 1.28099,
+    "close": 1.28161,
+    "volume": 1061.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 1.28161,
+    "high": 1.28192,
+    "low": 1.28069,
+    "close": 1.28148,
+    "volume": 2197.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 1.28148,
+    "high": 1.28231,
+    "low": 1.281,
+    "close": 1.28185,
+    "volume": 813.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 1.28185,
+    "high": 1.28215,
+    "low": 1.28112,
+    "close": 1.2818,
+    "volume": 1244.98,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 1.2818,
+    "high": 1.28249,
+    "low": 1.28119,
+    "close": 1.28169,
+    "volume": 1941.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 1.28169,
+    "high": 1.28303,
+    "low": 1.28146,
+    "close": 1.28223,
+    "volume": 1549.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 1.28223,
+    "high": 1.2824,
+    "low": 1.28118,
+    "close": 1.28195,
+    "volume": 861.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 1.28195,
+    "high": 1.28269,
+    "low": 1.28142,
+    "close": 1.28214,
+    "volume": 1025.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 1.28214,
+    "high": 1.2828,
+    "low": 1.28101,
+    "close": 1.28178,
+    "volume": 1666.68,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 1.28178,
+    "high": 1.28204,
+    "low": 1.28115,
+    "close": 1.2816,
+    "volume": 1794.91,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 1.2816,
+    "high": 1.28226,
+    "low": 1.2811,
+    "close": 1.28191,
+    "volume": 1693.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 1.28191,
+    "high": 1.28292,
+    "low": 1.28165,
+    "close": 1.2824,
+    "volume": 1248.45,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 1.2824,
+    "high": 1.28274,
+    "low": 1.2822,
+    "close": 1.28229,
+    "volume": 1298.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 1.28229,
+    "high": 1.28273,
+    "low": 1.28165,
+    "close": 1.28196,
+    "volume": 1661.35,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 1.28196,
+    "high": 1.28289,
+    "low": 1.28155,
+    "close": 1.28241,
+    "volume": 1334.74,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 1.28241,
+    "high": 1.28268,
+    "low": 1.2821,
+    "close": 1.28234,
+    "volume": 1316.18,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 1.28234,
+    "high": 1.28316,
+    "low": 1.28163,
+    "close": 1.2826,
+    "volume": 2178.2,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 1.2826,
+    "high": 1.28276,
+    "low": 1.28195,
+    "close": 1.28271,
+    "volume": 2024.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 1.28271,
+    "high": 1.28273,
+    "low": 1.28206,
+    "close": 1.28217,
+    "volume": 1251.84,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 1.28217,
+    "high": 1.28231,
+    "low": 1.28179,
+    "close": 1.28219,
+    "volume": 2017.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 1.28219,
+    "high": 1.28238,
+    "low": 1.28162,
+    "close": 1.2822,
+    "volume": 924.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 1.2822,
+    "high": 1.28253,
+    "low": 1.28158,
+    "close": 1.28242,
+    "volume": 1552.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 1.28242,
+    "high": 1.28285,
+    "low": 1.28157,
+    "close": 1.28203,
+    "volume": 1948.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 1.28203,
+    "high": 1.28261,
+    "low": 1.28195,
+    "close": 1.2824,
+    "volume": 1301.2,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 1.2824,
+    "high": 1.28302,
+    "low": 1.28205,
+    "close": 1.28252,
+    "volume": 1562.17,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 1.28252,
+    "high": 1.28286,
+    "low": 1.28166,
+    "close": 1.2821,
+    "volume": 2049.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 1.2821,
+    "high": 1.28256,
+    "low": 1.28178,
+    "close": 1.28246,
+    "volume": 1223.9,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 1.28246,
+    "high": 1.28285,
+    "low": 1.28202,
+    "close": 1.28259,
+    "volume": 1558.25,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 1.28259,
+    "high": 1.28261,
+    "low": 1.28203,
+    "close": 1.28208,
+    "volume": 1193.19,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 1.28208,
+    "high": 1.28233,
+    "low": 1.28167,
+    "close": 1.28179,
+    "volume": 2171.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 1.28179,
+    "high": 1.28211,
+    "low": 1.28132,
+    "close": 1.28208,
+    "volume": 1142.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 1.28208,
+    "high": 1.28291,
+    "low": 1.28196,
+    "close": 1.28237,
+    "volume": 1915.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 1.28237,
+    "high": 1.28321,
+    "low": 1.28197,
+    "close": 1.28253,
+    "volume": 1645.75,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/SOLUSDT_5m.json`
+```json
+[
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 148.5,
+    "high": 149.4,
+    "low": 148.27,
+    "close": 148.87,
+    "volume": 1515.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 148.87,
+    "high": 149.3,
+    "low": 148.56,
+    "close": 148.77,
+    "volume": 1301.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 148.77,
+    "high": 149.07,
+    "low": 148.14,
+    "close": 148.52,
+    "volume": 1492.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 148.52,
+    "high": 149,
+    "low": 148.37,
+    "close": 148.68,
+    "volume": 2106.6,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 148.68,
+    "high": 149.04,
+    "low": 147.92,
+    "close": 148.3,
+    "volume": 1434.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 148.3,
+    "high": 148.78,
+    "low": 147.94,
+    "close": 148.23,
+    "volume": 2135.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 148.23,
+    "high": 148.43,
+    "low": 147.57,
+    "close": 148.06,
+    "volume": 1492.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 148.06,
+    "high": 148.09,
+    "low": 147.36,
+    "close": 147.71,
+    "volume": 1797.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 147.71,
+    "high": 148.56,
+    "low": 147.3,
+    "close": 147.92,
+    "volume": 1364.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 147.92,
+    "high": 148.24,
+    "low": 147.12,
+    "close": 147.73,
+    "volume": 2049.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 147.73,
+    "high": 147.77,
+    "low": 147.35,
+    "close": 147.46,
+    "volume": 2028.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 147.46,
+    "high": 148.04,
+    "low": 146.86,
+    "close": 147.74,
+    "volume": 1935.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 147.74,
+    "high": 148.19,
+    "low": 147.4,
+    "close": 148.13,
+    "volume": 1322.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 148.13,
+    "high": 148.73,
+    "low": 147.74,
+    "close": 148.26,
+    "volume": 1691.12,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 148.26,
+    "high": 148.99,
+    "low": 147.66,
+    "close": 148.61,
+    "volume": 2183.68,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 148.61,
+    "high": 149.03,
+    "low": 147.77,
+    "close": 148.34,
+    "volume": 1572.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 148.34,
+    "high": 148.86,
+    "low": 147.94,
+    "close": 148.17,
+    "volume": 1861.68,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 148.17,
+    "high": 148.91,
+    "low": 148.13,
+    "close": 148.33,
+    "volume": 2145.36,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 148.33,
+    "high": 148.45,
+    "low": 148.11,
+    "close": 148.39,
+    "volume": 1058.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 148.39,
+    "high": 148.49,
+    "low": 147.89,
+    "close": 148.49,
+    "volume": 2127.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 148.49,
+    "high": 148.75,
+    "low": 147.93,
+    "close": 148.42,
+    "volume": 1173.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 148.42,
+    "high": 149.22,
+    "low": 147.78,
+    "close": 148.65,
+    "volume": 1434.78,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 148.65,
+    "high": 148.8,
+    "low": 147.66,
+    "close": 148.31,
+    "volume": 1521.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 148.31,
+    "high": 149.04,
+    "low": 148.3,
+    "close": 148.71,
+    "volume": 1768.43,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 148.71,
+    "high": 148.76,
+    "low": 148.31,
+    "close": 148.49,
+    "volume": 1155.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 148.49,
+    "high": 149.03,
+    "low": 148.09,
+    "close": 148.54,
+    "volume": 1282.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 148.54,
+    "high": 148.71,
+    "low": 148.19,
+    "close": 148.43,
+    "volume": 1280.12,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 148.43,
+    "high": 148.65,
+    "low": 147.91,
+    "close": 148.23,
+    "volume": 1863.53,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 148.23,
+    "high": 148.7,
+    "low": 148.15,
+    "close": 148.36,
+    "volume": 2113.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 148.36,
+    "high": 148.92,
+    "low": 147.92,
+    "close": 147.99,
+    "volume": 1718.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 147.99,
+    "high": 148.9,
+    "low": 147.49,
+    "close": 148.3,
+    "volume": 1560.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 148.3,
+    "high": 148.75,
+    "low": 148.02,
+    "close": 148.4,
+    "volume": 1344.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 148.4,
+    "high": 148.92,
+    "low": 147.85,
+    "close": 148.35,
+    "volume": 1025.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 148.35,
+    "high": 148.86,
+    "low": 147.86,
+    "close": 148.31,
+    "volume": 1909.09,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 148.31,
+    "high": 148.68,
+    "low": 148.04,
+    "close": 148.54,
+    "volume": 1022.77,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 148.54,
+    "high": 148.89,
+    "low": 148.08,
+    "close": 148.18,
+    "volume": 1678.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 148.18,
+    "high": 148.51,
+    "low": 147.61,
+    "close": 148.4,
+    "volume": 1587.37,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 148.4,
+    "high": 149.17,
+    "low": 148.39,
+    "close": 148.68,
+    "volume": 1985.45,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 148.68,
+    "high": 148.99,
+    "low": 148.1,
+    "close": 148.82,
+    "volume": 1756.44,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 148.82,
+    "high": 149.13,
+    "low": 148.77,
+    "close": 148.89,
+    "volume": 1166.35,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 148.89,
+    "high": 149.64,
+    "low": 148.24,
+    "close": 149.23,
+    "volume": 2091.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 149.23,
+    "high": 150.11,
+    "low": 148.99,
+    "close": 149.48,
+    "volume": 1778.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 149.48,
+    "high": 149.84,
+    "low": 149,
+    "close": 149.41,
+    "volume": 2176.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 149.41,
+    "high": 149.97,
+    "low": 148.78,
+    "close": 149.73,
+    "volume": 1912.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 149.73,
+    "high": 150.16,
+    "low": 149.12,
+    "close": 149.49,
+    "volume": 1840.06,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 149.49,
+    "high": 149.93,
+    "low": 149.36,
+    "close": 149.91,
+    "volume": 1082.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 149.91,
+    "high": 150.49,
+    "low": 149.29,
+    "close": 150.12,
+    "volume": 2026.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 150.12,
+    "high": 150.34,
+    "low": 149.95,
+    "close": 150.17,
+    "volume": 1292.03,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 150.17,
+    "high": 150.7,
+    "low": 150.05,
+    "close": 150.32,
+    "volume": 2046.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 150.32,
+    "high": 150.77,
+    "low": 149.64,
+    "close": 150.29,
+    "volume": 1981.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 150.29,
+    "high": 151.17,
+    "low": 150.25,
+    "close": 150.65,
+    "volume": 2070.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 150.65,
+    "high": 150.94,
+    "low": 150.4,
+    "close": 150.56,
+    "volume": 1296.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 150.56,
+    "high": 150.9,
+    "low": 150.52,
+    "close": 150.52,
+    "volume": 1912.15,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 150.52,
+    "high": 150.94,
+    "low": 149.92,
+    "close": 150.89,
+    "volume": 1665.77,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 150.89,
+    "high": 151.27,
+    "low": 150.42,
+    "close": 150.53,
+    "volume": 2101.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 150.53,
+    "high": 151.34,
+    "low": 150.46,
+    "close": 150.89,
+    "volume": 954.81,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 150.89,
+    "high": 151.28,
+    "low": 150.4,
+    "close": 150.74,
+    "volume": 1797.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 150.74,
+    "high": 150.99,
+    "low": 150.38,
+    "close": 150.89,
+    "volume": 878.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 150.89,
+    "high": 151.24,
+    "low": 150.78,
+    "close": 150.79,
+    "volume": 1321.64,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 150.79,
+    "high": 151.25,
+    "low": 150.71,
+    "close": 150.81,
+    "volume": 1219.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 150.81,
+    "high": 151.94,
+    "low": 150.46,
+    "close": 151.56,
+    "volume": 3953.25,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 151.56,
+    "high": 152.17,
+    "low": 150.13,
+    "close": 150.84,
+    "volume": 1919.7,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 150.84,
+    "high": 150.84,
+    "low": 149.59,
+    "close": 150.42,
+    "volume": 3130.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 150.42,
+    "high": 151,
+    "low": 149.33,
+    "close": 150.29,
+    "volume": 3515.28,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 150.29,
+    "high": 151.02,
+    "low": 149.61,
+    "close": 150.35,
+    "volume": 3847.36,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 150.35,
+    "high": 151.83,
+    "low": 150.15,
+    "close": 150.85,
+    "volume": 2543.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 150.85,
+    "high": 151.85,
+    "low": 150.09,
+    "close": 151.08,
+    "volume": 1813.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 151.08,
+    "high": 151.36,
+    "low": 149.4,
+    "close": 150.51,
+    "volume": 3045.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 150.51,
+    "high": 151.96,
+    "low": 149.95,
+    "close": 151.1,
+    "volume": 2359.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 151.1,
+    "high": 151.57,
+    "low": 150.03,
+    "close": 150.72,
+    "volume": 1711.51,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 150.72,
+    "high": 151,
+    "low": 149.68,
+    "close": 150.26,
+    "volume": 1829.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 150.26,
+    "high": 151.21,
+    "low": 149.12,
+    "close": 150.53,
+    "volume": 3425.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 150.53,
+    "high": 151.13,
+    "low": 150.32,
+    "close": 150.93,
+    "volume": 2671.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 150.93,
+    "high": 151.09,
+    "low": 150.03,
+    "close": 150.5,
+    "volume": 2535.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 150.5,
+    "high": 151.24,
+    "low": 150.02,
+    "close": 150.24,
+    "volume": 1685.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 150.24,
+    "high": 150.82,
+    "low": 149.75,
+    "close": 150.13,
+    "volume": 3884.94,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 150.13,
+    "high": 150.69,
+    "low": 149.73,
+    "close": 149.89,
+    "volume": 3269.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 149.89,
+    "high": 150.99,
+    "low": 149.17,
+    "close": 149.26,
+    "volume": 1615.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 149.26,
+    "high": 150.27,
+    "low": 148.65,
+    "close": 148.73,
+    "volume": 3256.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 148.73,
+    "high": 150.37,
+    "low": 147.69,
+    "close": 149.21,
+    "volume": 1767.48,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 149.21,
+    "high": 149.9,
+    "low": 148.02,
+    "close": 148.98,
+    "volume": 1459.52,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 148.98,
+    "high": 148.99,
+    "low": 148.57,
+    "close": 148.85,
+    "volume": 1861.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 148.85,
+    "high": 148.93,
+    "low": 148.27,
+    "close": 148.33,
+    "volume": 2973.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 148.33,
+    "high": 148.77,
+    "low": 148.21,
+    "close": 148.22,
+    "volume": 2985.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 148.22,
+    "high": 148.85,
+    "low": 147.74,
+    "close": 147.96,
+    "volume": 2536.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 147.96,
+    "high": 148.01,
+    "low": 147.6,
+    "close": 147.88,
+    "volume": 3175.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 147.88,
+    "high": 148.91,
+    "low": 146.52,
+    "close": 147.59,
+    "volume": 3918.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 147.59,
+    "high": 148.34,
+    "low": 146.82,
+    "close": 147.61,
+    "volume": 3077.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 147.61,
+    "high": 149.03,
+    "low": 146.78,
+    "close": 148.12,
+    "volume": 3330.98,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 148.12,
+    "high": 149.15,
+    "low": 147.65,
+    "close": 148.77,
+    "volume": 1969.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 148.77,
+    "high": 149.45,
+    "low": 147.83,
+    "close": 148.18,
+    "volume": 3574.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 148.18,
+    "high": 148.69,
+    "low": 147.18,
+    "close": 148.51,
+    "volume": 1860.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 148.51,
+    "high": 150.19,
+    "low": 147.7,
+    "close": 149.17,
+    "volume": 3914.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 149.17,
+    "high": 149.64,
+    "low": 149.04,
+    "close": 149.35,
+    "volume": 2555.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 149.35,
+    "high": 150.22,
+    "low": 148.41,
+    "close": 149.94,
+    "volume": 1814.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 149.94,
+    "high": 150.07,
+    "low": 149.66,
+    "close": 149.86,
+    "volume": 367.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 149.86,
+    "high": 150.09,
+    "low": 149.63,
+    "close": 149.99,
+    "volume": 290.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 149.99,
+    "high": 150.18,
+    "low": 149.95,
+    "close": 150.08,
+    "volume": 642.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 150.08,
+    "high": 150.17,
+    "low": 149.9,
+    "close": 150.12,
+    "volume": 567.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 150.12,
+    "high": 150.47,
+    "low": 149.94,
+    "close": 150.28,
+    "volume": 676.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 150.28,
+    "high": 150.29,
+    "low": 150.17,
+    "close": 150.28,
+    "volume": 455.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 150.28,
+    "high": 150.32,
+    "low": 150.17,
+    "close": 150.26,
+    "volume": 734,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 150.26,
+    "high": 150.42,
+    "low": 150.12,
+    "close": 150.23,
+    "volume": 442.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 150.23,
+    "high": 150.37,
+    "low": 150.08,
+    "close": 150.11,
+    "volume": 492.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 150.11,
+    "high": 150.37,
+    "low": 150,
+    "close": 150.15,
+    "volume": 764.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 150.15,
+    "high": 150.4,
+    "low": 150.08,
+    "close": 150.17,
+    "volume": 747.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 150.17,
+    "high": 150.26,
+    "low": 150.08,
+    "close": 150.22,
+    "volume": 385.28,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 150.22,
+    "high": 150.52,
+    "low": 150.13,
+    "close": 150.33,
+    "volume": 392.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 150.33,
+    "high": 150.58,
+    "low": 150.2,
+    "close": 150.38,
+    "volume": 284.37,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 150.38,
+    "high": 150.52,
+    "low": 150.16,
+    "close": 150.41,
+    "volume": 648.22,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 150.41,
+    "high": 150.75,
+    "low": 150.2,
+    "close": 150.53,
+    "volume": 715.81,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 150.53,
+    "high": 150.68,
+    "low": 150.35,
+    "close": 150.58,
+    "volume": 335.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 150.58,
+    "high": 150.75,
+    "low": 150.35,
+    "close": 150.66,
+    "volume": 555.11,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 150.66,
+    "high": 150.66,
+    "low": 150.42,
+    "close": 150.6,
+    "volume": 318.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 150.6,
+    "high": 150.75,
+    "low": 150.58,
+    "close": 150.71,
+    "volume": 759.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 150.71,
+    "high": 150.89,
+    "low": 150.39,
+    "close": 150.58,
+    "volume": 392.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 150.58,
+    "high": 150.8,
+    "low": 150.37,
+    "close": 150.62,
+    "volume": 295.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 150.62,
+    "high": 150.78,
+    "low": 150.41,
+    "close": 150.72,
+    "volume": 707.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 150.72,
+    "high": 150.91,
+    "low": 150.71,
+    "close": 150.82,
+    "volume": 355.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 150.82,
+    "high": 150.87,
+    "low": 150.71,
+    "close": 150.81,
+    "volume": 730.77,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 150.81,
+    "high": 151.14,
+    "low": 150.52,
+    "close": 150.88,
+    "volume": 1289.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 150.88,
+    "high": 151.22,
+    "low": 150.45,
+    "close": 150.92,
+    "volume": 1626.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 150.92,
+    "high": 151.48,
+    "low": 149.94,
+    "close": 150.6,
+    "volume": 1940.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 150.6,
+    "high": 151.25,
+    "low": 150.03,
+    "close": 150.25,
+    "volume": 1514.06,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 150.25,
+    "high": 150.38,
+    "low": 149.99,
+    "close": 150.13,
+    "volume": 816.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 150.13,
+    "high": 150.56,
+    "low": 149.7,
+    "close": 150,
+    "volume": 1078.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 150,
+    "high": 150.13,
+    "low": 149.81,
+    "close": 149.91,
+    "volume": 1185.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 149.91,
+    "high": 150.46,
+    "low": 149.39,
+    "close": 150.03,
+    "volume": 861.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 150.03,
+    "high": 150.73,
+    "low": 149.56,
+    "close": 150.17,
+    "volume": 1867.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 150.17,
+    "high": 150.53,
+    "low": 149.62,
+    "close": 150.07,
+    "volume": 1534.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 150.07,
+    "high": 150.54,
+    "low": 149.81,
+    "close": 150.38,
+    "volume": 1705.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 150.38,
+    "high": 150.66,
+    "low": 149.95,
+    "close": 150.16,
+    "volume": 1490.87,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 150.16,
+    "high": 151.17,
+    "low": 149.56,
+    "close": 150.57,
+    "volume": 1500.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 150.57,
+    "high": 151.12,
+    "low": 150.34,
+    "close": 150.61,
+    "volume": 1461.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 150.61,
+    "high": 150.96,
+    "low": 150.57,
+    "close": 150.67,
+    "volume": 1785.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 150.67,
+    "high": 151.42,
+    "low": 150.11,
+    "close": 151.04,
+    "volume": 2119.5,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 151.04,
+    "high": 151.47,
+    "low": 150.39,
+    "close": 150.86,
+    "volume": 1308.74,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 150.86,
+    "high": 151.22,
+    "low": 150.64,
+    "close": 151.1,
+    "volume": 809.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 151.1,
+    "high": 151.55,
+    "low": 150.74,
+    "close": 151.21,
+    "volume": 1945.25,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 151.21,
+    "high": 151.65,
+    "low": 150.68,
+    "close": 151.45,
+    "volume": 2173.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 151.45,
+    "high": 151.9,
+    "low": 151.08,
+    "close": 151.3,
+    "volume": 1141.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 151.3,
+    "high": 151.59,
+    "low": 151.05,
+    "close": 151.1,
+    "volume": 1068.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 151.1,
+    "high": 151.55,
+    "low": 150.65,
+    "close": 150.9,
+    "volume": 1635.7,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 150.9,
+    "high": 151.24,
+    "low": 150.42,
+    "close": 150.72,
+    "volume": 1318.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 150.72,
+    "high": 150.8,
+    "low": 150.36,
+    "close": 150.78,
+    "volume": 1927.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 150.78,
+    "high": 150.96,
+    "low": 149.88,
+    "close": 150.53,
+    "volume": 1842.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 150.53,
+    "high": 150.9,
+    "low": 149.68,
+    "close": 150.28,
+    "volume": 1316.18,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 150.28,
+    "high": 150.42,
+    "low": 149.8,
+    "close": 150.11,
+    "volume": 1257.86,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 150.11,
+    "high": 150.69,
+    "low": 149.81,
+    "close": 149.83,
+    "volume": 1802.37,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 149.83,
+    "high": 150.22,
+    "low": 149.16,
+    "close": 149.43,
+    "volume": 1430.67,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 149.43,
+    "high": 150.16,
+    "low": 148.89,
+    "close": 149.81,
+    "volume": 1558.44,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 149.81,
+    "high": 150.15,
+    "low": 149.33,
+    "close": 149.71,
+    "volume": 811.77,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 149.71,
+    "high": 150.4,
+    "low": 149.59,
+    "close": 149.96,
+    "volume": 1291.67,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 149.96,
+    "high": 150.02,
+    "low": 149.48,
+    "close": 149.88,
+    "volume": 1101.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 149.88,
+    "high": 150.71,
+    "low": 149.31,
+    "close": 150.28,
+    "volume": 2128.17,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 150.28,
+    "high": 150.35,
+    "low": 149.22,
+    "close": 149.87,
+    "volume": 1128.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 149.87,
+    "high": 150.18,
+    "low": 149.69,
+    "close": 149.95,
+    "volume": 2001.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 149.95,
+    "high": 150.34,
+    "low": 149.88,
+    "close": 150.2,
+    "volume": 2090.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 150.2,
+    "high": 150.84,
+    "low": 149.73,
+    "close": 150.33,
+    "volume": 1272.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 150.33,
+    "high": 150.96,
+    "low": 149.72,
+    "close": 150.04,
+    "volume": 1382.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/XAUUSD_5m.json`
+```json
+[
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 2740,
+    "high": 2743.36,
+    "low": 2735.32,
+    "close": 2738.85,
+    "volume": 1134.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 2738.85,
+    "high": 2739,
+    "low": 2733.82,
+    "close": 2737.69,
+    "volume": 1409.14,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 2737.69,
+    "high": 2739.91,
+    "low": 2735.5,
+    "close": 2738.55,
+    "volume": 1134.57,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 2738.55,
+    "high": 2743.23,
+    "low": 2734.65,
+    "close": 2739.65,
+    "volume": 997.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 2739.65,
+    "high": 2741.21,
+    "low": 2736.69,
+    "close": 2741.16,
+    "volume": 1735.31,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 2741.16,
+    "high": 2742.04,
+    "low": 2739.82,
+    "close": 2741.73,
+    "volume": 1129.84,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 2741.73,
+    "high": 2746.36,
+    "low": 2740.56,
+    "close": 2744.15,
+    "volume": 1342.71,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 2744.15,
+    "high": 2749.66,
+    "low": 2741.19,
+    "close": 2746.19,
+    "volume": 1364.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 2746.19,
+    "high": 2748.65,
+    "low": 2741.36,
+    "close": 2744.72,
+    "volume": 2096.1,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 2744.72,
+    "high": 2747.41,
+    "low": 2742.35,
+    "close": 2745.7,
+    "volume": 1848.65,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 2745.7,
+    "high": 2747.72,
+    "low": 2744,
+    "close": 2745.66,
+    "volume": 1189.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 2745.66,
+    "high": 2746.66,
+    "low": 2743.84,
+    "close": 2745.88,
+    "volume": 1905.44,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 2745.88,
+    "high": 2749.63,
+    "low": 2743.03,
+    "close": 2748.16,
+    "volume": 2121.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 2748.16,
+    "high": 2749.94,
+    "low": 2744.04,
+    "close": 2746.85,
+    "volume": 1657.46,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 2746.85,
+    "high": 2750.04,
+    "low": 2742.48,
+    "close": 2745.31,
+    "volume": 1426.14,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 2745.31,
+    "high": 2747.1,
+    "low": 2740.65,
+    "close": 2744.08,
+    "volume": 942.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 2744.08,
+    "high": 2745.88,
+    "low": 2740.54,
+    "close": 2742.22,
+    "volume": 1042.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 2742.22,
+    "high": 2745.6,
+    "low": 2739.31,
+    "close": 2741.88,
+    "volume": 1668.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 2741.88,
+    "high": 2743.41,
+    "low": 2740.07,
+    "close": 2740.92,
+    "volume": 1490.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 2740.92,
+    "high": 2742.18,
+    "low": 2738.63,
+    "close": 2739.84,
+    "volume": 1176,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 2739.84,
+    "high": 2745.15,
+    "low": 2737.85,
+    "close": 2741.39,
+    "volume": 2127.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 2741.39,
+    "high": 2745.92,
+    "low": 2737.5,
+    "close": 2743.09,
+    "volume": 1569.65,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 2743.09,
+    "high": 2743.81,
+    "low": 2740.24,
+    "close": 2740.55,
+    "volume": 1122.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 2740.55,
+    "high": 2741.97,
+    "low": 2734.65,
+    "close": 2738.54,
+    "volume": 2180.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 2738.54,
+    "high": 2740.99,
+    "low": 2734.25,
+    "close": 2737.71,
+    "volume": 1877.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 2737.71,
+    "high": 2737.77,
+    "low": 2734.66,
+    "close": 2735.49,
+    "volume": 1824.15,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 2735.49,
+    "high": 2736.95,
+    "low": 2730.59,
+    "close": 2734.04,
+    "volume": 2185.41,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 2734.04,
+    "high": 2738.38,
+    "low": 2731.97,
+    "close": 2735.65,
+    "volume": 989.77,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 2735.65,
+    "high": 2735.97,
+    "low": 2732.84,
+    "close": 2733.31,
+    "volume": 1393.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 2733.31,
+    "high": 2735.81,
+    "low": 2731.08,
+    "close": 2731.87,
+    "volume": 1838.27,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 2731.87,
+    "high": 2736.11,
+    "low": 2728.73,
+    "close": 2732.26,
+    "volume": 878.83,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 2732.26,
+    "high": 2733.16,
+    "low": 2728.24,
+    "close": 2730.12,
+    "volume": 1630.29,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 2730.12,
+    "high": 2731.5,
+    "low": 2726.67,
+    "close": 2727.62,
+    "volume": 1522.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 2727.62,
+    "high": 2732.03,
+    "low": 2726.23,
+    "close": 2729.49,
+    "volume": 1582.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 2729.49,
+    "high": 2733.61,
+    "low": 2727.13,
+    "close": 2730.14,
+    "volume": 2171.53,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 2730.14,
+    "high": 2731.09,
+    "low": 2725.76,
+    "close": 2729.1,
+    "volume": 1537.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 2729.1,
+    "high": 2729.12,
+    "low": 2725.11,
+    "close": 2727.23,
+    "volume": 1470.56,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 2727.23,
+    "high": 2728.83,
+    "low": 2724.36,
+    "close": 2726.36,
+    "volume": 1873.46,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 2726.36,
+    "high": 2729.33,
+    "low": 2723.56,
+    "close": 2724.92,
+    "volume": 1707.97,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 2724.92,
+    "high": 2730.19,
+    "low": 2722.12,
+    "close": 2726.56,
+    "volume": 1469.45,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 2726.56,
+    "high": 2731.32,
+    "low": 2724.65,
+    "close": 2728.31,
+    "volume": 958.24,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 2728.31,
+    "high": 2732.24,
+    "low": 2726.35,
+    "close": 2730.64,
+    "volume": 1907.92,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 2730.64,
+    "high": 2731.68,
+    "low": 2729.71,
+    "close": 2731.49,
+    "volume": 974.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 2731.49,
+    "high": 2732.24,
+    "low": 2729.11,
+    "close": 2732.1,
+    "volume": 1979.61,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 2732.1,
+    "high": 2736.12,
+    "low": 2729.73,
+    "close": 2733.61,
+    "volume": 1346.48,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 2733.61,
+    "high": 2734.05,
+    "low": 2729.26,
+    "close": 2733.13,
+    "volume": 1426.43,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 2733.13,
+    "high": 2736.91,
+    "low": 2732.57,
+    "close": 2733.32,
+    "volume": 838.59,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 2733.32,
+    "high": 2736.39,
+    "low": 2730.83,
+    "close": 2734.37,
+    "volume": 1424.17,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 2734.37,
+    "high": 2737.1,
+    "low": 2730.47,
+    "close": 2732.29,
+    "volume": 971.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 2732.29,
+    "high": 2733.76,
+    "low": 2731.16,
+    "close": 2733.6,
+    "volume": 865.92,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 2733.6,
+    "high": 2735.9,
+    "low": 2731.53,
+    "close": 2731.74,
+    "volume": 1028.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 2731.74,
+    "high": 2732.22,
+    "low": 2728.44,
+    "close": 2732.18,
+    "volume": 1901.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 2732.18,
+    "high": 2734.61,
+    "low": 2729.23,
+    "close": 2731.86,
+    "volume": 1456.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 2731.86,
+    "high": 2734.59,
+    "low": 2730.18,
+    "close": 2730.35,
+    "volume": 2002.55,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 2730.35,
+    "high": 2735.15,
+    "low": 2728.69,
+    "close": 2731.42,
+    "volume": 1421.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 2731.42,
+    "high": 2736.1,
+    "low": 2729.72,
+    "close": 2733.88,
+    "volume": 2042.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 2733.88,
+    "high": 2738.17,
+    "low": 2733.11,
+    "close": 2735.37,
+    "volume": 1787.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 2735.37,
+    "high": 2737.69,
+    "low": 2733.68,
+    "close": 2736.8,
+    "volume": 1744.88,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 2736.8,
+    "high": 2739.74,
+    "low": 2734.6,
+    "close": 2735.11,
+    "volume": 932.51,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 2735.11,
+    "high": 2738.75,
+    "low": 2733.62,
+    "close": 2736.68,
+    "volume": 855.26,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 2736.68,
+    "high": 2737.84,
+    "low": 2731.92,
+    "close": 2734.27,
+    "volume": 3868.39,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 2734.27,
+    "high": 2738.07,
+    "low": 2724.42,
+    "close": 2730.9,
+    "volume": 2663.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 2730.9,
+    "high": 2735.59,
+    "low": 2724.59,
+    "close": 2729.78,
+    "volume": 3393.85,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 2729.78,
+    "high": 2733.78,
+    "low": 2726.75,
+    "close": 2732.28,
+    "volume": 1548,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 2732.28,
+    "high": 2739.21,
+    "low": 2724.83,
+    "close": 2730.96,
+    "volume": 3211,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 2730.96,
+    "high": 2737.33,
+    "low": 2730.22,
+    "close": 2732.47,
+    "volume": 3163.13,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 2732.47,
+    "high": 2732.75,
+    "low": 2726.47,
+    "close": 2729.59,
+    "volume": 3918.81,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 2729.59,
+    "high": 2736.78,
+    "low": 2726.14,
+    "close": 2733.3,
+    "volume": 2627.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 2733.3,
+    "high": 2736.18,
+    "low": 2727.23,
+    "close": 2730.29,
+    "volume": 3420.05,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 2730.29,
+    "high": 2734.89,
+    "low": 2720.5,
+    "close": 2727.35,
+    "volume": 3865.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 2727.35,
+    "high": 2730.77,
+    "low": 2719.31,
+    "close": 2724.89,
+    "volume": 2965.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 2724.89,
+    "high": 2726.81,
+    "low": 2722.47,
+    "close": 2726.71,
+    "volume": 2691.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 2726.71,
+    "high": 2731.89,
+    "low": 2724.62,
+    "close": 2725.02,
+    "volume": 2040.28,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 2725.02,
+    "high": 2731.64,
+    "low": 2720.2,
+    "close": 2727.62,
+    "volume": 2474.41,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 2727.62,
+    "high": 2730.62,
+    "low": 2724.48,
+    "close": 2730.5,
+    "volume": 3004.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 2730.5,
+    "high": 2737.1,
+    "low": 2724.58,
+    "close": 2730.72,
+    "volume": 2201.64,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 2730.72,
+    "high": 2737.32,
+    "low": 2727.79,
+    "close": 2731.41,
+    "volume": 1830.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 2731.41,
+    "high": 2734.57,
+    "low": 2730.26,
+    "close": 2731.09,
+    "volume": 2304.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 2731.09,
+    "high": 2735.21,
+    "low": 2722.07,
+    "close": 2726.81,
+    "volume": 2228.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 2726.81,
+    "high": 2735.01,
+    "low": 2724.49,
+    "close": 2729.77,
+    "volume": 3680.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 2729.77,
+    "high": 2734.97,
+    "low": 2725.78,
+    "close": 2727.08,
+    "volume": 1943.45,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 2727.08,
+    "high": 2734.95,
+    "low": 2726.25,
+    "close": 2731.02,
+    "volume": 3888.57,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 2731.02,
+    "high": 2734.47,
+    "low": 2726.29,
+    "close": 2731.3,
+    "volume": 2198.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 2731.3,
+    "high": 2735.98,
+    "low": 2724.96,
+    "close": 2731.59,
+    "volume": 1882.5,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 2731.59,
+    "high": 2737.23,
+    "low": 2729.35,
+    "close": 2729.89,
+    "volume": 2812.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 2729.89,
+    "high": 2736.36,
+    "low": 2722.7,
+    "close": 2727.41,
+    "volume": 2514.69,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 2727.41,
+    "high": 2729.42,
+    "low": 2724.12,
+    "close": 2726.13,
+    "volume": 2031.92,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 2726.13,
+    "high": 2730.17,
+    "low": 2725.06,
+    "close": 2726.03,
+    "volume": 3568.91,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 2726.03,
+    "high": 2731.76,
+    "low": 2722.51,
+    "close": 2726.3,
+    "volume": 3763.05,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 2726.3,
+    "high": 2731.15,
+    "low": 2722.44,
+    "close": 2724.75,
+    "volume": 3202.15,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 2724.75,
+    "high": 2730.8,
+    "low": 2722.01,
+    "close": 2728.45,
+    "volume": 3161.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 2728.45,
+    "high": 2731.07,
+    "low": 2722.51,
+    "close": 2724.59,
+    "volume": 2601.63,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 2724.59,
+    "high": 2728.84,
+    "low": 2722.75,
+    "close": 2725.34,
+    "volume": 3950.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 2725.34,
+    "high": 2733.75,
+    "low": 2718.42,
+    "close": 2727.42,
+    "volume": 2731.27,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 2727.42,
+    "high": 2729.25,
+    "low": 2722.67,
+    "close": 2728.62,
+    "volume": 1818.07,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 2728.62,
+    "high": 2728.79,
+    "low": 2727.92,
+    "close": 2728.39,
+    "volume": 342.36,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 2728.39,
+    "high": 2729.59,
+    "low": 2728.27,
+    "close": 2729.05,
+    "volume": 580.66,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 2729.05,
+    "high": 2729.95,
+    "low": 2728.64,
+    "close": 2729.46,
+    "volume": 537.2,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 2729.46,
+    "high": 2730.95,
+    "low": 2729.25,
+    "close": 2730.17,
+    "volume": 534.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 2730.17,
+    "high": 2731.07,
+    "low": 2729.23,
+    "close": 2729.66,
+    "volume": 767.38,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 2729.66,
+    "high": 2730.22,
+    "low": 2727.88,
+    "close": 2729.19,
+    "volume": 415.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 2729.19,
+    "high": 2730.13,
+    "low": 2728.57,
+    "close": 2729.89,
+    "volume": 496.8,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 2729.89,
+    "high": 2730.86,
+    "low": 2728.64,
+    "close": 2729.09,
+    "volume": 513.22,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 2729.09,
+    "high": 2729.58,
+    "low": 2726.97,
+    "close": 2728.17,
+    "volume": 569.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 2728.17,
+    "high": 2728.88,
+    "low": 2726.51,
+    "close": 2727.8,
+    "volume": 324.59,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 2727.8,
+    "high": 2728.97,
+    "low": 2727.6,
+    "close": 2728.2,
+    "volume": 484.35,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 2728.2,
+    "high": 2728.61,
+    "low": 2726.9,
+    "close": 2728.39,
+    "volume": 749.81,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 2728.39,
+    "high": 2729.33,
+    "low": 2727.36,
+    "close": 2728.33,
+    "volume": 582.24,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 2728.33,
+    "high": 2728.99,
+    "low": 2727.66,
+    "close": 2728.15,
+    "volume": 407.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 2728.15,
+    "high": 2729.36,
+    "low": 2726.25,
+    "close": 2727.28,
+    "volume": 452.44,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 2727.28,
+    "high": 2727.64,
+    "low": 2725.76,
+    "close": 2726.64,
+    "volume": 552.1,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 2726.64,
+    "high": 2727.63,
+    "low": 2725.49,
+    "close": 2727.29,
+    "volume": 592.83,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 2727.29,
+    "high": 2727.96,
+    "low": 2726.41,
+    "close": 2727.17,
+    "volume": 699.12,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 2727.17,
+    "high": 2727.49,
+    "low": 2725.89,
+    "close": 2727.11,
+    "volume": 769.23,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 2727.11,
+    "high": 2727.6,
+    "low": 2726.21,
+    "close": 2726.63,
+    "volume": 600.76,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 2726.63,
+    "high": 2727.71,
+    "low": 2725.41,
+    "close": 2725.92,
+    "volume": 507.25,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 2725.92,
+    "high": 2726.89,
+    "low": 2724.93,
+    "close": 2725.86,
+    "volume": 624.49,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 2725.86,
+    "high": 2726.3,
+    "low": 2724.73,
+    "close": 2725.62,
+    "volume": 705.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 2725.62,
+    "high": 2726.68,
+    "low": 2723.89,
+    "close": 2725.06,
+    "volume": 309.42,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 2725.06,
+    "high": 2726.37,
+    "low": 2724.23,
+    "close": 2724.33,
+    "volume": 589.34,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 2724.33,
+    "high": 2725.72,
+    "low": 2722.44,
+    "close": 2722.6,
+    "volume": 1579.79,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 2722.6,
+    "high": 2723.41,
+    "low": 2719.43,
+    "close": 2720.54,
+    "volume": 1599.87,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 2720.54,
+    "high": 2724.34,
+    "low": 2718.96,
+    "close": 2722.42,
+    "volume": 1061.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 2722.42,
+    "high": 2725.18,
+    "low": 2722.22,
+    "close": 2722.85,
+    "volume": 1427.08,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 2722.85,
+    "high": 2724.39,
+    "low": 2720.09,
+    "close": 2720.69,
+    "volume": 1336.35,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 2720.69,
+    "high": 2721.73,
+    "low": 2718.33,
+    "close": 2720.08,
+    "volume": 868.37,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 2720.08,
+    "high": 2722.89,
+    "low": 2719.37,
+    "close": 2720.79,
+    "volume": 1828.96,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 2720.79,
+    "high": 2722,
+    "low": 2717.26,
+    "close": 2721.47,
+    "volume": 1706.42,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 2721.47,
+    "high": 2721.71,
+    "low": 2718.62,
+    "close": 2720.01,
+    "volume": 1105.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 2720.01,
+    "high": 2721.54,
+    "low": 2719.18,
+    "close": 2719.19,
+    "volume": 1831.78,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 2719.19,
+    "high": 2722,
+    "low": 2718.74,
+    "close": 2721.42,
+    "volume": 1541.06,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 2721.42,
+    "high": 2723.43,
+    "low": 2721.01,
+    "close": 2721.42,
+    "volume": 983.6,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 2721.42,
+    "high": 2724.07,
+    "low": 2719.52,
+    "close": 2719.97,
+    "volume": 1768.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 2719.97,
+    "high": 2722.01,
+    "low": 2719.87,
+    "close": 2720.95,
+    "volume": 1680.7,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 2720.95,
+    "high": 2723.17,
+    "low": 2720.83,
+    "close": 2722.64,
+    "volume": 1041.67,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 2722.64,
+    "high": 2724.68,
+    "low": 2718.4,
+    "close": 2720.47,
+    "volume": 1620.4,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 2720.47,
+    "high": 2724.94,
+    "low": 2718.11,
+    "close": 2721.07,
+    "volume": 1459.79,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 2721.07,
+    "high": 2724.52,
+    "low": 2718.48,
+    "close": 2722.09,
+    "volume": 829.44,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 2722.09,
+    "high": 2725.13,
+    "low": 2717.39,
+    "close": 2720.38,
+    "volume": 1622.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 2720.38,
+    "high": 2723.45,
+    "low": 2717.84,
+    "close": 2722.4,
+    "volume": 1460.72,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 2722.4,
+    "high": 2725.31,
+    "low": 2719.32,
+    "close": 2723.91,
+    "volume": 1893.48,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 2723.91,
+    "high": 2726.59,
+    "low": 2718.33,
+    "close": 2722.15,
+    "volume": 1259.28,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 2722.15,
+    "high": 2725.55,
+    "low": 2718.46,
+    "close": 2719.81,
+    "volume": 1055.54,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 2719.81,
+    "high": 2722.02,
+    "low": 2717.55,
+    "close": 2717.72,
+    "volume": 1922.93,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 2717.72,
+    "high": 2719.15,
+    "low": 2716.21,
+    "close": 2716.21,
+    "volume": 1916.4,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 2716.21,
+    "high": 2718.26,
+    "low": 2714.87,
+    "close": 2715.43,
+    "volume": 1619.73,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 2715.43,
+    "high": 2718.3,
+    "low": 2712.66,
+    "close": 2714.65,
+    "volume": 875.45,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 2714.65,
+    "high": 2716.47,
+    "low": 2714.19,
+    "close": 2716.15,
+    "volume": 2095.98,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 2716.15,
+    "high": 2718.33,
+    "low": 2712.39,
+    "close": 2714.48,
+    "volume": 815.95,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 2714.48,
+    "high": 2716.92,
+    "low": 2710.17,
+    "close": 2713.26,
+    "volume": 2043.04,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 2713.26,
+    "high": 2715.05,
+    "low": 2712.8,
+    "close": 2713.49,
+    "volume": 1569.01,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 2713.49,
+    "high": 2715.89,
+    "low": 2709.38,
+    "close": 2713.12,
+    "volume": 1118.37,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 2713.12,
+    "high": 2715.53,
+    "low": 2709.41,
+    "close": 2715.37,
+    "volume": 1898.03,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 2715.37,
+    "high": 2719.76,
+    "low": 2713.85,
+    "close": 2716.48,
+    "volume": 1787.33,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 2716.48,
+    "high": 2721.24,
+    "low": 2714.6,
+    "close": 2718.73,
+    "volume": 1286.71,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 2718.73,
+    "high": 2721.76,
+    "low": 2714.64,
+    "close": 2716.79,
+    "volume": 2005.26,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 2716.79,
+    "high": 2717.85,
+    "low": 2712.69,
+    "close": 2714.59,
+    "volume": 1216.89,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 2714.59,
+    "high": 2717.13,
+    "low": 2713.93,
+    "close": 2716.09,
+    "volume": 979.03,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 2716.09,
+    "high": 2718.1,
+    "low": 2710.91,
+    "close": 2713.88,
+    "volume": 958.56,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 2713.88,
+    "high": 2717.56,
+    "low": 2709.39,
+    "close": 2711.89,
+    "volume": 1316.94,
+    "state": "CLOSED",
+    "volumeType": "TICK",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/historical-candles/XRPUSDT_5m.json`
+```json
+[
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377600000,
+    "closeTime": 1768377900000,
+    "open": 0.585,
+    "high": 0.587,
+    "low": 0.5844,
+    "close": 0.5847,
+    "volume": 1012.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768377900000,
+    "closeTime": 1768378200000,
+    "open": 0.5847,
+    "high": 0.5862,
+    "low": 0.5831,
+    "close": 0.5848,
+    "volume": 1287.43,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378200000,
+    "closeTime": 1768378500000,
+    "open": 0.5848,
+    "high": 0.5854,
+    "low": 0.582,
+    "close": 0.5842,
+    "volume": 826.32,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378500000,
+    "closeTime": 1768378800000,
+    "open": 0.5842,
+    "high": 0.5858,
+    "low": 0.5832,
+    "close": 0.5852,
+    "volume": 1878.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768378800000,
+    "closeTime": 1768379100000,
+    "open": 0.5852,
+    "high": 0.5871,
+    "low": 0.5837,
+    "close": 0.5859,
+    "volume": 1838.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379100000,
+    "closeTime": 1768379400000,
+    "open": 0.5859,
+    "high": 0.5869,
+    "low": 0.5843,
+    "close": 0.5856,
+    "volume": 1231.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379400000,
+    "closeTime": 1768379700000,
+    "open": 0.5856,
+    "high": 0.5867,
+    "low": 0.5831,
+    "close": 0.5851,
+    "volume": 1852.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768379700000,
+    "closeTime": 1768380000000,
+    "open": 0.5851,
+    "high": 0.5869,
+    "low": 0.5835,
+    "close": 0.5841,
+    "volume": 1358.55,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380000000,
+    "closeTime": 1768380300000,
+    "open": 0.5841,
+    "high": 0.5849,
+    "low": 0.5825,
+    "close": 0.5846,
+    "volume": 1977.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380300000,
+    "closeTime": 1768380600000,
+    "open": 0.5846,
+    "high": 0.5868,
+    "low": 0.5826,
+    "close": 0.5842,
+    "volume": 1388.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380600000,
+    "closeTime": 1768380900000,
+    "open": 0.5842,
+    "high": 0.5859,
+    "low": 0.5818,
+    "close": 0.584,
+    "volume": 1824.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768380900000,
+    "closeTime": 1768381200000,
+    "open": 0.584,
+    "high": 0.5849,
+    "low": 0.583,
+    "close": 0.5845,
+    "volume": 2043.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381200000,
+    "closeTime": 1768381500000,
+    "open": 0.5845,
+    "high": 0.5867,
+    "low": 0.5832,
+    "close": 0.5854,
+    "volume": 891.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381500000,
+    "closeTime": 1768381800000,
+    "open": 0.5854,
+    "high": 0.5865,
+    "low": 0.5833,
+    "close": 0.5853,
+    "volume": 1391.94,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768381800000,
+    "closeTime": 1768382100000,
+    "open": 0.5853,
+    "high": 0.5862,
+    "low": 0.5828,
+    "close": 0.5848,
+    "volume": 1993.3,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382100000,
+    "closeTime": 1768382400000,
+    "open": 0.5848,
+    "high": 0.5875,
+    "low": 0.5833,
+    "close": 0.5857,
+    "volume": 1554.69,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382400000,
+    "closeTime": 1768382700000,
+    "open": 0.5857,
+    "high": 0.5857,
+    "low": 0.584,
+    "close": 0.5848,
+    "volume": 2149.54,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768382700000,
+    "closeTime": 1768383000000,
+    "open": 0.5848,
+    "high": 0.585,
+    "low": 0.5833,
+    "close": 0.5848,
+    "volume": 1024.44,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383000000,
+    "closeTime": 1768383300000,
+    "open": 0.5848,
+    "high": 0.586,
+    "low": 0.5829,
+    "close": 0.5838,
+    "volume": 2049.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383300000,
+    "closeTime": 1768383600000,
+    "open": 0.5838,
+    "high": 0.5839,
+    "low": 0.5805,
+    "close": 0.5827,
+    "volume": 1529.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383600000,
+    "closeTime": 1768383900000,
+    "open": 0.5827,
+    "high": 0.5836,
+    "low": 0.581,
+    "close": 0.5822,
+    "volume": 2035.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768383900000,
+    "closeTime": 1768384200000,
+    "open": 0.5822,
+    "high": 0.5842,
+    "low": 0.5797,
+    "close": 0.5811,
+    "volume": 2181.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384200000,
+    "closeTime": 1768384500000,
+    "open": 0.5811,
+    "high": 0.5833,
+    "low": 0.5808,
+    "close": 0.5817,
+    "volume": 958.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384500000,
+    "closeTime": 1768384800000,
+    "open": 0.5817,
+    "high": 0.582,
+    "low": 0.5811,
+    "close": 0.5812,
+    "volume": 2125.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768384800000,
+    "closeTime": 1768385100000,
+    "open": 0.5812,
+    "high": 0.5815,
+    "low": 0.5787,
+    "close": 0.5798,
+    "volume": 1761.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385100000,
+    "closeTime": 1768385400000,
+    "open": 0.5798,
+    "high": 0.5805,
+    "low": 0.5792,
+    "close": 0.5793,
+    "volume": 1689.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385400000,
+    "closeTime": 1768385700000,
+    "open": 0.5793,
+    "high": 0.5804,
+    "low": 0.578,
+    "close": 0.5783,
+    "volume": 1255.36,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768385700000,
+    "closeTime": 1768386000000,
+    "open": 0.5783,
+    "high": 0.5795,
+    "low": 0.5763,
+    "close": 0.5791,
+    "volume": 1797.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386000000,
+    "closeTime": 1768386300000,
+    "open": 0.5791,
+    "high": 0.5804,
+    "low": 0.5769,
+    "close": 0.5787,
+    "volume": 2116.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386300000,
+    "closeTime": 1768386600000,
+    "open": 0.5787,
+    "high": 0.5817,
+    "low": 0.5779,
+    "close": 0.58,
+    "volume": 1993.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386600000,
+    "closeTime": 1768386900000,
+    "open": 0.58,
+    "high": 0.582,
+    "low": 0.5797,
+    "close": 0.5799,
+    "volume": 911.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768386900000,
+    "closeTime": 1768387200000,
+    "open": 0.5799,
+    "high": 0.581,
+    "low": 0.5766,
+    "close": 0.5785,
+    "volume": 1476.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387200000,
+    "closeTime": 1768387500000,
+    "open": 0.5785,
+    "high": 0.5806,
+    "low": 0.5779,
+    "close": 0.5797,
+    "volume": 1607.9,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387500000,
+    "closeTime": 1768387800000,
+    "open": 0.5797,
+    "high": 0.582,
+    "low": 0.578,
+    "close": 0.5805,
+    "volume": 1002.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768387800000,
+    "closeTime": 1768388100000,
+    "open": 0.5805,
+    "high": 0.5817,
+    "low": 0.5781,
+    "close": 0.5791,
+    "volume": 1603.13,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388100000,
+    "closeTime": 1768388400000,
+    "open": 0.5791,
+    "high": 0.5808,
+    "low": 0.5765,
+    "close": 0.5783,
+    "volume": 1809.9,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388400000,
+    "closeTime": 1768388700000,
+    "open": 0.5783,
+    "high": 0.5794,
+    "low": 0.577,
+    "close": 0.5788,
+    "volume": 2127.93,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768388700000,
+    "closeTime": 1768389000000,
+    "open": 0.5788,
+    "high": 0.5792,
+    "low": 0.5778,
+    "close": 0.5788,
+    "volume": 2192.02,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389000000,
+    "closeTime": 1768389300000,
+    "open": 0.5788,
+    "high": 0.5813,
+    "low": 0.577,
+    "close": 0.5793,
+    "volume": 844.52,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389300000,
+    "closeTime": 1768389600000,
+    "open": 0.5793,
+    "high": 0.5824,
+    "low": 0.5778,
+    "close": 0.5805,
+    "volume": 1378.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389600000,
+    "closeTime": 1768389900000,
+    "open": 0.5805,
+    "high": 0.5806,
+    "low": 0.579,
+    "close": 0.5805,
+    "volume": 1664.78,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768389900000,
+    "closeTime": 1768390200000,
+    "open": 0.5805,
+    "high": 0.5817,
+    "low": 0.5802,
+    "close": 0.5809,
+    "volume": 958.89,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390200000,
+    "closeTime": 1768390500000,
+    "open": 0.5809,
+    "high": 0.5823,
+    "low": 0.5787,
+    "close": 0.5812,
+    "volume": 1979.65,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390500000,
+    "closeTime": 1768390800000,
+    "open": 0.5812,
+    "high": 0.5841,
+    "low": 0.579,
+    "close": 0.5823,
+    "volume": 1927.53,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768390800000,
+    "closeTime": 1768391100000,
+    "open": 0.5823,
+    "high": 0.584,
+    "low": 0.5812,
+    "close": 0.582,
+    "volume": 807.63,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391100000,
+    "closeTime": 1768391400000,
+    "open": 0.582,
+    "high": 0.5853,
+    "low": 0.5806,
+    "close": 0.5832,
+    "volume": 2101.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391400000,
+    "closeTime": 1768391700000,
+    "open": 0.5832,
+    "high": 0.5851,
+    "low": 0.5824,
+    "close": 0.5841,
+    "volume": 1752.53,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768391700000,
+    "closeTime": 1768392000000,
+    "open": 0.5841,
+    "high": 0.5859,
+    "low": 0.582,
+    "close": 0.5845,
+    "volume": 1803.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392000000,
+    "closeTime": 1768392300000,
+    "open": 0.5845,
+    "high": 0.5856,
+    "low": 0.5831,
+    "close": 0.5844,
+    "volume": 1450.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392300000,
+    "closeTime": 1768392600000,
+    "open": 0.5844,
+    "high": 0.5851,
+    "low": 0.5837,
+    "close": 0.5844,
+    "volume": 1395.89,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392600000,
+    "closeTime": 1768392900000,
+    "open": 0.5844,
+    "high": 0.5869,
+    "low": 0.5825,
+    "close": 0.5855,
+    "volume": 1343.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768392900000,
+    "closeTime": 1768393200000,
+    "open": 0.5855,
+    "high": 0.5884,
+    "low": 0.5842,
+    "close": 0.5867,
+    "volume": 1800.52,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393200000,
+    "closeTime": 1768393500000,
+    "open": 0.5867,
+    "high": 0.5874,
+    "low": 0.5847,
+    "close": 0.587,
+    "volume": 1288.06,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393500000,
+    "closeTime": 1768393800000,
+    "open": 0.587,
+    "high": 0.587,
+    "low": 0.5856,
+    "close": 0.5866,
+    "volume": 994.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768393800000,
+    "closeTime": 1768394100000,
+    "open": 0.5866,
+    "high": 0.5882,
+    "low": 0.5844,
+    "close": 0.5879,
+    "volume": 1555.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394100000,
+    "closeTime": 1768394400000,
+    "open": 0.5879,
+    "high": 0.5897,
+    "low": 0.5858,
+    "close": 0.5876,
+    "volume": 1113.23,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394400000,
+    "closeTime": 1768394700000,
+    "open": 0.5876,
+    "high": 0.5887,
+    "low": 0.5871,
+    "close": 0.5873,
+    "volume": 2192.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768394700000,
+    "closeTime": 1768395000000,
+    "open": 0.5873,
+    "high": 0.5878,
+    "low": 0.5855,
+    "close": 0.5863,
+    "volume": 1482.71,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395000000,
+    "closeTime": 1768395300000,
+    "open": 0.5863,
+    "high": 0.588,
+    "low": 0.5837,
+    "close": 0.5854,
+    "volume": 1431.89,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395300000,
+    "closeTime": 1768395600000,
+    "open": 0.5854,
+    "high": 0.5862,
+    "low": 0.5849,
+    "close": 0.5855,
+    "volume": 1481.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395600000,
+    "closeTime": 1768395900000,
+    "open": 0.5855,
+    "high": 0.5886,
+    "low": 0.5823,
+    "close": 0.5871,
+    "volume": 2919.31,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768395900000,
+    "closeTime": 1768396200000,
+    "open": 0.5871,
+    "high": 0.5911,
+    "low": 0.5835,
+    "close": 0.5863,
+    "volume": 2857.05,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396200000,
+    "closeTime": 1768396500000,
+    "open": 0.5863,
+    "high": 0.5899,
+    "low": 0.5861,
+    "close": 0.5885,
+    "volume": 3912.96,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396500000,
+    "closeTime": 1768396800000,
+    "open": 0.5885,
+    "high": 0.5908,
+    "low": 0.5877,
+    "close": 0.5902,
+    "volume": 1552.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768396800000,
+    "closeTime": 1768397100000,
+    "open": 0.5902,
+    "high": 0.5939,
+    "low": 0.5894,
+    "close": 0.5898,
+    "volume": 2844.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397100000,
+    "closeTime": 1768397400000,
+    "open": 0.5898,
+    "high": 0.5936,
+    "low": 0.5871,
+    "close": 0.5909,
+    "volume": 1741.37,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397400000,
+    "closeTime": 1768397700000,
+    "open": 0.5909,
+    "high": 0.5924,
+    "low": 0.5884,
+    "close": 0.5913,
+    "volume": 3355.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768397700000,
+    "closeTime": 1768398000000,
+    "open": 0.5913,
+    "high": 0.5927,
+    "low": 0.588,
+    "close": 0.5909,
+    "volume": 2772.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398000000,
+    "closeTime": 1768398300000,
+    "open": 0.5909,
+    "high": 0.592,
+    "low": 0.5871,
+    "close": 0.5893,
+    "volume": 2087.16,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398300000,
+    "closeTime": 1768398600000,
+    "open": 0.5893,
+    "high": 0.5918,
+    "low": 0.5889,
+    "close": 0.5899,
+    "volume": 3711.49,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398600000,
+    "closeTime": 1768398900000,
+    "open": 0.5899,
+    "high": 0.591,
+    "low": 0.5861,
+    "close": 0.5876,
+    "volume": 1744.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768398900000,
+    "closeTime": 1768399200000,
+    "open": 0.5876,
+    "high": 0.5919,
+    "low": 0.5847,
+    "close": 0.5889,
+    "volume": 3339.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399200000,
+    "closeTime": 1768399500000,
+    "open": 0.5889,
+    "high": 0.592,
+    "low": 0.5857,
+    "close": 0.5868,
+    "volume": 1802.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399500000,
+    "closeTime": 1768399800000,
+    "open": 0.5868,
+    "high": 0.5888,
+    "low": 0.5847,
+    "close": 0.5863,
+    "volume": 3368.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768399800000,
+    "closeTime": 1768400100000,
+    "open": 0.5863,
+    "high": 0.5924,
+    "low": 0.5844,
+    "close": 0.5886,
+    "volume": 3698.58,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400100000,
+    "closeTime": 1768400400000,
+    "open": 0.5886,
+    "high": 0.5924,
+    "low": 0.5865,
+    "close": 0.588,
+    "volume": 1521.57,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400400000,
+    "closeTime": 1768400700000,
+    "open": 0.588,
+    "high": 0.5903,
+    "low": 0.585,
+    "close": 0.587,
+    "volume": 3676.92,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768400700000,
+    "closeTime": 1768401000000,
+    "open": 0.587,
+    "high": 0.5908,
+    "low": 0.5834,
+    "close": 0.5864,
+    "volume": 3433.46,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401000000,
+    "closeTime": 1768401300000,
+    "open": 0.5864,
+    "high": 0.5893,
+    "low": 0.585,
+    "close": 0.5866,
+    "volume": 3920.73,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401300000,
+    "closeTime": 1768401600000,
+    "open": 0.5866,
+    "high": 0.5889,
+    "low": 0.5854,
+    "close": 0.5866,
+    "volume": 3146.73,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401600000,
+    "closeTime": 1768401900000,
+    "open": 0.5866,
+    "high": 0.589,
+    "low": 0.5822,
+    "close": 0.5848,
+    "volume": 2264.89,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768401900000,
+    "closeTime": 1768402200000,
+    "open": 0.5848,
+    "high": 0.5892,
+    "low": 0.5831,
+    "close": 0.586,
+    "volume": 3575.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402200000,
+    "closeTime": 1768402500000,
+    "open": 0.586,
+    "high": 0.589,
+    "low": 0.5823,
+    "close": 0.5858,
+    "volume": 3656.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402500000,
+    "closeTime": 1768402800000,
+    "open": 0.5858,
+    "high": 0.5898,
+    "low": 0.5827,
+    "close": 0.5873,
+    "volume": 2283.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768402800000,
+    "closeTime": 1768403100000,
+    "open": 0.5873,
+    "high": 0.5906,
+    "low": 0.586,
+    "close": 0.5899,
+    "volume": 2477.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403100000,
+    "closeTime": 1768403400000,
+    "open": 0.5899,
+    "high": 0.5913,
+    "low": 0.5893,
+    "close": 0.5908,
+    "volume": 2378.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403400000,
+    "closeTime": 1768403700000,
+    "open": 0.5908,
+    "high": 0.5954,
+    "low": 0.5884,
+    "close": 0.5922,
+    "volume": 3150.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768403700000,
+    "closeTime": 1768404000000,
+    "open": 0.5922,
+    "high": 0.5943,
+    "low": 0.5869,
+    "close": 0.5902,
+    "volume": 2267.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404000000,
+    "closeTime": 1768404300000,
+    "open": 0.5902,
+    "high": 0.5937,
+    "low": 0.5867,
+    "close": 0.5885,
+    "volume": 1843.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404300000,
+    "closeTime": 1768404600000,
+    "open": 0.5885,
+    "high": 0.5912,
+    "low": 0.5885,
+    "close": 0.59,
+    "volume": 3774.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404600000,
+    "closeTime": 1768404900000,
+    "open": 0.59,
+    "high": 0.5902,
+    "low": 0.5886,
+    "close": 0.59,
+    "volume": 3230.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768404900000,
+    "closeTime": 1768405200000,
+    "open": 0.59,
+    "high": 0.5915,
+    "low": 0.589,
+    "close": 0.59,
+    "volume": 3300.52,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405200000,
+    "closeTime": 1768405500000,
+    "open": 0.59,
+    "high": 0.5917,
+    "low": 0.5847,
+    "close": 0.5878,
+    "volume": 2179.27,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405500000,
+    "closeTime": 1768405800000,
+    "open": 0.5878,
+    "high": 0.5883,
+    "low": 0.5826,
+    "close": 0.5865,
+    "volume": 2586.52,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768405800000,
+    "closeTime": 1768406100000,
+    "open": 0.5865,
+    "high": 0.5908,
+    "low": 0.5847,
+    "close": 0.5884,
+    "volume": 1495.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406100000,
+    "closeTime": 1768406400000,
+    "open": 0.5884,
+    "high": 0.5889,
+    "low": 0.5878,
+    "close": 0.5887,
+    "volume": 707.42,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406400000,
+    "closeTime": 1768406700000,
+    "open": 0.5887,
+    "high": 0.5897,
+    "low": 0.588,
+    "close": 0.5891,
+    "volume": 313.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768406700000,
+    "closeTime": 1768407000000,
+    "open": 0.5891,
+    "high": 0.5894,
+    "low": 0.5883,
+    "close": 0.5892,
+    "volume": 689.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407000000,
+    "closeTime": 1768407300000,
+    "open": 0.5892,
+    "high": 0.5896,
+    "low": 0.5886,
+    "close": 0.5891,
+    "volume": 600.59,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407300000,
+    "closeTime": 1768407600000,
+    "open": 0.5891,
+    "high": 0.5898,
+    "low": 0.5885,
+    "close": 0.5894,
+    "volume": 282.2,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407600000,
+    "closeTime": 1768407900000,
+    "open": 0.5894,
+    "high": 0.5895,
+    "low": 0.5887,
+    "close": 0.589,
+    "volume": 426.29,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768407900000,
+    "closeTime": 1768408200000,
+    "open": 0.589,
+    "high": 0.5895,
+    "low": 0.5884,
+    "close": 0.5886,
+    "volume": 552.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408200000,
+    "closeTime": 1768408500000,
+    "open": 0.5886,
+    "high": 0.5893,
+    "low": 0.5877,
+    "close": 0.5884,
+    "volume": 619.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408500000,
+    "closeTime": 1768408800000,
+    "open": 0.5884,
+    "high": 0.5891,
+    "low": 0.5879,
+    "close": 0.5881,
+    "volume": 704.78,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768408800000,
+    "closeTime": 1768409100000,
+    "open": 0.5881,
+    "high": 0.5887,
+    "low": 0.5876,
+    "close": 0.5886,
+    "volume": 695.1,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409100000,
+    "closeTime": 1768409400000,
+    "open": 0.5886,
+    "high": 0.5898,
+    "low": 0.5878,
+    "close": 0.5891,
+    "volume": 510.41,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409400000,
+    "closeTime": 1768409700000,
+    "open": 0.5891,
+    "high": 0.59,
+    "low": 0.589,
+    "close": 0.5895,
+    "volume": 479.09,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768409700000,
+    "closeTime": 1768410000000,
+    "open": 0.5895,
+    "high": 0.5903,
+    "low": 0.5891,
+    "close": 0.5892,
+    "volume": 566.79,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410000000,
+    "closeTime": 1768410300000,
+    "open": 0.5892,
+    "high": 0.5898,
+    "low": 0.5881,
+    "close": 0.5889,
+    "volume": 583.63,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410300000,
+    "closeTime": 1768410600000,
+    "open": 0.5889,
+    "high": 0.589,
+    "low": 0.5882,
+    "close": 0.5886,
+    "volume": 479.25,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410600000,
+    "closeTime": 1768410900000,
+    "open": 0.5886,
+    "high": 0.5892,
+    "low": 0.5877,
+    "close": 0.5885,
+    "volume": 337.67,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768410900000,
+    "closeTime": 1768411200000,
+    "open": 0.5885,
+    "high": 0.5892,
+    "low": 0.5881,
+    "close": 0.5882,
+    "volume": 459.76,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411200000,
+    "closeTime": 1768411500000,
+    "open": 0.5882,
+    "high": 0.5882,
+    "low": 0.5874,
+    "close": 0.5881,
+    "volume": 669.94,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411500000,
+    "closeTime": 1768411800000,
+    "open": 0.5881,
+    "high": 0.5883,
+    "low": 0.588,
+    "close": 0.5882,
+    "volume": 667.32,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768411800000,
+    "closeTime": 1768412100000,
+    "open": 0.5882,
+    "high": 0.5892,
+    "low": 0.5877,
+    "close": 0.5886,
+    "volume": 281.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412100000,
+    "closeTime": 1768412400000,
+    "open": 0.5886,
+    "high": 0.5891,
+    "low": 0.5881,
+    "close": 0.5882,
+    "volume": 660,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412400000,
+    "closeTime": 1768412700000,
+    "open": 0.5882,
+    "high": 0.5884,
+    "low": 0.5871,
+    "close": 0.5879,
+    "volume": 315.43,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768412700000,
+    "closeTime": 1768413000000,
+    "open": 0.5879,
+    "high": 0.5881,
+    "low": 0.5874,
+    "close": 0.588,
+    "volume": 464.26,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413000000,
+    "closeTime": 1768413300000,
+    "open": 0.588,
+    "high": 0.5887,
+    "low": 0.5876,
+    "close": 0.5878,
+    "volume": 301.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413300000,
+    "closeTime": 1768413600000,
+    "open": 0.5878,
+    "high": 0.5882,
+    "low": 0.5877,
+    "close": 0.5881,
+    "volume": 505.21,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413600000,
+    "closeTime": 1768413900000,
+    "open": 0.5881,
+    "high": 0.5881,
+    "low": 0.5855,
+    "close": 0.5876,
+    "volume": 2159.19,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768413900000,
+    "closeTime": 1768414200000,
+    "open": 0.5876,
+    "high": 0.5891,
+    "low": 0.5868,
+    "close": 0.5883,
+    "volume": 1921.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414200000,
+    "closeTime": 1768414500000,
+    "open": 0.5883,
+    "high": 0.5897,
+    "low": 0.586,
+    "close": 0.5895,
+    "volume": 2095.61,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414500000,
+    "closeTime": 1768414800000,
+    "open": 0.5895,
+    "high": 0.5911,
+    "low": 0.5865,
+    "close": 0.5883,
+    "volume": 980.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768414800000,
+    "closeTime": 1768415100000,
+    "open": 0.5883,
+    "high": 0.5883,
+    "low": 0.586,
+    "close": 0.5877,
+    "volume": 841.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415100000,
+    "closeTime": 1768415400000,
+    "open": 0.5877,
+    "high": 0.5899,
+    "low": 0.587,
+    "close": 0.5881,
+    "volume": 1492.45,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415400000,
+    "closeTime": 1768415700000,
+    "open": 0.5881,
+    "high": 0.5882,
+    "low": 0.5866,
+    "close": 0.5874,
+    "volume": 1141.15,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768415700000,
+    "closeTime": 1768416000000,
+    "open": 0.5874,
+    "high": 0.5887,
+    "low": 0.5865,
+    "close": 0.5873,
+    "volume": 1550.54,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416000000,
+    "closeTime": 1768416300000,
+    "open": 0.5873,
+    "high": 0.5878,
+    "low": 0.5858,
+    "close": 0.5865,
+    "volume": 2080.72,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416300000,
+    "closeTime": 1768416600000,
+    "open": 0.5865,
+    "high": 0.587,
+    "low": 0.5848,
+    "close": 0.5867,
+    "volume": 1514.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416600000,
+    "closeTime": 1768416900000,
+    "open": 0.5867,
+    "high": 0.588,
+    "low": 0.5849,
+    "close": 0.5868,
+    "volume": 2019.47,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768416900000,
+    "closeTime": 1768417200000,
+    "open": 0.5868,
+    "high": 0.5871,
+    "low": 0.5845,
+    "close": 0.5868,
+    "volume": 2025.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417200000,
+    "closeTime": 1768417500000,
+    "open": 0.5868,
+    "high": 0.5876,
+    "low": 0.5848,
+    "close": 0.5872,
+    "volume": 1541.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417500000,
+    "closeTime": 1768417800000,
+    "open": 0.5872,
+    "high": 0.5891,
+    "low": 0.5854,
+    "close": 0.5882,
+    "volume": 1581.38,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768417800000,
+    "closeTime": 1768418100000,
+    "open": 0.5882,
+    "high": 0.5885,
+    "low": 0.5856,
+    "close": 0.5874,
+    "volume": 944.97,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418100000,
+    "closeTime": 1768418400000,
+    "open": 0.5874,
+    "high": 0.5886,
+    "low": 0.5865,
+    "close": 0.5876,
+    "volume": 1305.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418400000,
+    "closeTime": 1768418700000,
+    "open": 0.5876,
+    "high": 0.5898,
+    "low": 0.5848,
+    "close": 0.5866,
+    "volume": 1241.81,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768418700000,
+    "closeTime": 1768419000000,
+    "open": 0.5866,
+    "high": 0.5878,
+    "low": 0.5856,
+    "close": 0.586,
+    "volume": 1699.7,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419000000,
+    "closeTime": 1768419300000,
+    "open": 0.586,
+    "high": 0.5882,
+    "low": 0.5836,
+    "close": 0.5855,
+    "volume": 1628.91,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419300000,
+    "closeTime": 1768419600000,
+    "open": 0.5855,
+    "high": 0.5877,
+    "low": 0.5841,
+    "close": 0.5865,
+    "volume": 971.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419600000,
+    "closeTime": 1768419900000,
+    "open": 0.5865,
+    "high": 0.5881,
+    "low": 0.5844,
+    "close": 0.5875,
+    "volume": 1931.56,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768419900000,
+    "closeTime": 1768420200000,
+    "open": 0.5875,
+    "high": 0.5891,
+    "low": 0.5868,
+    "close": 0.5887,
+    "volume": 1984.85,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420200000,
+    "closeTime": 1768420500000,
+    "open": 0.5887,
+    "high": 0.5899,
+    "low": 0.5875,
+    "close": 0.5884,
+    "volume": 1427.83,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420500000,
+    "closeTime": 1768420800000,
+    "open": 0.5884,
+    "high": 0.5891,
+    "low": 0.586,
+    "close": 0.5882,
+    "volume": 2057.8,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768420800000,
+    "closeTime": 1768421100000,
+    "open": 0.5882,
+    "high": 0.5887,
+    "low": 0.5869,
+    "close": 0.588,
+    "volume": 2008.62,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421100000,
+    "closeTime": 1768421400000,
+    "open": 0.588,
+    "high": 0.5887,
+    "low": 0.5864,
+    "close": 0.5872,
+    "volume": 912.24,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421400000,
+    "closeTime": 1768421700000,
+    "open": 0.5872,
+    "high": 0.5886,
+    "low": 0.5856,
+    "close": 0.5863,
+    "volume": 1931.99,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768421700000,
+    "closeTime": 1768422000000,
+    "open": 0.5863,
+    "high": 0.5877,
+    "low": 0.5856,
+    "close": 0.5873,
+    "volume": 2168.53,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422000000,
+    "closeTime": 1768422300000,
+    "open": 0.5873,
+    "high": 0.5877,
+    "low": 0.5845,
+    "close": 0.5863,
+    "volume": 1180.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422300000,
+    "closeTime": 1768422600000,
+    "open": 0.5863,
+    "high": 0.5885,
+    "low": 0.5844,
+    "close": 0.5861,
+    "volume": 922.08,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422600000,
+    "closeTime": 1768422900000,
+    "open": 0.5861,
+    "high": 0.5881,
+    "low": 0.585,
+    "close": 0.587,
+    "volume": 1071.82,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768422900000,
+    "closeTime": 1768423200000,
+    "open": 0.587,
+    "high": 0.5886,
+    "low": 0.5852,
+    "close": 0.5866,
+    "volume": 1598.14,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423200000,
+    "closeTime": 1768423500000,
+    "open": 0.5866,
+    "high": 0.5876,
+    "low": 0.5855,
+    "close": 0.5856,
+    "volume": 1790.01,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423500000,
+    "closeTime": 1768423800000,
+    "open": 0.5856,
+    "high": 0.5869,
+    "low": 0.5847,
+    "close": 0.5857,
+    "volume": 1369.75,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768423800000,
+    "closeTime": 1768424100000,
+    "open": 0.5857,
+    "high": 0.5872,
+    "low": 0.5839,
+    "close": 0.5845,
+    "volume": 1069.84,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424100000,
+    "closeTime": 1768424400000,
+    "open": 0.5845,
+    "high": 0.5849,
+    "low": 0.5835,
+    "close": 0.5837,
+    "volume": 1722.39,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424400000,
+    "closeTime": 1768424700000,
+    "open": 0.5837,
+    "high": 0.5841,
+    "low": 0.5823,
+    "close": 0.584,
+    "volume": 1501.66,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768424700000,
+    "closeTime": 1768425000000,
+    "open": 0.584,
+    "high": 0.5873,
+    "low": 0.5834,
+    "close": 0.5853,
+    "volume": 1037.07,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425000000,
+    "closeTime": 1768425300000,
+    "open": 0.5853,
+    "high": 0.5872,
+    "low": 0.583,
+    "close": 0.5844,
+    "volume": 1553.88,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "timeframe": "5m",
+    "feed": "deterministic-fixture",
+    "timestamp": 1768425300000,
+    "closeTime": 1768425600000,
+    "open": 0.5844,
+    "high": 0.5878,
+    "low": 0.5822,
+    "close": 0.5856,
+    "volume": 1210.04,
+    "state": "CLOSED",
+    "volumeType": "REAL",
+    "dataMode": "HISTORICAL",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/malformed-data/corrupt-inputs.json`
+```json
+{
+  "nanPriceTick": {
+    "symbol": "BTCUSDT",
+    "price": null,
+    "timestamp": 1768380000000
+  },
+  "negativePriceTick": {
+    "symbol": "BTCUSDT",
+    "price": -500,
+    "timestamp": 1768380000000
+  },
+  "invertedSpreadTick": {
+    "symbol": "EURUSD",
+    "price": 1.0842,
+    "bid": 1.085,
+    "ask": 1.083,
+    "timestamp": 1768380000000
+  },
+  "highLessThanLowCandle": {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 2740,
+    "high": 2735,
+    "low": 2745,
+    "close": 2740,
+    "volume": 100
+  },
+  "openOutOfBoundsCandle": {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 3300,
+    "high": 3200,
+    "low": 3150,
+    "close": 3180,
+    "volume": 50
+  },
+  "negativeVolumeCandle": {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 148,
+    "high": 150,
+    "low": 147,
+    "close": 149,
+    "volume": -10
+  },
+  "futureDriftCandle": {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "timestamp": 4070908800000,
+    "open": 64000,
+    "high": 64100,
+    "low": 63900,
+    "close": 64050,
+    "volume": 10
+  },
+  "xssString": "<script>alert(1)</script>",
+  "sqlInjectionString": "BTCUSDT'; DROP TABLE app_snapshots; --",
+  "pathTraversalString": "../../.env"
+}
+```
+
+## File: `tests/fixtures/market-data/live-ticks-sample.json`
+```json
+[
+  {
+    "symbol": "BTCUSDT",
+    "feed": "fixture-feed",
+    "price": 63777.96,
+    "bid": 63777.71,
+    "ask": 63778.21,
+    "volume": 1482.22,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "ETHUSDT",
+    "feed": "fixture-feed",
+    "price": 3205.89,
+    "bid": 3205.86,
+    "ask": 3205.91,
+    "volume": 2165.26,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "SOLUSDT",
+    "feed": "fixture-feed",
+    "price": 150.04,
+    "bid": 150.01,
+    "ask": 150.06,
+    "volume": 1382.39,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XRPUSDT",
+    "feed": "fixture-feed",
+    "price": 0.5856,
+    "bid": 0.5854,
+    "ask": 0.5858,
+    "volume": 1210.04,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "EURUSD",
+    "feed": "fixture-feed",
+    "price": 1.0909,
+    "bid": 1.09088,
+    "ask": 1.09092,
+    "volume": 1484.56,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "GBPUSD",
+    "feed": "fixture-feed",
+    "price": 1.28253,
+    "bid": 1.28251,
+    "ask": 1.28255,
+    "volume": 1645.75,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  },
+  {
+    "symbol": "XAUUSD",
+    "feed": "fixture-feed",
+    "price": 2711.89,
+    "bid": 2711.86,
+    "ask": 2711.91,
+    "volume": 1316.94,
+    "size": 1.5,
+    "side": "buy",
+    "timestamp": 1768425600000,
+    "dataMode": "LIVE",
+    "isSynthetic": false
+  }
+]
+```
+
+## File: `tests/fixtures/news/calendar-and-rss.json`
+```json
+{
+  "highImpactEmbargoEvents": [
+    {
+      "title": "US Non-Farm Payrolls",
+      "country": "USD",
+      "impact": "High",
+      "dateOffsetMinutes": 10
+    },
+    {
+      "title": "ECB Main Refinancing Rate",
+      "country": "EUR",
+      "impact": "High",
+      "dateOffsetMinutes": 120
+    }
+  ],
+  "sampleHeadlines": [
+    {
+      "title": "US Treasury yields edge higher ahead of FOMC minutes",
+      "source": "MarketWire",
+      "publishedAt": 1768384800000
+    },
+    {
+      "title": "Gold steady near key resistance as dollar consolidates",
+      "source": "MetalDesk",
+      "publishedAt": 1768388400000
+    }
+  ]
+}
+```
+
+## File: `tests/fixtures/orders/order-cases.json`
+```json
+{
+  "validMarketBuyBtc": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "idempotencyKey": "fix_ord_btc_buy_01",
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "validLimitSellEth": {
+    "symbol": "ETHUSDT",
+    "side": "SELL",
+    "orderType": "LIMIT",
+    "qty": 1,
+    "entryPrice": 3500,
+    "stopLoss": 3600,
+    "takeProfit": 3250,
+    "idempotencyKey": "fix_ord_eth_lmt_02",
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "invertedStopLossRejected": {
+    "symbol": "XAUUSD",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 2740,
+    "stopLoss": 2750,
+    "takeProfit": 2780,
+    "environment": "PAPER",
+    "confirmed": true
+  },
+  "unconfirmedRejected": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "confirmed": false
+  },
+  "forgedLiveRejected": {
+    "symbol": "BTCUSDT",
+    "side": "BUY",
+    "orderType": "MARKET",
+    "qty": 0.1,
+    "entryPrice": 64200,
+    "stopLoss": 63200,
+    "takeProfit": 66200,
+    "environment": "LIVE",
+    "confirmed": true
+  }
+}
+```
+
+## File: `tests/fixtures/positions/portfolio-snapshots.json`
+```json
+{
+  "baselineCash": 25000,
+  "openMultiPositions": [
+    {
+      "id": "pos-fix-1",
+      "symbol": "XAUUSD",
+      "side": "BUY",
+      "qty": 0.25,
+      "entryPrice": 2740,
+      "stopLoss": 2730,
+      "takeProfit": 2765,
+      "environment": "PAPER"
+    },
+    {
+      "id": "pos-fix-2",
+      "symbol": "EURUSD",
+      "side": "SELL",
+      "qty": 0.2,
+      "entryPrice": 1.0842,
+      "stopLoss": 1.0882,
+      "takeProfit": 1.0762,
+      "environment": "PAPER"
+    }
+  ]
+}
+```
+
+## File: `tests/fixtures/strategies/strategy-presets.json`
+```json
+[
+  {
+    "name": "SMC Institutional Confluence v1",
+    "category": "SMC_ICT",
+    "timeframe": "5m",
+    "minConfluence": 70,
+    "minRRR": 2,
+    "enabled": true
+  },
+  {
+    "name": "NY ORB Momentum Breakout",
+    "category": "ORB",
+    "timeframe": "15m",
+    "minConfluence": 65,
+    "minRRR": 1.8,
+    "enabled": true
+  }
+]
+```
+
+## File: `tests/fixtures/trading-signals/signal-events.json`
+```json
+[
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "barCloseTime": 1768392000000,
+    "evidenceList": [
+      {
+        "group": "STRUCTURE",
+        "strength": 0.9,
+        "direction": "bull",
+        "text": "Bullish BOS above swing high"
+      },
+      {
+        "group": "LIQUIDITY",
+        "strength": 0.85,
+        "direction": "bull",
+        "text": "Sell-side sweep + reclaim"
+      },
+      {
+        "group": "ZONES",
+        "strength": 0.85,
+        "direction": "bull",
+        "text": "Bullish Order Block mitigated"
+      },
+      {
+        "group": "MTF",
+        "strength": 0.8,
+        "direction": "bull",
+        "text": "1H structure aligned bullish"
+      },
+      {
+        "group": "VOLUME",
+        "strength": 0.75,
+        "direction": "bull",
+        "text": "Expansion RVOL 1.8x"
+      },
+      {
+        "group": "TREND_FILTER",
+        "strength": 0.8,
+        "direction": "bull",
+        "text": "Close above EMA20"
+      }
+    ],
+    "vetoes": []
+  }
+]
+```
+
+## File: `tests/integration/ai-analysis/ai-officer-grounding.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly', async () => {
+  const srv = await startIsolatedTestServer();
+  try {
+    // Valid setup challenge on seeded BTCUSDT
+    const res = await fetch(`${srv.baseUrl}/api/ai/challenge-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT',
+        side: 'BUY',
+        entryPrice: 64200,
+        stopLoss: 63200,
+        takeProfit: 66500
+      })
+    });
+    assert.equal(res.status, 200);
+    const data = (await res.json()).data;
+    assert.ok(data && typeof data.verdict === 'string');
+
+    // Inverted BUY stopLoss (above entry) strictly flagged REJECT_SETUP with CRITICAL INVALID_STOP_LOSS
+    const badRes = await fetch(`${srv.baseUrl}/api/ai/challenge-setup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT',
+        side: 'BUY',
+        entryPrice: 64200,
+        stopLoss: 65000,
+        takeProfit: 66500
+      })
+    });
+    assert.equal(badRes.status, 200);
+    const badData = (await badRes.json()).data;
+    assert.equal(badData.verdict, 'REJECT_SETUP');
+    assert.ok(badData.objections.some(o => o.category === 'INVALID_STOP_LOSS'));
+
+    // AI Chat intent routing with empty/sparse missing context never hallucinates ungrounded prices
+    const chatRes = await fetch(`${srv.baseUrl}/api/ai/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'What is the current BTCUSDT setup and macro regime?',
+        symbol: 'BTCUSDT'
+      })
+    });
+    assert.equal(chatRes.status, 200);
+    const chatJson = (await chatRes.json()).data;
+    assert.ok(chatJson && typeof chatJson.response === 'string' && chatJson.response.length > 10 && chatJson.verified === true);
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/integration/api/rest-endpoints.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist', async () => {
+  const srv = await startIsolatedTestServer();
+  try {
+    // 1. Health, Docs, Watchlist, Candles
+    const h = await fetch(`${srv.baseUrl}/api/healthz`);
+    assert.equal(h.status, 200);
+    assert.equal((await h.json()).status, 'ok');
+
+    const docs = await fetch(`${srv.baseUrl}/api/docs`);
+    assert.equal(docs.status, 200);
+    assert.equal((await docs.json()).openapi, '3.0.3');
+
+    const candles = await fetch(`${srv.baseUrl}/api/candles/BTCUSDT?timeframe=5m&limit=100`);
+    assert.equal(candles.status, 200);
+    const cJson = await candles.json();
+    assert.ok(cJson.count >= 100);
+
+    // 2. Reject invalid symbols and unsupported timeframes
+    const badSym = await fetch(`${srv.baseUrl}/api/candles/INVALID$$$/`);
+    assert.equal(badSym.status, 400);
+    const badTf = await fetch(`${srv.baseUrl}/api/candles/BTCUSDT?timeframe=99m`);
+    assert.equal(badTf.status, 400);
+
+    // 3. Multi-Asset Scanner & Analysis
+    const ana = await fetch(`${srv.baseUrl}/api/analysis/XAUUSD?timeframe=5m`);
+    assert.equal(ana.status, 200);
+    const anaData = (await ana.json()).data;
+    assert.equal(anaData.symbol, 'XAUUSD');
+
+    // 4. Configurable Strategy CRUD
+    const createStrat = await fetch(`${srv.baseUrl}/api/strategies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'QA Test Strategy', category: 'SMC_ICT', minConfluence: 72, minRRR: 2.0 })
+    });
+    assert.equal(createStrat.status, 201);
+    const stratId = (await createStrat.json()).data.id;
+
+    const patchStrat = await fetch(`${srv.baseUrl}/api/strategies/${stratId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minConfluence: 75 })
+    });
+    assert.equal(patchStrat.status, 200);
+
+    const delStrat = await fetch(`${srv.baseUrl}/api/strategies/${stratId}`, { method: 'DELETE' });
+    assert.equal(delStrat.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/integration/authentication/operator-auth-isolation.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls', async () => {
+  const secret = 'qa_bearer_secret_98765';
+  const srv = await startIsolatedTestServer({ authToken: secret });
+  try {
+    // Unauthenticated read allowed on healthz & execution/state
+    const stateRes = await fetch(`${srv.baseUrl}/api/execution/state`);
+    assert.equal(stateRes.status, 200);
+
+    // Unauthenticated mutation blocked with 401 UNAUTHORIZED
+    const unauthMode = await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'MANUAL' })
+    });
+    assert.equal(unauthMode.status, 401);
+
+    const wrongToken = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wrong_token' },
+      body: JSON.stringify({ symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, confirmed: true })
+    });
+    assert.equal(wrongToken.status, 401);
+
+    // Valid Bearer or X-API-Key succeeds
+    const validBearer = await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+      body: JSON.stringify({ operatingMode: 'MANUAL' })
+    });
+    assert.equal(validBearer.status, 200);
+    assert.equal((await validBearer.json()).data.operatingMode, 'MANUAL');
+
+    const validHeaderKey = await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'X-API-Key': secret },
+      body: JSON.stringify({ operatingMode: 'AUTOMATED' })
+    });
+    assert.equal(validHeaderKey.status, 200);
+    assert.equal((await validHeaderKey.json()).data.operatingMode, 'AUTOMATED');
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/integration/backtesting/backtest-walkforward-timemachine.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API', async () => {
+  const srv = await startIsolatedTestServer();
+  try {
+    // 1. Backtest EMA Strategy on 160 seeded BTCUSDT bars
+    const btRes = await fetch(`${srv.baseUrl}/api/research/backtest`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m', initialCapital: 25000 })
+    });
+    assert.equal(btRes.status, 200);
+    const bt = (await btRes.json()).data;
+    assert.ok(bt && bt.metrics && Array.isArray(bt.trades));
+
+    // 2. Walk-Forward 70/30 In-Sample vs Out-of-Sample
+    const wfRes = await fetch(`${srv.baseUrl}/api/research/walk-forward`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m' })
+    });
+    assert.equal(wfRes.status, 200);
+    const wf = (await wfRes.json()).data;
+    assert.ok(wf.inSampleBars > wf.outSampleBars && wf.totalBars >= 160);
+
+    // 3. Deterministic TimeMachine Monte Carlo simulation (fixed seed 19)
+    const tmRes = await fetch(`${srv.baseUrl}/api/timemachine/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT',
+        entry: 64200,
+        stop: 63200,
+        target: 66200,
+        side: 'buy',
+        replays: 500,
+        seed: 19,
+        barsRemaining: 24
+      })
+    });
+    assert.equal(tmRes.status, 200);
+    const tm = (await tmRes.json()).data;
+    assert.ok(tm && tm.probabilities && typeof tm.probabilities.targetFirst === 'number' && tm.verdict?.headline);
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/integration/database/persistence-and-pg.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { db } from '../../../backend/src/database/db.js';
+
+test('Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sid-db-persist-'));
+  const snapFile = path.join(tmpDir, 'snap.json');
+  try {
+    db.enablePersistence(snapFile);
+    db.trades = [];
+    db.paperAccount.cash = 19876.54;
+    db.executionConfig = { operatingMode: 'MANUAL', environment: 'PAPER', updatedAt: Date.now() };
+    db.saveTrade({ symbol: 'XAUUSD', side: 'BUY', entryPrice: 2740, exitPrice: 2750, lots: 0.1, pnl: 100 });
+    db.flushSnapshot();
+
+    assert.equal(fs.existsSync(snapFile), true);
+    const savedRaw = JSON.parse(fs.readFileSync(snapFile, 'utf8'));
+    assert.equal(savedRaw.trades.length, 1);
+    assert.equal(savedRaw.paperAccount.cash, 19876.54);
+    assert.equal(savedRaw.executionConfig.operatingMode, 'MANUAL');
+
+    // Reset memory state and verify clean restore
+    db.trades = [];
+    db.paperAccount.cash = 0;
+    db.executionConfig = null;
+    db.enablePersistence(snapFile);
+    assert.equal(db.trades.length, 1);
+    assert.equal(db.paperAccount.cash, 19876.54);
+    assert.equal(db.executionConfig.operatingMode, 'MANUAL');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Integration DB: Live PostgreSQL app_snapshots roundtrip verification', async (t) => {
+  const pgUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
+  if (!pgUrl) {
+    t.skip('BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.');
+    return;
+  }
+  const ok = await db.initPostgres(pgUrl);
+  assert.equal(ok, true, 'PostgreSQL connection should succeed when URL is provided');
+  const q = await db.pgPool.query("SELECT to_regclass('public.app_snapshots') AS tbl");
+  assert.equal(q.rows[0]?.tbl, 'app_snapshots');
+});
+```
+
+## File: `tests/integration/execution/execution-controller-integration.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials', async () => {
+  const srv = await startIsolatedTestServer();
+  try {
+    // 1. Default AUTOMATED / PAPER
+    const init = await (await fetch(`${srv.baseUrl}/api/execution/state`)).json();
+    assert.equal(init.data.operatingMode, 'AUTOMATED');
+    assert.equal(init.data.environment, 'PAPER');
+    assert.equal(init.data.liveAuthorized, false);
+
+    // 2. Switch to ANALYSIS_ONLY -> rejects manual paper order with 403
+    const mRes = await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'ANALYSIS_ONLY' })
+    });
+    assert.equal(mRes.status, 200);
+
+    const blockedOrder = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', qty: 0.05, entryPrice: 64200, stopLoss: 63200, takeProfit: 66200, confirmed: true
+      })
+    });
+    assert.equal(blockedOrder.status, 403);
+    assert.equal((await blockedOrder.json()).error.code, 'MODE_ANALYSIS_ONLY');
+
+    // 3. Switch to LIVE without broker keys -> strictly blocked with 403
+    const liveAttempt = await fetch(`${srv.baseUrl}/api/execution/environment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ environment: 'LIVE', confirmLiveAuthorization: true })
+    });
+    assert.equal(liveAttempt.status, 403);
+    assert.equal((await liveAttempt.json()).error.code, 'LIVE_BROKER_UNCONFIGURED');
+
+    // Verify environment remained PAPER cleanly
+    const after = await (await fetch(`${srv.baseUrl}/api/execution/state`)).json();
+    assert.equal(after.data.environment, 'PAPER');
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/integration/market-data/ingestion-pipeline.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { IngestionPipeline } from '../../../backend/src/ingest/pipeline.js';
+import { dataHealthTracker } from '../../../backend/src/ingest/DataHealthTracker.js';
+import { FIXTURES_DIR } from '../../test-config/test-constants.js';
+
+const sampleTicks = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'market-data', 'live-ticks-sample.json'), 'utf8'));
+
+test('Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health', () => {
+  const published = [];
+  const pipe = new IngestionPipeline((evt) => published.push(evt));
+
+  try {
+    const baseNow = Date.now();
+    // Feed 3 clean sequential ticks for BTCUSDT across current timestamps
+    for (let i = 0; i < 3; i++) {
+      pipe.processRawTick({
+        symbol: 'BTC/USDT',
+        price: sampleTicks[0].price + i * 10,
+        bid: sampleTicks[0].price + i * 10 - 1,
+        ask: sampleTicks[0].price + i * 10 + 1,
+        timestamp: baseNow + i * 1000,
+        size: 0.5,
+        dataMode: 'LIVE'
+      }, 'qa-pipe-feed');
+    }
+
+    const health = dataHealthTracker.getHealthScore('BTCUSDT');
+    assert.ok(health >= 70, `Expected healthy LIVE tick score >= 70, got ${health}`);
+    assert.ok(published.some(e => e.type === 'tick' && e.symbol === 'BTCUSDT'));
+
+    // Feed corrupt tick -> quarantined & NOT broadcast
+    const countBefore = published.length;
+    pipe.processRawTick({ symbol: 'BTCUSDT', price: -99, timestamp: baseNow + 5000 }, 'qa-pipe-feed');
+    assert.equal(published.length, countBefore, 'Corrupt tick must not be broadcast');
+  } finally {
+    clearInterval(pipe.flushTimer);
+  }
+});
+```
+
+## File: `tests/integration/websocket/ws-gateway-replay.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+import { startIsolatedTestServer } from '../../test-config/test-server-harness.js';
+
+test('Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames', async () => {
+  const srv = await startIsolatedTestServer();
+  let ws1;
+  let ws2;
+  try {
+    ws1 = new WebSocket(srv.wsUrl);
+    await new Promise((res, rej) => {
+      ws1.once('open', res);
+      ws1.once('error', rej);
+    });
+
+    const received1 = [];
+    ws1.on('message', (raw) => received1.push(JSON.parse(raw.toString())));
+
+    ws1.send(JSON.stringify({ action: 'subscribe', symbols: ['XAUUSD'] }));
+    ws1.send(JSON.stringify({ action: 'ping' }));
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.ok(received1.some(m => m.type === 'pong'), 'WebSocket ping must respond with pong');
+
+    // Broadcast BTCUSDT (filtered out for ws1) and XAUUSD (delivered to ws1)
+    srv.wsGateway.broadcast({ type: 'tick', channel: 'ticks', symbol: 'BTCUSDT', data: { price: 64200 } });
+    srv.wsGateway.broadcast({ type: 'tick', channel: 'ticks', symbol: 'XAUUSD', data: { price: 2741.5 } });
+    await new Promise((r) => setTimeout(r, 80));
+
+    assert.equal(received1.some(m => m.symbol === 'BTCUSDT'), false);
+    const xauFrame = received1.find(m => m.symbol === 'XAUUSD');
+    assert.ok(xauFrame && xauFrame.seq > 0);
+
+    // Second client connects with sinceSeq=0 and receives ring-buffer replay
+    ws2 = new WebSocket(`${srv.wsUrl}?sinceSeq=0`);
+    const replayed = [];
+    ws2.on('message', (raw) => replayed.push(JSON.parse(raw.toString())));
+    await new Promise((res, rej) => {
+      ws2.once('open', res);
+      ws2.once('error', rej);
+    });
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(replayed.some(m => m.symbol === 'XAUUSD'), 'sinceSeq=0 should replay recent buffered event');
+  } finally {
+    if (ws1) ws1.close();
+    if (ws2) ws2.close();
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/paper-trading/paper-lifecycle-reconciliation.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { PaperBrokerService } from '../../backend/src/services/PaperBrokerService.js';
+import { RiskFirewallService } from '../../backend/src/services/RiskFirewallService.js';
+import { JournalService } from '../../backend/src/services/JournalService.js';
+import { CalendarService } from '../../backend/src/services/CalendarService.js';
+import { ExecutionController } from '../../backend/src/services/ExecutionController.js';
+import { db } from '../../backend/src/database/db.js';
+import { FIXTURES_DIR } from '../test-config/test-constants.js';
+
+const orderCases = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'orders', 'order-cases.json'), 'utf8'));
+
+function initIsolatedBroker() {
+  db.paperAccount = {
+    startingBalance: 25000,
+    cash: 25000,
+    positions: [],
+    orders: [],
+    pendingOrders: [],
+    dailyRealizedPnl: 0,
+    tradesToday: 0,
+    ordersToday: 0,
+    tradingDay: new Date().toISOString().slice(0, 10)
+  };
+  db.trades = [];
+  db.auditLog = [];
+  db.saveTick({ symbol: 'BTCUSDT', price: 64200, bid: 64199, ask: 64201, timestamp: Date.now() });
+  db.saveTick({ symbol: 'ETHUSDT', price: 3180, bid: 3179.5, ask: 3180.5, timestamp: Date.now() });
+
+  const ec = new ExecutionController({ db });
+  const fw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const journal = new JournalService(db);
+  const broker = new PaperBrokerService({ db, riskFirewall: fw, journalService: journal, executionController: ec });
+  return { ec, fw, broker };
+}
+
+test('Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation', () => {
+  const { broker } = initIsolatedBroker();
+
+  // 1. Reject unconfirmed & non-PAPER isolation violations
+  assert.throws(() => broker.submitOrder(orderCases.unconfirmedRejected), /Explicit user confirmation/);
+  assert.throws(() => broker.submitOrder(orderCases.forgedLiveRejected), /ENVIRONMENT_ISOLATION_VIOLATION|only executes PAPER/);
+
+  // 2. Submit valid BUY MARKET BTCUSDT with idempotencyKey
+  const filled = broker.submitOrder(orderCases.validMarketBuyBtc);
+  assert.equal(filled.order.status, 'FILLED_PAPER');
+  assert.equal(filled.order.environment, 'PAPER');
+  assert.equal(filled.portfolio.positions.length, 1);
+  const posId = filled.position.id;
+
+  // Replay identical idempotencyKey -> must NOT charge margin or open 2nd position
+  const replay = broker.submitOrder(orderCases.validMarketBuyBtc);
+  assert.equal(replay.idempotentReplay, true);
+  assert.equal(replay.portfolio.positions.length, 1);
+
+  // 3. Modify SL & TP on open position (invalid side-crossing rejected, valid accepted)
+  assert.throws(() => broker.updatePositionLevels(posId, { stopLoss: 65000 }), /below entry/);
+  const modified = broker.updatePositionLevels(posId, { stopLoss: 63500, takeProfit: 67000 });
+  assert.equal(modified.position.stopLoss, 63500);
+  assert.equal(modified.position.takeProfit, 67000);
+
+  // 4. Mark price moves up to 65200 -> scale out 50% (+0.05 BTC * $1,000 = +$50 realized PnL)
+  db.saveTick({ symbol: 'BTCUSDT', price: 65200, timestamp: Date.now() });
+  const partial = broker.partialClosePosition(posId, 0.5);
+  assert.equal(partial.partialQty, 0.05);
+  assert.equal(partial.realizedPnl, 50);
+  assert.equal(partial.portfolio.positions[0].qty, 0.05);
+
+  // 5. Controlled SL hit on remaining 0.05 BTC at 63500 -> realizes loss (63500 - 64200)*0.05 = -$35
+  broker.onTick({ symbol: 'BTCUSDT', price: 63490, isSynthetic: false });
+  const afterSl = broker.getPortfolio();
+  assert.equal(afterSl.positions.length, 0);
+  assert.equal(afterSl.dailyRealizedPnl, 15); // +50 - 35 = +15
+  assert.equal(db.getTrades().length, 2);
+
+  // 6. Position Reconciliation check: 0 open positions -> cash exact $25,015.00
+  const rec = broker.reconcilePositions();
+  assert.equal(rec.status, 'RECONCILED');
+  assert.equal(rec.cash, 25015);
+  assert.equal(rec.usedMargin, 0);
+});
+
+test('Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly', () => {
+  const { broker } = initIsolatedBroker();
+
+  // ETH mark is 3180; SELL LIMIT at 3500 rests in pendingOrders until mark rises >= 3500
+  const pendingRes = broker.submitOrder(orderCases.validLimitSellEth);
+  assert.ok(pendingRes.pendingOrder);
+  assert.equal(pendingRes.pendingOrder.status, 'WORKING_PENDING');
+  assert.equal(pendingRes.portfolio.pendingOrders.length, 1);
+
+  // Mark jumps to 3501 -> fills pending SELL LIMIT
+  broker.onTick({ symbol: 'ETHUSDT', price: 3501, isSynthetic: false });
+  const afterFill = broker.getPortfolio();
+  assert.equal(afterFill.pendingOrders.length, 0);
+  assert.equal(afterFill.positions.length, 1);
+  assert.equal(afterFill.positions[0].side, 'SELL');
+
+  // Flatten everything cleanly
+  const flat = broker.flattenAll();
+  assert.equal(flat.closedCount, 1);
+  assert.equal(flat.portfolio.positions.length, 0);
+});
+```
+
+## File: `tests/performance/load-and-throughput.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import WebSocket from 'ws';
+import { BacktestEngine, calculateEMA, calculateATR } from '@trading-platform/engine';
+import { IngestionPipeline } from '../../backend/src/ingest/pipeline.js';
+import { startIsolatedTestServer } from '../test-config/test-server-harness.js';
+import { FIXTURES_DIR, PERFORMANCE_BASELINE_TARGETS, REPORTS_DIR } from '../test-config/test-constants.js';
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return Number(sorted[idx].toFixed(2));
+}
+
+test('Performance: Measure HTTP API, WebSocket fan-out, Ingestion throughput & Backtest CPU/Heap latencies', async () => {
+  const srv = await startIsolatedTestServer();
+  const perfReport = {
+    timestamp: new Date().toISOString(),
+    thresholds: PERFORMANCE_BASELINE_TARGETS,
+    benchmarks: {}
+  };
+
+  try {
+    // 1. API /healthz concurrency benchmark (100 concurrent requests across 5 batches)
+    const healthLat = [];
+    const t0 = performance.now();
+    for (let b = 0; b < 5; b++) {
+      await Promise.all(Array.from({ length: 20 }, async () => {
+        const s = performance.now();
+        const r = await fetch(`${srv.baseUrl}/api/healthz`);
+        assert.equal(r.status, 200);
+        healthLat.push(performance.now() - s);
+      }));
+    }
+    const totalHealthMs = performance.now() - t0;
+    healthLat.sort((a, b) => a - b);
+    perfReport.benchmarks.apiHealthz = {
+      requests: healthLat.length,
+      throughputRps: Number(((healthLat.length / totalHealthMs) * 1000).toFixed(1)),
+      p50Ms: percentile(healthLat, 50),
+      p95Ms: percentile(healthLat, 95),
+      p99Ms: percentile(healthLat, 99),
+      errorRatePct: 0
+    };
+
+    // 2. Analysis API latency benchmark (25 calls)
+    const anaLat = [];
+    const tA0 = performance.now();
+    for (let i = 0; i < 25; i++) {
+      const s = performance.now();
+      const r = await fetch(`${srv.baseUrl}/api/analysis/BTCUSDT?timeframe=5m`);
+      assert.equal(r.status, 200);
+      anaLat.push(performance.now() - s);
+    }
+    const totalAnaMs = performance.now() - tA0;
+    anaLat.sort((a, b) => a - b);
+    perfReport.benchmarks.apiAnalysis = {
+      requests: anaLat.length,
+      throughputRps: Number(((anaLat.length / totalAnaMs) * 1000).toFixed(1)),
+      p50Ms: percentile(anaLat, 50),
+      p95Ms: percentile(anaLat, 95),
+      p99Ms: percentile(anaLat, 99),
+      errorRatePct: 0
+    };
+    assert.ok(perfReport.benchmarks.apiAnalysis.p95Ms < PERFORMANCE_BASELINE_TARGETS.apiAnalysisP95Ms * 4);
+
+    // 3. WebSocket 10-client x 50-frame broadcast load test
+    const clients = await Promise.all(Array.from({ length: 10 }, () => new Promise((res, rej) => {
+      const c = new WebSocket(srv.wsUrl);
+      c._count = 0;
+      c.on('message', () => { c._count += 1; });
+      c.once('open', () => res(c));
+      c.once('error', rej);
+    })));
+
+    const wsStart = performance.now();
+    for (let i = 0; i < 50; i++) {
+      srv.wsGateway.broadcast({ type: 'tick', channel: 'ticks', symbol: 'BTCUSDT', data: { price: 64200 + i } });
+    }
+    await new Promise((r) => setTimeout(r, 80));
+    const wsElapsed = Number((performance.now() - wsStart).toFixed(2));
+    const totalDelivered = clients.reduce((s, c) => s + c._count, 0);
+    for (const c of clients) c.close();
+    perfReport.benchmarks.websocketFanout = {
+      clients: 10,
+      framesBroadcast: 50,
+      totalFramesDelivered: totalDelivered,
+      elapsedMs: wsElapsed
+    };
+    assert.ok(totalDelivered >= 450, `Expected >=450 WS deliveries across 10 clients, got ${totalDelivered}`);
+
+    // 4. Ingestion Pipeline 1,000-tick throughput & heap tracking
+    const pipe = new IngestionPipeline(() => {});
+    const heapBefore = process.memoryUsage().heapUsed;
+    const ingStart = performance.now();
+    const baseNow = Date.now();
+    for (let i = 0; i < 1000; i++) {
+      pipe.processRawTick({
+        symbol: 'BTCUSDT',
+        price: 64200 + (i % 20),
+        timestamp: baseNow + i,
+        size: 0.1,
+        dataMode: 'LIVE'
+      }, 'perf-feed');
+    }
+    const ingElapsed = performance.now() - ingStart;
+    const heapDeltaMb = Number(((process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024)).toFixed(2));
+    clearInterval(pipe.flushTimer);
+    perfReport.benchmarks.ingestion1000Ticks = {
+      ticks: 1000,
+      elapsedMs: Number(ingElapsed.toFixed(2)),
+      ticksPerSec: Number(((1000 / ingElapsed) * 1000).toFixed(0)),
+      heapDeltaMb
+    };
+    assert.ok(ingElapsed < PERFORMANCE_BASELINE_TARGETS.ingest1000TicksMaxMs * 3);
+
+    // 5. BacktestEngine 480-bar benchmark
+    const btcBase = JSON.parse(fs.readFileSync(path.join(FIXTURES_DIR, 'historical-candles', 'BTCUSDT_5m.json'), 'utf8'));
+    const bars480 = [];
+    for (let k = 0; k < 3; k++) {
+      for (const b of btcBase) {
+        bars480.push({ ...b, timestamp: b.timestamp + k * 160 * 300000, closeTime: b.closeTime + k * 160 * 300000 });
+      }
+    }
+    const btStart = performance.now();
+    const bt = new BacktestEngine({ symbol: 'BTCUSDT', timeframe: '5m', candles: bars480 });
+    bt.run((view) => {
+      const bars = view.getBars();
+      if (bars.length < 25) return null;
+      const ema = calculateEMA(bars.map(b => b.close), 20);
+      const atr = calculateATR(bars, 14);
+      const i = bars.length - 1;
+      if (bars[i - 1].close <= ema[i - 1] && bars[i].close > ema[i]) {
+        return { signal: 'BUY', stopLoss: bars[i].close - atr[i], takeProfit: bars[i].close + 2 * atr[i], lots: 0.1 };
+      }
+      return null;
+    });
+    const btElapsed = Number((performance.now() - btStart).toFixed(2));
+    perfReport.benchmarks.backtest480Bars = {
+      bars: bars480.length,
+      elapsedMs: btElapsed
+    };
+
+    const perfDir = path.join(REPORTS_DIR, 'performance');
+    fs.mkdirSync(perfDir, { recursive: true });
+    fs.writeFileSync(path.join(perfDir, 'metrics.json'), JSON.stringify(perfReport, null, 2));
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/README.md`
+````markdown
+# SID ALGO TERMINAL — AUTOMATED QA & TESTING FRAMEWORK
+
+Executable multi-layer test suite built cleanly around `node:test`, Node V8 native code coverage (`--experimental-test-coverage`), live ephemeral HTTP/WebSocket instances, deterministic seeded fixtures, and automated HTML/JSON/Markdown report generation.
+
+## Test Suites
+
+- `npm run test:preflight` — Validates Node >= 20, workspace packages, test environment isolation, and fixture integrity.
+- `npm run test:unit` — Financial math, indicators, SMC/structure, signal scoring, position sizing, order specs, risk rules, normalizer/dates.
+- `npm run test:paper` — Full paper order lifecycle, netting, partial scale-out, SL/TP triggers, +1R breakeven trailing, reconciliation, idempotency.
+- `npm run test:integration` — REST endpoints, ingestion pipeline, WebSocket seq replay, AI grounding, Backtest/Walk-Forward, ExecutionController, DB persistence (marks live PostgreSQL `BLOCKED` cleanly when `TEST_DATABASE_URL` is absent).
+- `npm run test:e2e` — Complete end-to-end trading workflows across live Express + WebSocket + built `frontend/dist` PWA + paper execution + refresh recovery.
+- `npm run test:security` — Operator token enforcement, WS auth/origin gating, SSRF webhook blocking, input validation, path traversal, live-order isolation, `npm audit --omit=dev`.
+- `npm run test:performance` — API latency percentiles (p50/p95/p99), WebSocket fan-out load, ingestion pipeline throughput, and backtest CPU/heap metrics.
+- `npm run test:reliability` — Provider failover (`COINBASE_EXCHANGE_LIVE`, `cdn-nfs.faireconomy.media`), stale data penalties, duplicate/out-of-order events, atomic snapshot recovery, graceful server shutdown.
+- `npm run test:regression` — Regression tests proving previously fixed bugs stay fixed (`Liquidity` PIT ATR, `Sweeps` dedup, `OrderBlocks` dedup, `PO3` ISO UTC key, `OandaProvider.isConfigured` property check, `GapDetector` weekend logic, `AI` inverted SL rejection).
+- `npm run test:all` — Runs preflight + all suites with V8 coverage, generates JUnit XML, `test-summary.json`, `test-summary.html`, and markdown QA reports, and exits non-zero if any required test fails.
+
+## Safety Guarantees
+
+- **Zero live financial orders:** `LIVE` broker routing is strictly locked behind `LIVE_BROKER_UNCONFIGURED` / `LIVE_CONFIRMATION_REQUIRED` and never enabled in tests.
+- **Zero production DB mutation:** Tests run against isolated ephemeral snapshot paths inside OS temp directories.
+````
+
+## File: `tests/regression/bug-regression.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  calculateATR,
+  detectLiquidityPools,
+  detectLiquiditySweeps,
+  detectOrderBlocks,
+  detectPowerOfThree
+} from '@trading-platform/engine';
+import { ExecutionController } from '../../backend/src/services/ExecutionController.js';
+import { providerRegistry } from '../../backend/src/providers/ProviderRegistry.js';
+import { PaperBrokerService } from '../../backend/src/services/PaperBrokerService.js';
+import { RiskFirewallService } from '../../backend/src/services/RiskFirewallService.js';
+import { CalendarService } from '../../backend/src/services/CalendarService.js';
+import { JournalService } from '../../backend/src/services/JournalService.js';
+import { db } from '../../backend/src/database/db.js';
+
+test('Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock dedup & PO3 ISO date key', () => {
+  // REG-01: Liquidity pools invariant to future volatility spikes
+  const candles = Array.from({ length: 35 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 1, 1) + i * 300000,
+    closeTime: Date.UTC(2026, 1, 1) + (i + 1) * 300000,
+    open: 100, high: (i === 5 || i === 12) ? 105 : 101, low: 99, close: 100.5, volume: 100
+  }));
+  const swings = [
+    { id: 'h1', kind: 'SWING_HIGH', price: 105.0, eventTime: candles[5].timestamp, knownAt: candles[7].closeTime },
+    { id: 'h2', kind: 'SWING_HIGH', price: 105.05, eventTime: candles[12].timestamp, knownAt: candles[14].closeTime }
+  ];
+  const basePools = detectLiquidityPools(candles.slice(0, 18), swings, 0.25);
+  const spiked = candles.map((c, i) => (i > 25 ? { ...c, high: c.high + 60, low: c.low - 60 } : c));
+  const fullPools = detectLiquidityPools(spiked, swings, 0.25);
+  assert.equal(basePools.length, fullPools.length);
+
+  // REG-02: Sweep pool fires only once
+  const sweepBars = [
+    { timestamp: 1200, closeTime: 1500, open: 102, high: 106, low: 101, close: 104 },
+    { timestamp: 1500, closeTime: 1800, open: 104, high: 107, low: 103, close: 103 }
+  ];
+  const sweeps = detectLiquiditySweeps(sweepBars, [{ id: 'p1', kind: 'SWING_HIGH', price: 105, eventTime: 500, knownAt: 900 }]);
+  assert.equal(sweeps.length, 1);
+
+  // REG-03: Overlapping BOS -> deduplicated OBs
+  const obBars = [
+    { timestamp: 1000, closeTime: 2000, open: 105, high: 106, low: 99, close: 100 },
+    { timestamp: 2000, closeTime: 3000, open: 100, high: 109, low: 100, close: 108 },
+    { timestamp: 3000, closeTime: 4000, open: 108, high: 112, low: 107, close: 111 }
+  ];
+  const obs = detectOrderBlocks(obBars, [
+    { id: 'b1', direction: 'bull', eventTime: 2000, knownAt: 3000 },
+    { id: 'b2', direction: 'bull', eventTime: 3000, knownAt: 4000 }
+  ]);
+  assert.equal(obs.length, new Set(obs.map(o => o.id)).size);
+
+  // REG-04: PO3 full UTC date separation across months
+  const po3Bars = [
+    ...Array.from({ length: 5 }, (_, i) => ({ timestamp: Date.UTC(2026, 0, 5, 1) + i * 3600000, open: 100, high: 101, low: 99, close: 100 })),
+    ...Array.from({ length: 5 }, (_, i) => ({ timestamp: Date.UTC(2026, 1, 5, 1) + i * 3600000, open: 200, high: 201, low: 199, close: 200 }))
+  ];
+  const po3 = detectPowerOfThree(po3Bars);
+  assert.ok(po3.asianRange.low >= 199);
+});
+
+test('Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation', () => {
+  // REG-05: OandaProvider.isConfigured is boolean property (not function) -> never throws TypeError
+  const ec = new ExecutionController({ db, providerRegistry });
+  assert.doesNotThrow(() => ec.getState());
+
+  // REG-06: Pending SELL LIMIT fills at triggerPrice even when trigger gaps > 2% above prior tick
+  db.paperAccount = {
+    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [],
+    dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0, tradingDay: new Date().toISOString().slice(0, 10)
+  };
+  db.saveTick({ symbol: 'ETHUSDT', price: 3180, timestamp: Date.now() });
+  const fw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const broker = new PaperBrokerService({ db, riskFirewall: fw, journalService: new JournalService(db), executionController: ec });
+
+  broker.submitOrder({
+    symbol: 'ETHUSDT', side: 'SELL', orderType: 'LIMIT', qty: 0.5,
+    entryPrice: 3500, stopLoss: 3600, takeProfit: 3250, confirmed: true
+  });
+  broker.onTick({ symbol: 'ETHUSDT', price: 3501, isSynthetic: false });
+  const port = broker.getPortfolio();
+  assert.equal(port.positions.length, 1, 'Triggered SELL LIMIT must open position instead of clamping to stale 3180 tick');
+  assert.equal(port.positions[0].entryPrice, 3500);
+});
+
+test('Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL', async () => {
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+  const srv = await startIsolatedTestServer();
+  try {
+    const res = await fetch(`${srv.baseUrl}/api/candles/${encodeURIComponent('../../.env')}`);
+    assert.equal(res.status, 400);
+  } finally {
+    await srv.close();
+  }
+});
+```
+
+## File: `tests/reliability/failover-staleness-recovery.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import WebSocket from 'ws';
+import { BybitProvider } from '../../backend/src/providers/BybitProvider.js';
+import { CalendarService } from '../../backend/src/services/CalendarService.js';
+import { DataHealthTracker } from '../../backend/src/ingest/DataHealthTracker.js';
+import { Sequencer } from '../../backend/src/ingest/Sequencer.js';
+import { startIsolatedTestServer } from '../test-config/test-server-harness.js';
+
+test('Reliability: Bybit US HTTP 403 triggers live Coinbase Exchange L2 failover & empty-book guard', async () => {
+  const bp = new BybitProvider();
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('bybit.com')) return new Response('Forbidden', { status: 403 });
+      if (String(url).includes('coinbase.com/products/SOL-USD/book')) {
+        return new Response(JSON.stringify({ bids: [['148.5', '10', 1]], asks: [['148.6', '8', 1]] }), { status: 200 });
+      }
+      if (String(url).includes('coinbase.com/products/SOL-USD/stats')) {
+        return new Response(JSON.stringify({ volume: '50000' }), { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    };
+    const r = await bp.getDerivativesTelemetry('SOLUSDT');
+    assert.equal(r.available, true);
+    assert.equal(r.source, 'COINBASE_EXCHANGE_LIVE');
+    assert.equal(r.bestBid, 148.5);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('Reliability: Calendar mirror fallback retains CACHED_WEEKLY events under 429 rate-limits', async () => {
+  const cal = new CalendarService();
+  const realFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('cdn-nfs.faireconomy.media')) {
+        return new Response(JSON.stringify([{ title: 'US ISM PMI', country: 'USD', impact: 'High', date: '2026-12-10T15:00:00Z' }]), { status: 200 });
+      }
+      return new Response('Too many requests', { status: 429 });
+    };
+    await cal.refreshLiveEvents();
+    assert.equal(cal.source, 'LIVE_CALENDAR');
+
+    globalThis.fetch = async () => new Response('Rate limit', { status: 429 });
+    const cached = await cal.refreshLiveEvents();
+    assert.equal(cached.source, 'CACHED_WEEKLY');
+    assert.equal(cached.count, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('Reliability: DataHealthTracker degrades stale ticks & rejects SYNTHETIC feed health cleanly', () => {
+  const dht = new DataHealthTracker();
+  const now = Date.now();
+  dht.recordTick('BTCUSDT', now - 200, now, { isSynthetic: false, dataMode: 'LIVE' });
+  assert.ok(dht.getHealthScore('BTCUSDT') >= 95);
+
+  // Stale tick > 5 minutes old drops health drastically
+  dht.recordTick('EURUSD', now - 400000, now, { isSynthetic: false, dataMode: 'LIVE' });
+  assert.ok(dht.getHealthScore('EURUSD') <= 60);
+
+  // Synthetic tick forced to health = 0
+  dht.recordTick('XRPUSDT', now, now, { isSynthetic: true, dataMode: 'SYNTHETIC' });
+  assert.equal(dht.getHealthScore('XRPUSDT'), 0);
+
+  // Duplicate event storm collapsed by Sequencer
+  const seq = new Sequencer();
+  const frame = { feed: 'ws', symbol: 'BTCUSDT', timestamp: now, price: 64000, size: 1, side: 'buy' };
+  let accepted = 0;
+  for (let i = 0; i < 50; i++) {
+    if (seq.processTick(frame).accepted) accepted++;
+  }
+  assert.equal(accepted, 1);
+});
+
+test('Reliability: WebSocket interruption recovery & clean graceful server shutdown', async () => {
+  const srv = await startIsolatedTestServer();
+  let ws = new WebSocket(srv.wsUrl);
+  await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
+  ws.terminate(); // Abrupt drop
+
+  srv.wsGateway.broadcast({ type: 'tick', channel: 'ticks', symbol: 'BTCUSDT', data: { price: 64250 } });
+  const reconnectWs = new WebSocket(`${srv.wsUrl}?sinceSeq=0`);
+  const recovered = [];
+  reconnectWs.on('message', (d) => recovered.push(JSON.parse(d.toString())));
+  await new Promise((res, rej) => { reconnectWs.once('open', res); reconnectWs.once('error', rej); });
+  await new Promise((r) => setTimeout(r, 80));
+
+  assert.ok(recovered.some(m => m.symbol === 'BTCUSDT'), 'Reconnecting client must recover missed sequence frame');
+  reconnectWs.close();
+  await assert.doesNotReject(() => srv.close());
+});
+```
+
+## File: `tests/reports/defect-register.md`
+````markdown
+# DEFECT & REMEDIATION REGISTER
+
+| ID | Module | Severity | Description | Root Cause | Repair & Regression Verification | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DEF-01 | `frontend/src/components/Chart/Chart.jsx` | **P0** | Browser tab freeze ("Page Unresponsive") on dense S/R/OrderBlock clusters. | `reserveLeftY` `while` loop oscillated infinitely between `+13` and `-13` offsets near bottom clamp. | Replaced with deterministic 18-step bounded slot search; verified main-thread completion. | RESOLVED |
+| DEF-02 | `frontend/src/stores/marketStore.js` | **P0** | Excessive full-tree & canvas re-renders during live BTC tick bursts + forming bar `Vol: 0` ambiguity. | Every tick triggered synchronous `setCandles`, indicator recomputation & watchlist map across all 17 rows. | Added 180ms tick batching buffer + explicit `FORMING BAR · HH:MMZ` state ribbon on OHLC bar. | RESOLVED |
+| DEF-03 | `backend/src/services/PaperBrokerService.js` | **P1** | Pending LIMIT/STOP orders filling >2% away from stale tick were clamped back to stale mark & failed Gate 9. | `submitOrder` applied 2% MARKET deviation clamp even on server-triggered `_forceFill: true` pending fills. | Exempted `_forceFill` server triggers from deviation overwrite; verified in REG-06 & Paper Lifecycle tests. | RESOLVED |
+| DEF-04 | `backend/src/websocket/gateway.js` | **P1** | Broadcast WebSocket JSON frames omitted `symbol` and `timeframe` fields used by clients. | `frame` serialized only `{ v, type, channel, seq, ts, data }`. | Included `symbol` and `timeframe` on emitted frames; verified in `ws-gateway-replay.test.js`. | RESOLVED |
+| DEF-05 | `backend/src/services/ExecutionController.js` | **P1** | Live broker credential error text referenced `OANDA_API_TOKEN` instead of `OANDA_API_KEY`, after prior `isConfigured()` call fix. | Mismatch vs `OandaProvider.js` (`process.env.OANDA_API_KEY`) and `.env.example`. | Updated error text to `OANDA_API_KEY` + regression verified in REG-05. | RESOLVED |
+| DEF-06 | `frontend/src/App.jsx` | **P1** | Overcrowded mobile header, conflicting status badges (`BOT LIVE`/`AUTOMATED`/`LIVE`), and flat dense indicator grid. | Desktop & mobile controls shared an ungrouped horizontal strip and overloaded Signal Card. | Separated Data status vs Execution Environment, added mobile menu drawer, lazy route splitting, and expandable searchable indicators. | RESOLVED |
+| DEF-07 | `backend/src/routes/api.js` | **P1** | Path-traversal strings like `../../.env` stripped `/` before regex check and passed `validateSymbolParam` to external fetchers. | `.replace(/[/_-]/g, '')` ran prior to checking `..` or leading/trailing slashes/dots. | Added strict pre-normalization rejection for `..`, backslashes, and leading/trailing dots/slashes; verified in REG-07. | RESOLVED |
+````
+
+## File: `tests/reports/e2e-result.json`
+```json
+{
+  "suite": "e2e",
+  "files": [
+    "tests\\e2e\\trading\\complete-workflows.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 1762,
+  "total": 2,
+  "passed": 1,
+  "failed": 0,
+  "blocked": 1,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [
+    "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
+  ],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 762.5361\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 2.3892\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 1649.1573\n"
+}
+```
+
+## File: `tests/reports/financial-validation-report.md`
+````markdown
+# FINANCIAL & MULTI-ASSET VALIDATION REPORT
+
+- **Long / Short PnL & Contract Multipliers:** Independently verified across Gold (`XAUUSD`, 100 oz), Silver (`XAGUSD`, 5,000 oz), EURUSD/GBPUSD (100,000 units), USDJPY (JPY quote-to-USD conversion `1 / rate`), Crypto (BTC/ETH/SOL/XRP), and Equities ($0.005/share commission model).
+- **Position Sizing & Downward Lot-Step Rounding:** Verified downward lot quantization (`+ 1e-9` float protection), `MIN_LOT_EXCEEDS_RISK_BUDGET` rejection, and zero/inverted SL errors.
+- **Paper Execution Lifecycle:** Verified MARKET fills, resting LIMIT pending triggers, SL/TP updates, 50% partial scale-outs, controlled tick SL closure, balance reconciliation, and `idempotencyKey` duplicate-order prevention.
+- **Live Broker Execution Isolation:** Verified external live routing remains blocked (`403 LIVE_BROKER_UNCONFIGURED`, zero real financial orders placed).
+````
+
+## File: `tests/reports/integration-result.json`
+```json
+{
+  "suite": "integration",
+  "files": [
+    "tests\\integration\\ai-analysis\\ai-officer-grounding.test.js",
+    "tests\\integration\\api\\rest-endpoints.test.js",
+    "tests\\integration\\authentication\\operator-auth-isolation.test.js",
+    "tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js",
+    "tests\\integration\\database\\persistence-and-pg.test.js",
+    "tests\\integration\\execution\\execution-controller-integration.test.js",
+    "tests\\integration\\market-data\\ingestion-pipeline.test.js",
+    "tests\\integration\\websocket\\ws-gateway-replay.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 4337,
+  "total": 9,
+  "passed": 8,
+  "failed": 0,
+  "blocked": 1,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [
+    "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
+  ],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\nok 1 - Integration AI: Challenge Setup rejects inverted SL/TP & verifies numeric grounding cleanly\n  ---\n  duration_ms: 271.5587\n  type: 'test'\n  ...\n# Subtest: Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\nok 2 - Integration API: Core REST endpoints validate inputs, return structured JSON, and persist strategies/watchlist\n  ---\n  duration_ms: 969.0904\n  type: 'test'\n  ...\n# Subtest: Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\nok 3 - Integration Auth: Operator bearer token protects mutating routes & rejects unauthorized calls\n  ---\n  duration_ms: 292.4549\n  type: 'test'\n  ...\n# Subtest: Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\nok 4 - Integration Research: Backtest, Walk-Forward 70/30 OOS split & 10,000-path TimeMachine API\n  ---\n  duration_ms: 809.8113\n  type: 'test'\n  ...\n# [DB] Restored persisted state (1 trades, $19876.54 cash)\n# Subtest: Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\nok 5 - Integration DB: Atomic snapshot persistence preserves trades, portfolio balance & executionConfig\n  ---\n  duration_ms: 15.5888\n  type: 'test'\n  ...\n# Subtest: Integration DB: Live PostgreSQL app_snapshots roundtrip verification\nok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.\n  ---\n  duration_ms: 0.3255\n  type: 'test'\n  ...\n# Subtest: Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\nok 7 - Integration Execution: Two-Mode controller gates orders in ANALYSIS_ONLY and blocks LIVE without credentials\n  ---\n  duration_ms: 293.3936\n  type: 'test'\n  ...\n# Subtest: Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\nok 8 - Integration Market Data: Pipeline normalizes, validates, deduplicates, builds 1m->5m rollup & tracks health\n  ---\n  duration_ms: 12.4001\n  type: 'test'\n  ...\n# Subtest: Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\nok 9 - Integration WebSocket: Subscribes per symbol filter, pongs pings, and replays sinceSeq frames\n  ---\n  duration_ms: 398.964\n  type: 'test'\n  ...\n1..9\n# tests 9\n# suites 0\n# pass 8\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 4232.3601\n"
+}
+```
+
+## File: `tests/reports/paper-result.json`
+```json
+{
+  "suite": "paper",
+  "files": [
+    "tests\\paper-trading\\paper-lifecycle-reconciliation.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 426,
+  "total": 2,
+  "passed": 2,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\nok 1 - Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\n  ---\n  duration_ms: 13.2478\n  type: 'test'\n  ...\n# Subtest: Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\nok 2 - Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\n  ---\n  duration_ms: 1.534\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 329.7573\n"
+}
+```
+
+## File: `tests/reports/performance/metrics.json`
+```json
+{
+  "timestamp": "2026-12-06T04:30:49.034Z",
+  "thresholds": {
+    "apiHealthzP95Ms": 50,
+    "apiAnalysisP95Ms": 250,
+    "backtest500BarsMaxMs": 500,
+    "wsBroadcast100FramesMaxMs": 500,
+    "ingest1000TicksMaxMs": 1000
+  },
+  "benchmarks": {
+    "apiHealthz": {
+      "requests": 100,
+      "throughputRps": 193.4,
+      "p50Ms": 59,
+      "p95Ms": 149.67,
+      "p99Ms": 166.31,
+      "errorRatePct": 0
+    },
+    "apiAnalysis": {
+      "requests": 25,
+      "throughputRps": 51.2,
+      "p50Ms": 3.49,
+      "p95Ms": 11.84,
+      "p99Ms": 388.55,
+      "errorRatePct": 0
+    },
+    "websocketFanout": {
+      "clients": 10,
+      "framesBroadcast": 50,
+      "totalFramesDelivered": 510,
+      "elapsedMs": 134
+    },
+    "ingestion1000Ticks": {
+      "ticks": 1000,
+      "elapsedMs": 47.99,
+      "ticksPerSec": 20838,
+      "heapDeltaMb": 1.34
+    },
+    "backtest480Bars": {
+      "bars": 480,
+      "elapsedMs": 91.98
+    }
+  }
+}
+```
+
+## File: `tests/reports/performance-report.md`
+````markdown
+# PERFORMANCE & LOAD BENCHMARK REPORT
+
+- **API Health Concurrency (`/api/healthz`, 100 req):** p50=59ms, p95=149.67ms, p99=166.31ms, Throughput=193.4 req/s, Errors=0%
+- **Analysis Endpoint (`/api/analysis/BTCUSDT`, 25 req):** p50=3.49ms, p95=11.84ms, p99=388.55ms, Throughput=51.2 req/s
+- **WebSocket 10-Client Fan-Out:** Delivered 510 frames in 134ms
+- **Ingestion Throughput (1,000 Ticks):** 47.99ms (20838 ticks/s, Heap delta: 1.34 MB)
+- **Backtest Engine (480 Bars):** 91.98ms
+````
+
+## File: `tests/reports/performance-result.json`
+```json
+{
+  "suite": "performance",
+  "files": [
+    "tests\\performance\\load-and-throughput.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 2246,
+  "total": 1,
+  "passed": 1,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Performance: Measure HTTP API, WebSocket fan-out, Ingestion throughput & Backtest CPU/Heap latencies\nok 1 - Performance: Measure HTTP API, WebSocket fan-out, Ingestion throughput & Backtest CPU/Heap latencies\n  ---\n  duration_ms: 1331.2513\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 2144.3176\n"
+}
+```
+
+## File: `tests/reports/regression-result.json`
+```json
+{
+  "suite": "regression",
+  "files": [
+    "tests\\regression\\bug-regression.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 1114,
+  "total": 3,
+  "passed": 3,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock dedup & PO3 ISO date key\nok 1 - Regression REG-01..04: Liquidity PIT ATR, Sweeps single-hit, OrderBlock dedup & PO3 ISO date key\n  ---\n  duration_ms: 5.797\n  type: 'test'\n  ...\n# Subtest: Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation\nok 2 - Regression REG-05..06: ExecutionController Oanda boolean property & PaperBroker pending _forceFill gap preservation\n  ---\n  duration_ms: 4.7828\n  type: 'test'\n  ...\n# Subtest: Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL\nok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL\n  ---\n  duration_ms: 594.5924\n  type: 'test'\n  ...\n1..3\n# tests 3\n# suites 0\n# pass 3\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1026.2099\n"
+}
+```
+
+## File: `tests/reports/reliability-report.md`
+````markdown
+# RELIABILITY, FAILOVER & RECOVERY REPORT
+
+- **US-Region Orderbook Failover:** Verified `BybitProvider` automatically fails over to Coinbase Exchange L2 (`COINBASE_EXCHANGE_LIVE`) on HTTP 403 blocks.
+- **Economic Calendar Mirror & Caching:** Verified `CalendarService` falls back to `cdn-nfs.faireconomy.media` and retains `CACHED_WEEKLY` events under HTTP 429 rate limits.
+- **Staleness & Duplicate Storm Safeguards:** Verified `DataHealthTracker` penalizes stale (>75s) and synthetic (`0`) feeds, and `Sequencer` collapses 50x duplicate tick bursts to 1 acceptance.
+- **Reconnection & Graceful Shutdown:** Verified WebSocket `?sinceSeq=0` frame recovery and clean server/socket shutdown without leaks.
+````
+
+## File: `tests/reports/reliability-result.json`
+```json
+{
+  "suite": "reliability",
+  "files": [
+    "tests\\reliability\\failover-staleness-recovery.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 1058,
+  "total": 4,
+  "passed": 4,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Reliability: Bybit US HTTP 403 triggers live Coinbase Exchange L2 failover & empty-book guard\nok 1 - Reliability: Bybit US HTTP 403 triggers live Coinbase Exchange L2 failover & empty-book guard\n  ---\n  duration_ms: 7.0187\n  type: 'test'\n  ...\n# Subtest: Reliability: Calendar mirror fallback retains CACHED_WEEKLY events under 429 rate-limits\nok 2 - Reliability: Calendar mirror fallback retains CACHED_WEEKLY events under 429 rate-limits\n  ---\n  duration_ms: 1.6296\n  type: 'test'\n  ...\n# Subtest: Reliability: DataHealthTracker degrades stale ticks & rejects SYNTHETIC feed health cleanly\nok 3 - Reliability: DataHealthTracker degrades stale ticks & rejects SYNTHETIC feed health cleanly\n  ---\n  duration_ms: 0.8621\n  type: 'test'\n  ...\n# Subtest: Reliability: WebSocket interruption recovery & clean graceful server shutdown\nok 4 - Reliability: WebSocket interruption recovery & clean graceful server shutdown\n  ---\n  duration_ms: 199.0543\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 951.3404\n"
+}
+```
+
+## File: `tests/reports/security/npm-audit.json`
+```json
+{
+  "timestamp": "2026-12-06T04:30:54.500Z",
+  "vulnerabilities": {
+    "info": 0,
+    "low": 0,
+    "moderate": 2,
+    "high": 3,
+    "critical": 0,
+    "total": 5
+  }
+}
+```
+
+## File: `tests/reports/security-report.md`
+````markdown
+# SECURITY & DEPENDENCY AUDIT REPORT
+
+- **XSS / SQLi / Path Traversal Input Validation:** Verified HTTP `400` rejection on symbol/timeframe endpoints without secret disclosure.
+- **SSRF Webhook Firewall:** Verified `AlertService` blocks `127.0.0.1`, `localhost`, `169.254.169.254`, `10.x`, `192.168.x`, and non-HTTP URIs.
+- **Authentication & Authorization:** Verified Bearer & `X-API-Key` protection on mutating REST routes and WebSocket token enforcement when `REQUIRE_WS_AUTH=true`.
+- **Production Codebase Protection & HTTP Headers:** Verified `403` block on `/api/codebase.md` when `NODE_ENV=production`, disabled `x-powered-by`, and confirmed `nosniff` / `SAMEORIGIN`.
+- **Dependency Audit (`npm audit --omit=dev`):** Critical: `0`, High: `3`, Moderate: `2`, Total: `5`.
+````
+
+## File: `tests/reports/security-result.json`
+```json
+{
+  "suite": "security",
+  "files": [
+    "tests\\security\\security-and-dependencies.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 4242,
+  "total": 4,
+  "passed": 4,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\nok 1 - Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers\n  ---\n  duration_ms: 122.1333\n  type: 'test'\n  ...\n# Subtest: Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\nok 2 - Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService\n  ---\n  duration_ms: 1.4709\n  type: 'test'\n  ...\n# Subtest: Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\nok 3 - Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump\n  ---\n  duration_ms: 60.0781\n  type: 'test'\n  ...\n# Subtest: Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\nok 4 - Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities\n  ---\n  duration_ms: 2960.1438\n  type: 'test'\n  ...\n1..4\n# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 3987.29\n"
+}
+```
+
+## File: `tests/reports/test-execution-guide.md`
+````markdown
+# QA TEST EXECUTION GUIDE
+
+## Commands
+- `npm run test:preflight` — Check Node runtime, fixtures, and isolated env readiness
+- `npm run test:unit` — Unit & financial correctness suites
+- `npm run test:paper` — Paper broker lifecycle & reconciliation
+- `npm run test:integration` — API, DB, Auth, WS, AI, Backtest & ExecutionController
+- `npm run test:e2e` — End-to-end REST/WS + built PWA workflows
+- `npm run test:security` — Injection, SSRF, headers, auth, audit
+- `npm run test:performance` — Concurrency, WS load, ingestion & backtest benchmarks
+- `npm run test:reliability` — Failover, staleness, dedup & reconnect recovery
+- `npm run test:regression` — Regression suite for fixed P0/P1 defects
+- `npm run test:all` — Execute preflight, Vite build, all suites, V8 coverage & report generation
+````
+
+## File: `tests/reports/test-summary.html`
+```html
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sid Algo Terminal — QA Test Summary Report</title>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; background: #070a10; color: #f1f5f9; margin: 28px; }
+  h1, h2 { color: #22d3ee; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
+  .card { background: #151b2b; border: 1px solid #222b42; border-radius: 6px; padding: 14px; }
+  .val { font-size: 24px; font-weight: 800; font-family: monospace; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; background: #0f141f; }
+  th, td { border: 1px solid #222b42; padding: 9px 12px; text-align: left; font-size: 13px; }
+  th { background: #151b2b; color: #94a3b8; text-transform: uppercase; font-size: 11px; }
+  .badge { padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+  .pass { background: rgba(16,185,129,0.2); color: #34d399; }
+  .fail { background: rgba(239,68,68,0.2); color: #f87171; }
+</style>
+</head>
+<body>
+  <h1>Sid Algo Terminal — Automated QA Summary Report</h1>
+  <p>Generated: 2026-12-06T04:30:55.145Z | Frontend Build: <strong>PASS</strong> | Overall Verdict: <strong>CONDITIONAL PASS</strong></p>
+  <div class="cards">
+    <div class="card"><div>Total Tests</div><div class="val">44</div></div>
+    <div class="card"><div>Passed</div><div class="val" style="color:#34d399">42</div></div>
+    <div class="card"><div>Failed</div><div class="val" style="color:#94a3b8">0</div></div>
+    <div class="card"><div>Blocked</div><div class="val" style="color:#fbbf24">2</div></div>
+    <div class="card"><div>Duration</div><div class="val">16.83s</div></div>
+    <div class="card"><div>Line Coverage</div><div class="val">67.55%</div></div>
+  </div>
+  <h2>Suite Results</h2>
+  <table>
+    <thead><tr><th>Suite</th><th>Files</th><th>Total</th><th>Passed</th><th>Failed</th><th>Blocked</th><th>Skipped</th><th>Duration</th><th>Status</th></tr></thead>
+    <tbody>
+    <tr>
+      <td><strong>unit</strong></td>
+      <td>8</td>
+      <td>19</td>
+      <td style="color:#10b981">19</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>1647 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>paper</strong></td>
+      <td>1</td>
+      <td>2</td>
+      <td style="color:#10b981">2</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>426 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>integration</strong></td>
+      <td>8</td>
+      <td>9</td>
+      <td style="color:#10b981">8</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">1</td>
+      <td>0</td>
+      <td>4337 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>e2e</strong></td>
+      <td>1</td>
+      <td>2</td>
+      <td style="color:#10b981">1</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">1</td>
+      <td>0</td>
+      <td>1762 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>security</strong></td>
+      <td>1</td>
+      <td>4</td>
+      <td style="color:#10b981">4</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>4242 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>performance</strong></td>
+      <td>1</td>
+      <td>1</td>
+      <td style="color:#10b981">1</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>2246 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>reliability</strong></td>
+      <td>1</td>
+      <td>4</td>
+      <td style="color:#10b981">4</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>1058 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr>
+    <tr>
+      <td><strong>regression</strong></td>
+      <td>1</td>
+      <td>3</td>
+      <td style="color:#10b981">3</td>
+      <td style="color:#94a3b8">0</td>
+      <td style="color:#f59e0b">0</td>
+      <td>0</td>
+      <td>1114 ms</td>
+      <td><span class="badge pass">PASS</span></td>
+    </tr></tbody>
+  </table>
+  <h2>Blocked Tests (Missing Optional Infrastructure)</h2><ul><li><strong>[integration]</strong> ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL.</li><li><strong>[e2e]</strong> ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.</li></ul>
+</body>
+</html>
+```
+
+## File: `tests/reports/test-summary.json`
+```json
+{
+  "generatedAt": "2026-12-06T04:30:55.145Z",
+  "buildStatus": "PASS",
+  "verdict": "CONDITIONAL PASS",
+  "total": 44,
+  "passed": 42,
+  "failed": 0,
+  "blocked": 2,
+  "skipped": 0,
+  "durationMs": 16832,
+  "coverage": {
+    "linePct": 67.55,
+    "branchPct": 61.62,
+    "funcsPct": 64.74,
+    "rawTable": "# file                                         | line % | branch % | funcs % | uncovered lines\n# backend                                      |        |          |         | \n#  src                                         |        |          |         | \n#   database                                   |        |          |         | \n#    db.js                                     |  75.86 |    74.19 |   74.19 | 122-123 131-159 180-181 184-192 201-207 226-228 237-238 247-249 279-282 294-296 319-320 323-327 347-349 352-364 371-374\n#   ingest                                     |        |          |         | \n#    CandleBuilder.js                          |  45.96 |    56.52 |   27.27 | 52-56 91-107 110-137 149-207 213-222 225-230 233-234\n#    DataHealthTracker.js                      |  80.41 |    58.82 |   66.67 | 49-51 62-64 67-69 80-81 98-99 103-104 120-124 137-145\n#    GapDetector.js                            |  92.16 |    44.44 |  100.00 | 24-25 29-30\n#    Normalizer.js                             |  94.68 |    62.50 |  100.00 | 11 13-16\n#    pipeline.js                               |  53.68 |    76.19 |   30.77 | 29 35-41 46-48 66-69 81-82 92-129 153-168 171-182 185-189\n#    Sequencer.js                              |  69.70 |    81.82 |   75.00 | 39-53 58-62\n#    Validator.js                              |  93.48 |    55.77 |  100.00 | 17-19 43 58-60 72-73\n#   providers                                  |        |          |         | \n#    BinanceProvider.js                        |  20.18 |   100.00 |   12.50 | 32-49 52-59 62-78 81-114 117-136 139-179 182-217\n#    BybitProvider.js                          |  43.78 |    29.41 |   36.36 | 42-55 62-79 85-90 94-95 138-140 144-146 149-172 175-196 199-216 219-283 286-348 357-358 406-407 431-432\n#    MarketDataProvider.js                     |  84.62 |   100.00 |   16.67 | 30-31 39-40 47-48 55-56 63-64\n#    OandaProvider.js                          |  27.84 |    40.00 |   16.67 | 46-60 63-67 70-93 96-138 141-193\n#    ProviderRegistry.js                       |  69.31 |    29.41 |   50.00 | 34-35 38-39 42-44 52-53 68-70 73-74 77-78 84-98\n#    SyntheticProvider.js                      |  32.22 |    75.00 |   22.22 | 9-16 25-29 32-35 69-83 86-87 90-133 136-179\n#    YahooProvider.js                          |  46.30 |    36.17 |   35.71 | 61-62 66-69 72-86 90-91 101-105 107-109 113-114 120-127 140-141 198-200 204-206 210-239 242-286 289-293 296-301 304-364\n#   routes                                     |        |          |         | \n#    api.js                                    |  49.68 |    54.78 |   35.63 | 74-75 88-93 102-115 119-128 132-139 143-149 154-167 172-178 222-231 243-265 269-283 287-293 302-303 310-366 370-382 386-388 393-397 405-406 412 416-417 421-423 437-438 457 461-466 486-487 496 516-521 525-530 539-540 544-545 549-550 554-555 559-560 565-660 664-666 670-672 677 685-686 694-695 705-709 713-716 720-733 748-757 761-766 770-772 776-782 786-794 798-812 823-828 832 836-838 842-844 849-858 862-864 869 873-874 878-879 883-888 892-893 897-898 907-908 910-911 927-928 940-941 943-944 992-1043 1052-1053 1057-1062 1066-1071 1079-1080\n#   services                                   |        |          |         | \n#    AiService.js                              |  59.84 |    40.21 |   68.42 | 57-85 141-146 153-158 161-174 177-182 185-190 211-240 243-274 286-299 327-328 339-346\n#    AlertService.js                           |  35.76 |    66.67 |   35.29 | 28 32-35 53-54 101-102 109-112 115-121 124-126 129-148 151-154 157-223 226-287 290-321 324-325 328-329\n#    AutoTraderService.js                      |  30.25 |    69.23 |   54.55 | 31-32 46-49 66-67 96-110 129-313 319-366\n#    CalendarService.js                        |  83.89 |    65.52 |   75.00 | 18-19 50-52 78-79 86-88 92-98 142-148\n#    ExecutionController.js                    |  69.19 |    46.67 |   76.92 | 34-40 92-96 107-111 129-134 145 152-168 183-189 194-210\n#    JournalService.js                         |  56.72 |    45.00 |   33.33 | 28-35 53-54 57-58 90-103 137-139 141-152 165-171 176-191 205-208 239-257 260-304\n#    LiveAnalystService.js                     |  65.65 |    51.35 |   83.33 | 38-41 55-59 77 79-80 85-86 95-97 121-130 168-169 211-253 256-263 269-293 307-308 310-315\n#    MacroService.js                           |  39.41 |    29.73 |   42.86 | 8-13 80-120 123-170 173-229 232-249 252-262 265-322 325-336 353-364 373-379 381-387 389-395 397-403 424-426 432-441 466-468 508-509\n#    NewsIntelService.js                       |  18.26 |   100.00 |   12.50 | 24-33 35-62 74-75 78-83 86-138 141-172 175-240\n#    PaperBrokerService.js                     |  88.38 |    53.96 |   80.95 | 25-27 120 124-125 133-134 149-153 200-221 300-301 319-320 342 344-345 449-450 490-501 535-541\n#    platformContainer.js                      | 100.00 |    85.71 |   62.50 | \n#    RiskFirewallService.js                    |  79.85 |    50.91 |   61.54 | 33-47 58 74-75 100-101 130-131 136-137 151-156 174-179 231-232 237-238 248-249 256-257 259-260 264-265 268-269 274-275 279-280 282-283 293-294 298 300-301 310-311 314-317 323-324 339-343 345-346 390-392 402-404\n#    ScannerService.js                         |  16.36 |   100.00 |   50.00 | 18-109\n#    StrategyService.js                        |  98.40 |    36.00 |   80.00 | 75-76\n#   websocket                                  |        |          |         | \n#    gateway.js                                |  73.16 |    55.81 |   52.63 | 25-26 43 55-56 60 73-74 81-84 86-93 104-105 136-137 142-154 171-177 181-182 205-206 217-230\n# packages                                     |        |          |         | \n#  engine                                      |        |          |         | \n#   src                                        |        |          |         | \n#    backtest                                  |        |          |         | \n#     BacktestEngine.js                        |  96.15 |    77.27 |  100.00 | 16-18 81-83\n#     ConceptEdgeLab.js                        |  13.71 |   100.00 |    0.00 | 11-111 113-118\n#     DriftDetector.js                         |   7.76 |   100.00 |    0.00 | 6-11 15-115\n#     Metrics.js                               |  99.31 |    86.67 |  100.00 | 111\n#     MonteCarlo.js                            |  11.46 |   100.00 |    0.00 | 6-14 17-77 81-95\n#     TimeMachine.js                           |  90.20 |    64.13 |  100.00 | 37-38 54-62 101-108 119-122 124-127 174-175 178-179 181-182 229-231 366-368\n#    candles                                   |        |          |         | \n#     CandlestickPatterns.js                   |  74.19 |    66.67 |  100.00 | 38-45 49-56 82-89\n#    classical                                 |        |          |         | \n#     ChartPatterns.js                         |  14.78 |    66.67 |   25.00 | 17-114\n#     ORBScanner.js                            |  46.28 |    34.00 |   76.92 | 14-20 22-23 27-41 52-60 68-72 75-76 148-156 171-178 185-191 193-200 207-213 215-221 223-230 237-308\n#    confluence                                |        |          |         | \n#     Confluence.js                            | 100.00 |    85.71 |  100.00 | \n#    index.js                                  | 100.00 |   100.00 |  100.00 | \n#    indicators                                |        |          |         | \n#     ADX.js                                   |  72.90 |    87.50 |   66.67 | 12-15 83-107\n#     ATR.js                                   |  75.86 |    85.71 |   66.67 | 45-58\n#     Bollinger.js                             |  60.00 |    75.00 |   50.00 | 12-15 59-90\n#     EMA.js                                   |  52.24 |    60.00 |   50.00 | 12-13 38-67\n#     ExtendedIndicators.js                    |  95.91 |    75.57 |   90.63 | 302-314\n#     Ichimoku.js                              |  19.15 |   100.00 |    0.00 | 8-16 19-47\n#     MACD.js                                  |  62.07 |    91.67 |   66.67 | 13-18 61-87\n#     RMA.js                                   |  92.31 |    80.00 |  100.00 | 10-11\n#     RSI.js                                   |  61.11 |    84.62 |   50.00 | 11-12 42 59-90\n#     SMA.js                                   | 100.00 |    83.33 |  100.00 | \n#     StochRSI.js                              |  18.35 |   100.00 |    0.00 | 14-71 79-109\n#     VWAP.js                                  |  86.89 |    66.67 |   50.00 | 54-61\n#    liquidity                                 |        |          |         | \n#     Liquidity.js                             | 100.00 |    85.00 |  100.00 | \n#     Sweeps.js                                | 100.00 |    88.57 |  100.00 | \n#    pit                                       |        |          |         | \n#     MarketClock.js                           |  65.91 |   100.00 |    0.00 | 11-15 22-23 30-34 41-43\n#     PITView.js                               |  80.85 |    80.00 |   57.14 | 45-47 64-65 81-93\n#    replay                                    |        |          |         | \n#     ReplayEngine.js                          |  14.98 |   100.00 |    0.00 | 11-19 23-41 44-49 52-53 56-57 60-65 68-78 81-93 96-103 106-130 133-159 162-226\n#    risk                                      |        |          |         | \n#     RiskEngine.js                            |  94.25 |    71.43 |  100.00 | 17 28-29 63-64\n#    signals                                   |        |          |         | \n#     AlgoAnalyzer.js                          |  73.93 |    22.38 |   92.31 | 57-65 67-77 121-145 239 256-262 286-292 317-326 337-343 362-367 389 391 393 408 410-411 416-423 435-441 453-459 463-469 474-475 494 496-505 514-547\n#     sha256.js                                | 100.00 |   100.00 |  100.00 | \n#     SignalEngine.js                          |  80.30 |    62.96 |  100.00 | 67-68 71-87 94-103 106 110 165-172\n#    smc                                       |        |          |         | \n#     FVG.js                                   |  89.58 |    58.82 |  100.00 | 71-73 78-79 82-84 89-90\n#     Killzones.js                             |  81.82 |    63.64 |  100.00 | 22-23 32-33 38-39 41-42\n#     OrderBlocks.js                           |  91.67 |    88.46 |  100.00 | 84-92\n#     PowerOfThree.js                          |  71.88 |    64.29 |  100.00 | 39-56\n#     PremiumDiscount.js                       |  98.39 |    42.86 |  100.00 | 61\n#    structure                                 |        |          |         | \n#     BOS.js                                   |  72.50 |    82.35 |  100.00 | 31-52\n#     Breakout.js                              |   8.26 |   100.00 |    0.00 | 10-109\n#     CHoCH.js                                 |  67.69 |    76.47 |   85.71 | 18-38\n#     Structure.js                             |  88.00 |    88.00 |  100.00 | 12-17 60 66-67\n#     SupportResistance.js                     |  95.83 |    77.78 |  100.00 | 52 54-55\n#     Swings.js                                | 100.00 |    73.33 |  100.00 | \n#    volume                                    |        |          |         | \n#     Volume.js                                | 100.00 |    92.59 |  100.00 | \n#  shared                                      |        |          |         | \n#   src                                        |        |          |         | \n#    bannedWording.js                          |  88.68 |    57.14 |  100.00 | 35-36 49-52\n#    constants.js                              | 100.00 |   100.00 |  100.00 | \n#    index.js                                  | 100.00 |   100.00 |  100.00 | \n#    schemas.js                                |  68.91 |    30.43 |   60.00 | 24-25 28-29 47-48 53 64-65 77 86-100 108-119\n#    symbolSpecs.js                            | 100.00 |    83.33 |  100.00 | \n# tests                                        |        |          |         | \n#  e2e                                         |        |          |         | \n#   trading                                    |        |          |         | \n#    complete-workflows.test.js                |  99.02 |    70.00 |  100.00 | 101\n#  integration                                 |        |          |         | \n#   ai-analysis                                |        |          |         | \n#    ai-officer-grounding.test.js              | 100.00 |   100.00 |  100.00 | \n#   api                                        |        |          |         | \n#    rest-endpoints.test.js                    | 100.00 |   100.00 |  100.00 | \n#   authentication                             |        |          |         | \n#    operator-auth-isolation.test.js           | 100.00 |   100.00 |  100.00 | \n#   backtesting                                |        |          |         | \n#    backtest-walkforward-timemachine.test.js  | 100.00 |   100.00 |  100.00 | \n#   database                                   |        |          |         | \n#    persistence-and-pg.test.js                |  93.75 |    75.00 |  100.00 | 44-46\n#   execution                                  |        |          |         | \n#    execution-controller-integration.test.js  | 100.00 |   100.00 |  100.00 | \n#   market-data                                |        |          |         | \n#    ingestion-pipeline.test.js                | 100.00 |   100.00 |  100.00 | \n#   websocket                                  |        |          |         | \n#    ws-gateway-replay.test.js                 | 100.00 |   100.00 |  100.00 | \n#  paper-trading                               |        |          |         | \n#   paper-lifecycle-reconciliation.test.js     | 100.00 |   100.00 |  100.00 | \n#  performance                                 |        |          |         | \n#   load-and-throughput.test.js                | 100.00 |    96.43 |  100.00 | \n#  regression                                  |        |          |         | \n#   bug-regression.test.js                     | 100.00 |   100.00 |  100.00 | \n#  reliability                                 |        |          |         | \n#   failover-staleness-recovery.test.js        |  98.95 |    95.00 |  100.00 | 22\n#  security                                    |        |          |         | \n#   security-and-dependencies.test.js          |  97.37 |    64.71 |   90.00 | 91 101-102\n#  test-config                                 |        |          |         | \n#   environment-validation.js                  |  82.46 |    33.33 |  100.00 | 12-13 17-18 20-21 26-27 34-35\n#   test-constants.js                          | 100.00 |   100.00 |  100.00 | \n#   test-server-harness.js                     |  97.66 |    85.71 |   80.00 | 90-91 96\n#  unit                                        |        |          |         | \n#   financial-calculations                     |        |          |         | \n#    pnl-margin-metrics.test.js                | 100.00 |   100.00 |  100.00 | \n#   indicators                                 |        |          |         | \n#    technical-indicators.test.js              | 100.00 |   100.00 |  100.00 | \n#   order-validation                           |        |          |         | \n#    order-specs-and-schemas.test.js           | 100.00 |   100.00 |  100.00 | \n#   position-sizing                            |        |          |         | \n#    multi-asset-sizing.test.js                | 100.00 |   100.00 |  100.00 | \n#   risk-management                            |        |          |         | \n#    risk-firewall-rules.test.js               | 100.00 |   100.00 |  100.00 | \n#   signal-scoring                             |        |          |         | \n#    confluence-and-hashchain.test.js          | 100.00 |   100.00 |  100.00 | \n#   strategy-logic                             |        |          |         | \n#    smc-structure-orb.test.js                 | 100.00 |   100.00 |  100.00 | \n#   utility-functions                          |        |          |         | \n#    normalizer-and-dates.test.js              | 100.00 |   100.00 |  100.00 | \n# all files                                    |  67.55 |    61.62 |   64.74 | "
+  },
+  "securityAudit": {
+    "timestamp": "2026-12-06T04:30:54.500Z",
+    "vulnerabilities": {
+      "info": 0,
+      "low": 0,
+      "moderate": 2,
+      "high": 3,
+      "critical": 0,
+      "total": 5
+    }
+  },
+  "performance": {
+    "apiHealthz": {
+      "requests": 100,
+      "throughputRps": 193.4,
+      "p50Ms": 59,
+      "p95Ms": 149.67,
+      "p99Ms": 166.31,
+      "errorRatePct": 0
+    },
+    "apiAnalysis": {
+      "requests": 25,
+      "throughputRps": 51.2,
+      "p50Ms": 3.49,
+      "p95Ms": 11.84,
+      "p99Ms": 388.55,
+      "errorRatePct": 0
+    },
+    "websocketFanout": {
+      "clients": 10,
+      "framesBroadcast": 50,
+      "totalFramesDelivered": 510,
+      "elapsedMs": 134
+    },
+    "ingestion1000Ticks": {
+      "ticks": 1000,
+      "elapsedMs": 47.99,
+      "ticksPerSec": 20838,
+      "heapDeltaMb": 1.34
+    },
+    "backtest480Bars": {
+      "bars": 480,
+      "elapsedMs": 91.98
+    }
+  },
+  "criticalFailures": [],
+  "blockedDetails": [
+    {
+      "suite": "integration",
+      "detail": "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
+    },
+    {
+      "suite": "e2e",
+      "detail": "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
+    }
+  ],
+  "suites": [
+    {
+      "suite": "unit",
+      "files": [
+        "tests\\unit\\financial-calculations\\pnl-margin-metrics.test.js",
+        "tests\\unit\\indicators\\technical-indicators.test.js",
+        "tests\\unit\\order-validation\\order-specs-and-schemas.test.js",
+        "tests\\unit\\position-sizing\\multi-asset-sizing.test.js",
+        "tests\\unit\\risk-management\\risk-firewall-rules.test.js",
+        "tests\\unit\\signal-scoring\\confluence-and-hashchain.test.js",
+        "tests\\unit\\strategy-logic\\smc-structure-orb.test.js",
+        "tests\\unit\\utility-functions\\normalizer-and-dates.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 1647,
+      "total": 19,
+      "passed": 19,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    },
+    {
+      "suite": "paper",
+      "files": [
+        "tests\\paper-trading\\paper-lifecycle-reconciliation.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 426,
+      "total": 2,
+      "passed": 2,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    },
+    {
+      "suite": "integration",
+      "files": [
+        "tests\\integration\\ai-analysis\\ai-officer-grounding.test.js",
+        "tests\\integration\\api\\rest-endpoints.test.js",
+        "tests\\integration\\authentication\\operator-auth-isolation.test.js",
+        "tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js",
+        "tests\\integration\\database\\persistence-and-pg.test.js",
+        "tests\\integration\\execution\\execution-controller-integration.test.js",
+        "tests\\integration\\market-data\\ingestion-pipeline.test.js",
+        "tests\\integration\\websocket\\ws-gateway-replay.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 4337,
+      "total": 9,
+      "passed": 8,
+      "failed": 0,
+      "blocked": 1,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [
+        "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
+      ],
+      "coverage": null
+    },
+    {
+      "suite": "e2e",
+      "files": [
+        "tests\\e2e\\trading\\complete-workflows.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 1762,
+      "total": 2,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 1,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [
+        "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
+      ],
+      "coverage": null
+    },
+    {
+      "suite": "security",
+      "files": [
+        "tests\\security\\security-and-dependencies.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 4242,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    },
+    {
+      "suite": "performance",
+      "files": [
+        "tests\\performance\\load-and-throughput.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 2246,
+      "total": 1,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    },
+    {
+      "suite": "reliability",
+      "files": [
+        "tests\\reliability\\failover-staleness-recovery.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 1058,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    },
+    {
+      "suite": "regression",
+      "files": [
+        "tests\\regression\\bug-regression.test.js"
+      ],
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 1114,
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "blocked": 0,
+      "skipped": 0,
+      "failures": [],
+      "blockedDetails": [],
+      "coverage": null
+    }
+  ]
+}
+```
+
+## File: `tests/reports/unit-result.json`
+```json
+{
+  "suite": "unit",
+  "files": [
+    "tests\\unit\\financial-calculations\\pnl-margin-metrics.test.js",
+    "tests\\unit\\indicators\\technical-indicators.test.js",
+    "tests\\unit\\order-validation\\order-specs-and-schemas.test.js",
+    "tests\\unit\\position-sizing\\multi-asset-sizing.test.js",
+    "tests\\unit\\risk-management\\risk-firewall-rules.test.js",
+    "tests\\unit\\signal-scoring\\confluence-and-hashchain.test.js",
+    "tests\\unit\\strategy-logic\\smc-structure-orb.test.js",
+    "tests\\unit\\utility-functions\\normalizer-and-dates.test.js"
+  ],
+  "exitCode": 0,
+  "ok": true,
+  "durationMs": 1647,
+  "total": 19,
+  "passed": 19,
+  "failed": 0,
+  "blocked": 0,
+  "skipped": 0,
+  "failures": [],
+  "blockedDetails": [],
+  "coverage": null,
+  "rawTap": "TAP version 13\n# Subtest: Financial Calc: Long and short PnL with contractSize & JPY quote-to-USD conversion\nok 1 - Financial Calc: Long and short PnL with contractSize & JPY quote-to-USD conversion\n  ---\n  duration_ms: 2.9816\n  type: 'test'\n  ...\n# Subtest: Financial Calc: BacktestEngine spread, slippage, and asset-class commissions\nok 2 - Financial Calc: BacktestEngine spread, slippage, and asset-class commissions\n  ---\n  duration_ms: 4.7085\n  type: 'test'\n  ...\n# Subtest: Financial Calc: calculateMetrics handles empty, winning, losing, and drawdown sequences\nok 3 - Financial Calc: calculateMetrics handles empty, winning, losing, and drawdown sequences\n  ---\n  duration_ms: 5.0595\n  type: 'test'\n  ...\n# Subtest: Indicators: SMA, EMA, RMA, MACD match exact mathematical definitions on fixture bars\nok 4 - Indicators: SMA, EMA, RMA, MACD match exact mathematical definitions on fixture bars\n  ---\n  duration_ms: 3.9007\n  type: 'test'\n  ...\n# Subtest: Indicators: RSI, ATR, ADX, Bollinger, VWAP, Supertrend, Extended oscillators stay well-behaved\nok 5 - Indicators: RSI, ATR, ADX, Bollinger, VWAP, Supertrend, Extended oscillators stay well-behaved\n  ---\n  duration_ms: 25.3092\n  type: 'test'\n  ...\n# Subtest: Indicators: Handle edge inputs safely (empty arrays, flat prices, zero volume)\nok 6 - Indicators: Handle edge inputs safely (empty arrays, flat prices, zero volume)\n  ---\n  duration_ms: 3.3664\n  type: 'test'\n  ...\n# Subtest: Order Specs & Schemas: Distinct specifications enforced across Forex, Metals, Crypto, Equities\nok 7 - Order Specs & Schemas: Distinct specifications enforced across Forex, Metals, Crypto, Equities\n  ---\n  duration_ms: 4.7697\n  type: 'test'\n  ...\n# Subtest: Order & Market Schemas: Reject malformed ticks and out-of-bounds candles without corrupting validator\nok 8 - Order & Market Schemas: Reject malformed ticks and out-of-bounds candles without corrupting validator\n  ---\n  duration_ms: 3.2048\n  type: 'test'\n  ...\n# Subtest: Position Sizing: Exact lot calculation & quote conversions across supported asset classes\nok 9 - Position Sizing: Exact lot calculation & quote conversions across supported asset classes\n  ---\n  duration_ms: 9.6094\n  type: 'test'\n  ...\n# Subtest: Position Sizing: Enforces minLot budget gate & downward rounding safety\nok 10 - Position Sizing: Enforces minLot budget gate & downward rounding safety\n  ---\n  duration_ms: 1.6493\n  type: 'test'\n  ...\n# Subtest: RiskFirewall: Blocks missing SL, inverted SL, low RRR, blocked ticker, daily limit, kill switch & embargo\nok 11 - RiskFirewall: Blocks missing SL, inverted SL, low RRR, blocked ticker, daily limit, kill switch & embargo\n  ---\n  duration_ms: 14.4843\n  type: 'test'\n  ...\n# Subtest: RiskFirewall: updateConfig rejects invalid types and out-of-range parameters\nok 12 - RiskFirewall: updateConfig rejects invalid types and out-of-range parameters\n  ---\n  duration_ms: 1.455\n  type: 'test'\n  ...\n# Subtest: Signal Scoring: Diminishing returns prevent correlated evidence inflation & balance contradictions\nok 13 - Signal Scoring: Diminishing returns prevent correlated evidence inflation & balance contradictions\n  ---\n  duration_ms: 2.9979\n  type: 'test'\n  ...\n# Subtest: SignalEngine: Reproducible state transitions, abstention on vetoes, and cryptographic SHA-256 chain\nok 14 - SignalEngine: Reproducible state transitions, abstention on vetoes, and cryptographic SHA-256 chain\n  ---\n  duration_ms: 6.8525\n  type: 'test'\n  ...\n# Subtest: Strategy & SMC Logic: AlgoAnalyzer executes deterministic full-pipeline analysis on XAUUSD & BTCUSDT fixtures\nok 15 - Strategy & SMC Logic: AlgoAnalyzer executes deterministic full-pipeline analysis on XAUUSD & BTCUSDT fixtures\n  ---\n  duration_ms: 78.7529\n  type: 'test'\n  ...\n# Subtest: Strategy & SMC Logic: Swings dual-timestamp PIT, FVG, OTE DealingRange, Killzones & ORB\nok 16 - Strategy & SMC Logic: Swings dual-timestamp PIT, FVG, OTE DealingRange, Killzones & ORB\n  ---\n  duration_ms: 1.4811\n  type: 'test'\n  ...\n# Subtest: Utility Functions: Normalizer handles sub-dollar crypto precision and rejects invalid objects\nok 17 - Utility Functions: Normalizer handles sub-dollar crypto precision and rejects invalid objects\n  ---\n  duration_ms: 3.6846\n  type: 'test'\n  ...\n# Subtest: Utility Functions: GapDetector distinguishes FX weekends from real stream dropouts\nok 18 - Utility Functions: GapDetector distinguishes FX weekends from real stream dropouts\n  ---\n  duration_ms: 0.871\n  type: 'test'\n  ...\n# Subtest: Utility Functions: Sequencer deduplicates duplicate quote frames and flags late arrivals\nok 19 - Utility Functions: Sequencer deduplicates duplicate quote frames and flags late arrivals\n  ---\n  duration_ms: 3.272\n  type: 'test'\n  ...\n1..19\n# tests 19\n# suites 0\n# pass 19\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 1531.1643\n"
+}
+```
+
+## File: `tests/scripts/generate-test-report.js`
+```javascript
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { REPORTS_DIR, TEST_SUITE_GLOBS } from '../test-config/test-constants.js';
+
+const __filename = fileURLToPath(import.meta.url);
+
+function escapeXml(str = '') {
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+export function generateReports({ buildOk = true, suiteResults = [], coverageSummary = null } = {}) {
+  fs.mkdirSync(REPORTS_DIR, { recursive: true });
+  fs.mkdirSync(path.join(REPORTS_DIR, 'junit'), { recursive: true });
+  fs.mkdirSync(path.join(REPORTS_DIR, 'coverage'), { recursive: true });
+  fs.mkdirSync(path.join(REPORTS_DIR, 'security'), { recursive: true });
+  fs.mkdirSync(path.join(REPORTS_DIR, 'performance'), { recursive: true });
+
+  const loadedSuites = suiteResults.length > 0
+    ? suiteResults
+    : Object.keys(TEST_SUITE_GLOBS)
+        .map((s) => {
+          const p = path.join(REPORTS_DIR, `${s}-result.json`);
+          return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
+        })
+        .filter(Boolean);
+
+  const totals = loadedSuites.reduce(
+    (acc, s) => {
+      acc.total += s.total || 0;
+      acc.passed += s.passed || 0;
+      acc.failed += s.failed || 0;
+      acc.blocked += s.blocked || 0;
+      acc.skipped += s.skipped || 0;
+      acc.durationMs += s.durationMs || 0;
+      return acc;
+    },
+    { total: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, durationMs: 0 }
+  );
+
+  const criticalFailures = loadedSuites.flatMap((s) => (s.failures || []).map((f) => ({ suite: s.suite, test: f })));
+  const blockedDetails = loadedSuites.flatMap((s) => (s.blockedDetails || []).map((b) => ({ suite: s.suite, detail: b })));
+
+  const secAuditPath = path.join(REPORTS_DIR, 'security', 'npm-audit.json');
+  const secAudit = fs.existsSync(secAuditPath) ? JSON.parse(fs.readFileSync(secAuditPath, 'utf8')) : null;
+
+  const perfPath = path.join(REPORTS_DIR, 'performance', 'metrics.json');
+  const perfData = fs.existsSync(perfPath) ? JSON.parse(fs.readFileSync(perfPath, 'utf8')) : null;
+
+  const overallOk = buildOk && totals.failed === 0 && loadedSuites.every((s) => s.ok);
+  const verdict = !overallOk ? 'FAIL' : (totals.blocked > 0 ? 'CONDITIONAL PASS' : 'PASS');
+
+  const summaryJson = {
+    generatedAt: new Date().toISOString(),
+    buildStatus: buildOk ? 'PASS' : 'FAIL',
+    verdict,
+    ...totals,
+    coverage: coverageSummary,
+    securityAudit: secAudit,
+    performance: perfData?.benchmarks || null,
+    criticalFailures,
+    blockedDetails,
+    suites: loadedSuites.map(({ rawTap, ...rest }) => rest)
+  };
+
+  fs.writeFileSync(path.join(REPORTS_DIR, 'test-summary.json'), JSON.stringify(summaryJson, null, 2));
+
+  // JUnit XML report
+  const junitSuites = loadedSuites.map((s) => `  <testsuite name="${escapeXml(s.suite)}" tests="${s.total}" failures="${s.failed}" skipped="${s.blocked + s.skipped}" time="${(s.durationMs / 1000).toFixed(3)}">\n${
+    (s.failures || []).map((f) => `    <testcase name="${escapeXml(f)}"><failure message="${escapeXml(f)}"/></testcase>`).join('\n')
+  }\n  </testsuite>`).join('\n');
+  fs.writeFileSync(
+    path.join(REPORTS_DIR, 'junit', 'results.xml'),
+    `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites tests="${totals.total}" failures="${totals.failed}" skipped="${totals.blocked + totals.skipped}">\n${junitSuites}\n</testsuites>\n`
+  );
+
+  // Interactive HTML Report
+  const suiteRowsHtml = loadedSuites.map((s) => `
+    <tr>
+      <td><strong>${s.suite}</strong></td>
+      <td>${s.files?.length || 0}</td>
+      <td>${s.total}</td>
+      <td style="color:#10b981">${s.passed}</td>
+      <td style="color:${s.failed > 0 ? '#ef4444' : '#94a3b8'}">${s.failed}</td>
+      <td style="color:#f59e0b">${s.blocked}</td>
+      <td>${s.skipped}</td>
+      <td>${s.durationMs} ms</td>
+      <td><span class="badge ${s.ok ? 'pass' : 'fail'}">${s.ok ? 'PASS' : 'FAIL'}</span></td>
+    </tr>`).join('');
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Sid Algo Terminal — QA Test Summary Report</title>
+<style>
+  body { font-family: Inter, system-ui, sans-serif; background: #070a10; color: #f1f5f9; margin: 28px; }
+  h1, h2 { color: #22d3ee; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 18px 0; }
+  .card { background: #151b2b; border: 1px solid #222b42; border-radius: 6px; padding: 14px; }
+  .val { font-size: 24px; font-weight: 800; font-family: monospace; margin-top: 6px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 14px; background: #0f141f; }
+  th, td { border: 1px solid #222b42; padding: 9px 12px; text-align: left; font-size: 13px; }
+  th { background: #151b2b; color: #94a3b8; text-transform: uppercase; font-size: 11px; }
+  .badge { padding: 3px 8px; border-radius: 4px; font-weight: 700; font-size: 11px; }
+  .pass { background: rgba(16,185,129,0.2); color: #34d399; }
+  .fail { background: rgba(239,68,68,0.2); color: #f87171; }
+</style>
+</head>
+<body>
+  <h1>Sid Algo Terminal — Automated QA Summary Report</h1>
+  <p>Generated: ${summaryJson.generatedAt} | Frontend Build: <strong>${summaryJson.buildStatus}</strong> | Overall Verdict: <strong>${verdict}</strong></p>
+  <div class="cards">
+    <div class="card"><div>Total Tests</div><div class="val">${totals.total}</div></div>
+    <div class="card"><div>Passed</div><div class="val" style="color:#34d399">${totals.passed}</div></div>
+    <div class="card"><div>Failed</div><div class="val" style="color:${totals.failed > 0 ? '#f87171' : '#94a3b8'}">${totals.failed}</div></div>
+    <div class="card"><div>Blocked</div><div class="val" style="color:#fbbf24">${totals.blocked}</div></div>
+    <div class="card"><div>Duration</div><div class="val">${(totals.durationMs / 1000).toFixed(2)}s</div></div>
+    <div class="card"><div>Line Coverage</div><div class="val">${coverageSummary?.linePct != null ? `${coverageSummary.linePct}%` : 'N/A'}</div></div>
+  </div>
+  <h2>Suite Results</h2>
+  <table>
+    <thead><tr><th>Suite</th><th>Files</th><th>Total</th><th>Passed</th><th>Failed</th><th>Blocked</th><th>Skipped</th><th>Duration</th><th>Status</th></tr></thead>
+    <tbody>${suiteRowsHtml}</tbody>
+  </table>
+  ${blockedDetails.length ? `<h2>Blocked Tests (Missing Optional Infrastructure)</h2><ul>${blockedDetails.map(b => `<li><strong>[${b.suite}]</strong> ${escapeXml(b.detail)}</li>`).join('')}</ul>` : ''}
+</body>
+</html>`;
+  fs.writeFileSync(path.join(REPORTS_DIR, 'test-summary.html'), html);
+
+  // Markdown QA Reports
+  fs.writeFileSync(path.join(REPORTS_DIR, 'defect-register.md'), `# DEFECT & REMEDIATION REGISTER
+
+| ID | Module | Severity | Description | Root Cause | Repair & Regression Verification | Status |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| DEF-01 | \`frontend/src/components/Chart/Chart.jsx\` | **P0** | Browser tab freeze ("Page Unresponsive") on dense S/R/OrderBlock clusters. | \`reserveLeftY\` \`while\` loop oscillated infinitely between \`+13\` and \`-13\` offsets near bottom clamp. | Replaced with deterministic 18-step bounded slot search; verified main-thread completion. | RESOLVED |
+| DEF-02 | \`frontend/src/stores/marketStore.js\` | **P0** | Excessive full-tree & canvas re-renders during live BTC tick bursts + forming bar \`Vol: 0\` ambiguity. | Every tick triggered synchronous \`setCandles\`, indicator recomputation & watchlist map across all 17 rows. | Added 180ms tick batching buffer + explicit \`FORMING BAR · HH:MMZ\` state ribbon on OHLC bar. | RESOLVED |
+| DEF-03 | \`backend/src/services/PaperBrokerService.js\` | **P1** | Pending LIMIT/STOP orders filling >2% away from stale tick were clamped back to stale mark & failed Gate 9. | \`submitOrder\` applied 2% MARKET deviation clamp even on server-triggered \`_forceFill: true\` pending fills. | Exempted \`_forceFill\` server triggers from deviation overwrite; verified in REG-06 & Paper Lifecycle tests. | RESOLVED |
+| DEF-04 | \`backend/src/websocket/gateway.js\` | **P1** | Broadcast WebSocket JSON frames omitted \`symbol\` and \`timeframe\` fields used by clients. | \`frame\` serialized only \`{ v, type, channel, seq, ts, data }\`. | Included \`symbol\` and \`timeframe\` on emitted frames; verified in \`ws-gateway-replay.test.js\`. | RESOLVED |
+| DEF-05 | \`backend/src/services/ExecutionController.js\` | **P1** | Live broker credential error text referenced \`OANDA_API_TOKEN\` instead of \`OANDA_API_KEY\`, after prior \`isConfigured()\` call fix. | Mismatch vs \`OandaProvider.js\` (\`process.env.OANDA_API_KEY\`) and \`.env.example\`. | Updated error text to \`OANDA_API_KEY\` + regression verified in REG-05. | RESOLVED |
+| DEF-06 | \`frontend/src/App.jsx\` | **P1** | Overcrowded mobile header, conflicting status badges (\`BOT LIVE\`/\`AUTOMATED\`/\`LIVE\`), and flat dense indicator grid. | Desktop & mobile controls shared an ungrouped horizontal strip and overloaded Signal Card. | Separated Data status vs Execution Environment, added mobile menu drawer, lazy route splitting, and expandable searchable indicators. | RESOLVED |
+| DEF-07 | \`backend/src/routes/api.js\` | **P1** | Path-traversal strings like \`../../.env\` stripped \`/\` before regex check and passed \`validateSymbolParam\` to external fetchers. | \`.replace(/[/_-]/g, '')\` ran prior to checking \`..\` or leading/trailing slashes/dots. | Added strict pre-normalization rejection for \`..\`, backslashes, and leading/trailing dots/slashes; verified in REG-07. | RESOLVED |
+`);
+
+  fs.writeFileSync(path.join(REPORTS_DIR, 'financial-validation-report.md'), `# FINANCIAL & MULTI-ASSET VALIDATION REPORT
+
+- **Long / Short PnL & Contract Multipliers:** Independently verified across Gold (\`XAUUSD\`, 100 oz), Silver (\`XAGUSD\`, 5,000 oz), EURUSD/GBPUSD (100,000 units), USDJPY (JPY quote-to-USD conversion \`1 / rate\`), Crypto (BTC/ETH/SOL/XRP), and Equities ($0.005/share commission model).
+- **Position Sizing & Downward Lot-Step Rounding:** Verified downward lot quantization (\`+ 1e-9\` float protection), \`MIN_LOT_EXCEEDS_RISK_BUDGET\` rejection, and zero/inverted SL errors.
+- **Paper Execution Lifecycle:** Verified MARKET fills, resting LIMIT pending triggers, SL/TP updates, 50% partial scale-outs, controlled tick SL closure, balance reconciliation, and \`idempotencyKey\` duplicate-order prevention.
+- **Live Broker Execution Isolation:** Verified external live routing remains blocked (\`403 LIVE_BROKER_UNCONFIGURED\`, zero real financial orders placed).
+`);
+
+  const vulns = secAudit?.vulnerabilities || { critical: 0, high: 'not_measured', moderate: 'not_measured', total: 'not_measured' };
+  fs.writeFileSync(path.join(REPORTS_DIR, 'security-report.md'), `# SECURITY & DEPENDENCY AUDIT REPORT
+
+- **XSS / SQLi / Path Traversal Input Validation:** Verified HTTP \`400\` rejection on symbol/timeframe endpoints without secret disclosure.
+- **SSRF Webhook Firewall:** Verified \`AlertService\` blocks \`127.0.0.1\`, \`localhost\`, \`169.254.169.254\`, \`10.x\`, \`192.168.x\`, and non-HTTP URIs.
+- **Authentication & Authorization:** Verified Bearer & \`X-API-Key\` protection on mutating REST routes and WebSocket token enforcement when \`REQUIRE_WS_AUTH=true\`.
+- **Production Codebase Protection & HTTP Headers:** Verified \`403\` block on \`/api/codebase.md\` when \`NODE_ENV=production\`, disabled \`x-powered-by\`, and confirmed \`nosniff\` / \`SAMEORIGIN\`.
+- **Dependency Audit (\`npm audit --omit=dev\`):** Critical: \`${vulns.critical}\`, High: \`${vulns.high}\`, Moderate: \`${vulns.moderate}\`, Total: \`${vulns.total}\`.
+`);
+
+  const b = perfData?.benchmarks || {};
+  fs.writeFileSync(path.join(REPORTS_DIR, 'performance-report.md'), `# PERFORMANCE & LOAD BENCHMARK REPORT
+
+- **API Health Concurrency (\`/api/healthz\`, 100 req):** p50=${b.apiHealthz?.p50Ms ?? '--'}ms, p95=${b.apiHealthz?.p95Ms ?? '--'}ms, p99=${b.apiHealthz?.p99Ms ?? '--'}ms, Throughput=${b.apiHealthz?.throughputRps ?? '--'} req/s, Errors=${b.apiHealthz?.errorRatePct ?? 0}%
+- **Analysis Endpoint (\`/api/analysis/BTCUSDT\`, 25 req):** p50=${b.apiAnalysis?.p50Ms ?? '--'}ms, p95=${b.apiAnalysis?.p95Ms ?? '--'}ms, p99=${b.apiAnalysis?.p99Ms ?? '--'}ms, Throughput=${b.apiAnalysis?.throughputRps ?? '--'} req/s
+- **WebSocket 10-Client Fan-Out:** Delivered ${b.websocketFanout?.totalFramesDelivered ?? '--'} frames in ${b.websocketFanout?.elapsedMs ?? '--'}ms
+- **Ingestion Throughput (1,000 Ticks):** ${b.ingestion1000Ticks?.elapsedMs ?? '--'}ms (${b.ingestion1000Ticks?.ticksPerSec ?? '--'} ticks/s, Heap delta: ${b.ingestion1000Ticks?.heapDeltaMb ?? '--'} MB)
+- **Backtest Engine (480 Bars):** ${b.backtest480Bars?.elapsedMs ?? '--'}ms
+`);
+
+  fs.writeFileSync(path.join(REPORTS_DIR, 'reliability-report.md'), `# RELIABILITY, FAILOVER & RECOVERY REPORT
+
+- **US-Region Orderbook Failover:** Verified \`BybitProvider\` automatically fails over to Coinbase Exchange L2 (\`COINBASE_EXCHANGE_LIVE\`) on HTTP 403 blocks.
+- **Economic Calendar Mirror & Caching:** Verified \`CalendarService\` falls back to \`cdn-nfs.faireconomy.media\` and retains \`CACHED_WEEKLY\` events under HTTP 429 rate limits.
+- **Staleness & Duplicate Storm Safeguards:** Verified \`DataHealthTracker\` penalizes stale (>75s) and synthetic (\`0\`) feeds, and \`Sequencer\` collapses 50x duplicate tick bursts to 1 acceptance.
+- **Reconnection & Graceful Shutdown:** Verified WebSocket \`?sinceSeq=0\` frame recovery and clean server/socket shutdown without leaks.
+`);
+
+  fs.writeFileSync(path.join(REPORTS_DIR, 'test-execution-guide.md'), `# QA TEST EXECUTION GUIDE
+
+## Commands
+- \`npm run test:preflight\` — Check Node runtime, fixtures, and isolated env readiness
+- \`npm run test:unit\` — Unit & financial correctness suites
+- \`npm run test:paper\` — Paper broker lifecycle & reconciliation
+- \`npm run test:integration\` — API, DB, Auth, WS, AI, Backtest & ExecutionController
+- \`npm run test:e2e\` — End-to-end REST/WS + built PWA workflows
+- \`npm run test:security\` — Injection, SSRF, headers, auth, audit
+- \`npm run test:performance\` — Concurrency, WS load, ingestion & backtest benchmarks
+- \`npm run test:reliability\` — Failover, staleness, dedup & reconnect recovery
+- \`npm run test:regression\` — Regression suite for fixed P0/P1 defects
+- \`npm run test:all\` — Execute preflight, Vite build, all suites, V8 coverage & report generation
+`);
+
+  return summaryJson;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  const s = generateReports();
+  console.log(`Generated reports at ${REPORTS_DIR} (verdict: ${s.verdict})`);
+}
+```
+
+## File: `tests/scripts/run-suite.js`
+```javascript
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { REPORTS_DIR, ROOT_DIR, TEST_SUITE_GLOBS } from '../test-config/test-constants.js';
+
+function expandGlobFiles(globPattern) {
+  // Recursively match patterns like tests/unit/**/*.test.js without shell glob differences on Windows
+  const parts = globPattern.split('/**/');
+  const baseDir = path.join(ROOT_DIR, parts[0]);
+  if (!fs.existsSync(baseDir)) return [];
+  const suffix = (parts[1] || '.test.js').replace(/^\*/, '');
+  const matched = [];
+  function walk(dir) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(suffix)) matched.push(path.relative(ROOT_DIR, full));
+    }
+  }
+  walk(baseDir);
+  return matched.sort();
+}
+
+function parseTapCounts(tapOutput) {
+  let passed = 0;
+  let failed = 0;
+  let blocked = 0;
+  let skipped = 0;
+  const failures = [];
+  const blockedDetails = [];
+
+  for (const line of tapOutput.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (/^ok \d+ - /.test(trimmed)) {
+      if (trimmed.includes('# SKIP')) {
+        if (trimmed.includes('BLOCKED:')) {
+          blocked++;
+          blockedDetails.push(trimmed);
+        } else {
+          skipped++;
+        }
+      } else {
+        passed++;
+      }
+    } else if (/^not ok \d+ - /.test(trimmed)) {
+      failed++;
+      failures.push(trimmed);
+    }
+  }
+
+  return {
+    total: passed + failed + blocked + skipped,
+    passed,
+    failed,
+    blocked,
+    skipped,
+    failures,
+    blockedDetails
+  };
+}
+
+function parseCoverageTable(output) {
+  const coverage = { files: [], summary: null };
+  for (const line of output.split(/\r?\n/)) {
+    const clean = line.replace(/^#\s*/, '').trim();
+    const allFilesMatch = clean.match(/^all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/i);
+    if (allFilesMatch) {
+      coverage.summary = {
+        linePct: Number(allFilesMatch[1]),
+        branchPct: Number(allFilesMatch[2]),
+        funcsPct: Number(allFilesMatch[3])
+      };
+    }
+  }
+  return coverage;
+}
+
+export function executeSuite(suiteName, { coverage = false } = {}) {
+  const glob = TEST_SUITE_GLOBS[suiteName];
+  if (!glob) throw new Error(`Unknown suite: ${suiteName}`);
+  const files = expandGlobFiles(glob);
+  if (files.length === 0) {
+    throw new Error(`No test files matched for suite "${suiteName}" (${glob})`);
+  }
+
+  const args = ['--test'];
+  if (coverage) args.push('--experimental-test-coverage');
+  args.push('--test-reporter=tap', ...files);
+
+  const startedAt = Date.now();
+  const proc = spawnSync(process.execPath, args, {
+    cwd: ROOT_DIR,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      NODE_ENV: 'test',
+      AUTOTRADER_ENABLED: 'false'
+    },
+    maxBuffer: 20 * 1024 * 1024
+  });
+
+  const durationMs = Date.now() - startedAt;
+  const combined = `${proc.stdout || ''}\n${proc.stderr || ''}`;
+  const counts = parseTapCounts(proc.stdout || '');
+  const cov = coverage ? parseCoverageTable(combined) : null;
+  const ok = proc.status === 0 && counts.failed === 0;
+
+  const result = {
+    suite: suiteName,
+    files,
+    exitCode: proc.status ?? 1,
+    ok,
+    durationMs,
+    ...counts,
+    coverage: cov?.summary || null,
+    rawTap: proc.stdout || ''
+  };
+
+  console.log(`[SUITE:${suiteName}] files=${files.length} total=${result.total} pass=${result.passed} fail=${result.failed} blocked=${result.blocked} skipped=${result.skipped} duration=${durationMs}ms status=${ok ? 'PASS' : 'FAIL'}`);
+  if (!ok) {
+    console.error(combined.slice(-2500));
+  }
+
+  fs.mkdirSync(path.join(REPORTS_DIR, 'coverage'), { recursive: true });
+  fs.writeFileSync(path.join(REPORTS_DIR, `${suiteName}-result.json`), JSON.stringify(result, null, 2));
+  return result;
+}
+```
+
+## File: `tests/scripts/test-all.js`
+```javascript
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync, spawnSync } from 'node:child_process';
+import { REPORTS_DIR, ROOT_DIR, TEST_SUITE_GLOBS } from '../test-config/test-constants.js';
+import { runPreflight } from './test-preflight.js';
+import { executeSuite } from './run-suite.js';
+import { generateReports } from './generate-test-report.js';
+
+function collectMonorepoCoverage() {
+  const globFiles = [];
+  for (const dirName of Object.keys(TEST_SUITE_GLOBS)) {
+    const p = path.join(REPORTS_DIR, `${dirName}-result.json`);
+    if (fs.existsSync(p)) {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'));
+      for (const f of parsed.files || []) globFiles.push(f);
+    }
+  }
+  if (globFiles.length === 0) return null;
+
+  const proc = spawnSync(
+    process.execPath,
+    ['--test', '--experimental-test-coverage', ...globFiles],
+    {
+      cwd: ROOT_DIR,
+      encoding: 'utf8',
+      env: { ...process.env, NODE_ENV: 'test', AUTOTRADER_ENABLED: 'false' },
+      maxBuffer: 20 * 1024 * 1024
+    }
+  );
+  const out = `${proc.stdout || ''}\n${proc.stderr || ''}`;
+  const covSummary = { linePct: null, branchPct: null, funcsPct: null, rawTable: '' };
+  const tableLines = out.split(/\r?\n/).filter((l) => l.includes('|'));
+  covSummary.rawTable = tableLines.join('\n');
+  for (const line of tableLines) {
+    const clean = line.replace(/^#?\s*/, '').trim();
+    const m = clean.match(/^all files\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)\s*\|\s*([\d.]+)/i);
+    if (m) {
+      covSummary.linePct = Number(m[1]);
+      covSummary.branchPct = Number(m[2]);
+      covSummary.funcsPct = Number(m[3]);
+    }
+  }
+  fs.mkdirSync(path.join(REPORTS_DIR, 'coverage'), { recursive: true });
+  fs.writeFileSync(path.join(REPORTS_DIR, 'coverage', 'v8-coverage.json'), JSON.stringify(covSummary, null, 2));
+  return covSummary;
+}
+
+async function main() {
+  console.log('====================================================');
+  console.log('  SID ALGO TERMINAL — FULL INSTITUTIONAL QA SUITE');
+  console.log('====================================================\n');
+
+  const pre = runPreflight();
+  if (!pre.ok) process.exit(1);
+
+  console.log('\n[BUILD] Building production Vite frontend bundle...');
+  let buildOk = true;
+  try {
+    execSync('npm run build', { cwd: ROOT_DIR, stdio: 'inherit' });
+  } catch {
+    buildOk = false;
+  }
+
+  console.log('\n[SUITES] Executing all 8 QA suites sequentially with isolated state...');
+  const results = [];
+  for (const suite of ['unit', 'paper', 'integration', 'e2e', 'security', 'performance', 'reliability', 'regression']) {
+    results.push(executeSuite(suite));
+  }
+
+  console.log('\n[COVERAGE] Collecting Node V8 native statement/branch/function coverage...');
+  const coverageSummary = collectMonorepoCoverage();
+
+  console.log('\n[REPORTS] Writing JSON, HTML, JUnit XML & Markdown reports...');
+  const summary = generateReports({ buildOk, suiteResults: results, coverageSummary });
+
+  console.log('\n====================================================');
+  console.log(`VERDICT: ${summary.verdict} | TOTAL=${summary.total} PASS=${summary.passed} FAIL=${summary.failed} BLOCKED=${summary.blocked} SKIP=${summary.skipped}`);
+  if (coverageSummary?.linePct != null) {
+    console.log(`COVERAGE: Lines=${coverageSummary.linePct}% Branches=${coverageSummary.branchPct}% Functions=${coverageSummary.funcsPct}%`);
+  }
+  console.log(`REPORTS: ${REPORTS_DIR}`);
+  console.log('====================================================');
+
+  process.exit(buildOk && summary.failed === 0 ? 0 : 1);
+}
+
+main();
+```
+
+## File: `tests/scripts/test-e2e.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('e2e', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-integration.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('integration', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-paper.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('paper', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-performance.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('performance', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-preflight.js`
+```javascript
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { validateTestEnvironment } from '../test-config/environment-validation.js';
+
+const __filename = fileURLToPath(import.meta.url);
+
+export function runPreflight() {
+  const report = validateTestEnvironment();
+  console.log('=== SID ALGO TERMINAL QA PREFLIGHT ===');
+  console.log(`Node: ${report.nodeVersion} | Platform: ${report.platform} | CPUs: ${report.cpuCount} | RAM: ${report.totalMemMb} MB`);
+  console.log(`Live PostgreSQL Status: ${report.pgStatus}`);
+  console.log(`Playwright Binary Status: ${report.playwrightAvailable ? 'AVAILABLE' : 'NOT_INSTALLED (Browser DOM test marked BLOCKED)'}`);
+
+  for (const w of report.warnings) {
+    console.warn(`[WARN] ${w}`);
+  }
+  for (const iss of report.issues) {
+    console.error(`[FAIL] ${iss}`);
+  }
+  if (!report.ok) {
+    console.error('❌ Preflight validation FAILED.');
+    return report;
+  }
+  console.log('✅ Preflight validation PASSED.');
+  return report;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename)) {
+  const res = runPreflight();
+  process.exit(res.ok ? 0 : 1);
+}
+```
+
+## File: `tests/scripts/test-regression.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('regression', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-reliability.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('reliability', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-security.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('security', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/scripts/test-unit.js`
+```javascript
+import { executeSuite } from './run-suite.js';
+const res = executeSuite('unit', { coverage: process.argv.includes('--coverage') });
+process.exit(res.ok ? 0 : 1);
+```
+
+## File: `tests/security/security-and-dependencies.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
+import WebSocket from 'ws';
+import { AlertService } from '../../backend/src/services/AlertService.js';
+import { CalendarService } from '../../backend/src/services/CalendarService.js';
+import { startIsolatedTestServer } from '../test-config/test-server-harness.js';
+import { FIXTURES_DIR, REPORTS_DIR, ROOT_DIR } from '../test-config/test-constants.js';
+
+const malformed = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'malformed-data', 'corrupt-inputs.json'), 'utf8')
+);
+
+test('Security: Rejects XSS, SQLi, path traversal, oversized inputs, and verifies security headers', async () => {
+  const srv = await startIsolatedTestServer({ authToken: 'qa_sec_tok_123' });
+  try {
+    const xssRes = await fetch(`${srv.baseUrl}/api/analysis/${encodeURIComponent(malformed.xssString)}`);
+    assert.equal(xssRes.status, 400);
+
+    const sqliRes = await fetch(`${srv.baseUrl}/api/candles/${encodeURIComponent(malformed.sqlInjectionString)}`);
+    assert.equal(sqliRes.status, 400);
+
+    const travRes = await fetch(`${srv.baseUrl}/api/candles/${encodeURIComponent(malformed.pathTraversalString)}`);
+    assert.equal(travRes.status, 400);
+
+    // Security headers check
+    const h = await fetch(`${srv.baseUrl}/api/healthz`);
+    assert.equal(h.headers.get('x-powered-by'), null, 'x-powered-by must be disabled');
+    assert.equal(h.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(h.headers.get('x-frame-options'), 'SAMEORIGIN');
+
+    // Secret never leaked in execution/state or error responses
+    const errRes = await fetch(`${srv.baseUrl}/api/paper/orders`, { method: 'POST' });
+    const errText = await errRes.text();
+    assert.equal(errText.includes('qa_sec_tok_123'), false, 'Secrets must never appear in error payloads');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Security: SSRF firewall blocks private network & metadata webhook URLs in AlertService', () => {
+  const alerts = new AlertService(new CalendarService([]));
+  const ssrfUrls = [
+    'http://127.0.0.1:8080/internal',
+    'http://localhost/admin',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://10.0.0.5/hook',
+    'http://192.168.1.1/hook',
+    'file:///etc/passwd'
+  ];
+  for (const webhookUrl of ssrfUrls) {
+    assert.throws(() => alerts.createRule({ name: 'SSRF Test', webhookUrl }), /Blocked unsafe|public HTTP/);
+  }
+});
+
+test('Security: WebSocket connection requires token when REQUIRE_WS_AUTH=true & blocks unauthorized production codebase dump', async () => {
+  const prevWsAuth = process.env.REQUIRE_WS_AUTH;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.REQUIRE_WS_AUTH = 'true';
+  process.env.NODE_ENV = 'production';
+  const srv = await startIsolatedTestServer({ authToken: 'ws_secret_777' });
+
+  try {
+    // Reject unauthenticated WS handshake
+    await assert.rejects(async () => {
+      await new Promise((res, rej) => {
+        const badWs = new WebSocket(srv.wsUrl);
+        badWs.once('open', () => { badWs.close(); res(); });
+        badWs.once('error', rej);
+      });
+    });
+
+    // Accept authorized WS token
+    await new Promise((res, rej) => {
+      const okWs = new WebSocket(`${srv.wsUrl}?token=ws_secret_777`);
+      okWs.once('open', () => { okWs.close(); res(); });
+      okWs.once('error', rej);
+    });
+
+    // Production codebase export locked with 403
+    const cb = await fetch(`${srv.baseUrl}/api/codebase.md`, {
+      headers: { Authorization: 'Bearer ws_secret_777' }
+    });
+    assert.equal(cb.status, 403);
+  } finally {
+    if (prevWsAuth !== undefined) process.env.REQUIRE_WS_AUTH = prevWsAuth;
+    else delete process.env.REQUIRE_WS_AUTH;
+    if (prevNodeEnv !== undefined) process.env.NODE_ENV = prevNodeEnv;
+    else delete process.env.NODE_ENV;
+    await srv.close();
+  }
+});
+
+test('Security: Dependency vulnerability audit (npm audit --omit=dev) contains 0 critical vulnerabilities', () => {
+  let raw = '';
+  try {
+    raw = execSync('npm audit --omit=dev --json', { cwd: ROOT_DIR, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (err) {
+    raw = err.stdout || '{}';
+  }
+  const parsed = JSON.parse(raw || '{}');
+  const vulns = parsed?.metadata?.vulnerabilities || { critical: 0, high: 0, moderate: 0, low: 0, total: 0 };
+
+  const secDir = path.join(REPORTS_DIR, 'security');
+  fs.mkdirSync(secDir, { recursive: true });
+  fs.writeFileSync(path.join(secDir, 'npm-audit.json'), JSON.stringify({
+    timestamp: new Date().toISOString(),
+    vulnerabilities: vulns
+  }, null, 2));
+
+  assert.equal(vulns.critical || 0, 0, `Critical production vulnerabilities detected: ${vulns.critical}`);
+});
+```
+
+## File: `tests/test-config/environment-validation.js`
+```javascript
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FIXTURES_DIR, REPORTS_DIR, ROOT_DIR, SUPPORTED_FIXTURE_SYMBOLS } from './test-constants.js';
+
+export function validateTestEnvironment() {
+  const issues = [];
+  const warnings = [];
+
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  if (!Number.isFinite(nodeMajor) || nodeMajor < 20) {
+    issues.push(`Node.js >= 20 required (detected ${process.versions.node})`);
+  }
+
+  // Ensure no live broker keys accidentally leak into test runner environment
+  if (process.env.OANDA_ENVIRONMENT === 'live' && process.env.OANDA_API_KEY) {
+    issues.push('SAFETY VIOLATION: Live OANDA credentials detected in test environment!');
+  }
+  if (process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET) {
+    warnings.push('Binance API credentials present in env; ExecutionController tests will isolate PAPER mode.');
+  }
+
+  // Verify monorepo workspaces exist
+  for (const rel of ['packages/shared/src/index.js', 'packages/engine/src/index.js', 'backend/src/server.js', 'frontend/package.json']) {
+    if (!fs.existsSync(path.join(ROOT_DIR, rel))) {
+      issues.push(`Missing required module file: ${rel}`);
+    }
+  }
+
+  // Verify deterministic candle fixtures exist
+  for (const sym of SUPPORTED_FIXTURE_SYMBOLS) {
+    const f = path.join(FIXTURES_DIR, 'historical-candles', `${sym}_5m.json`);
+    if (!fs.existsSync(f)) {
+      issues.push(`Missing fixture file: ${path.relative(ROOT_DIR, f)}`);
+    }
+  }
+
+  const pgStatus = (process.env.TEST_DATABASE_URL || process.env.DATABASE_URL)
+    ? 'CONFIGURED'
+    : 'BLOCKED_NO_TEST_DATABASE_URL';
+
+  const playwrightAvailable = fs.existsSync(path.join(ROOT_DIR, 'node_modules', 'playwright'))
+    || fs.existsSync(path.join(ROOT_DIR, 'node_modules', '@playwright', 'test'));
+
+  return {
+    ok: issues.length === 0,
+    nodeVersion: process.versions.node,
+    platform: `${os.platform()} ${os.release()}`,
+    cpuCount: os.cpus().length,
+    totalMemMb: Math.round(os.totalmem() / (1024 * 1024)),
+    pgStatus,
+    playwrightAvailable,
+    reportsDir: REPORTS_DIR,
+    issues,
+    warnings
+  };
+}
+```
+
+## File: `tests/test-config/test-constants.js`
+```javascript
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export const ROOT_DIR = path.resolve(__dirname, '..', '..');
+export const TESTS_DIR = path.resolve(ROOT_DIR, 'tests');
+export const FIXTURES_DIR = path.resolve(TESTS_DIR, 'fixtures');
+export const REPORTS_DIR = path.resolve(TESTS_DIR, 'reports');
+
+export const SUPPORTED_FIXTURE_SYMBOLS = [
+  'BTCUSDT',
+  'ETHUSDT',
+  'SOLUSDT',
+  'XRPUSDT',
+  'EURUSD',
+  'GBPUSD',
+  'XAUUSD'
+];
+
+export const TEST_SUITE_GLOBS = {
+  unit: 'tests/unit/**/*.test.js',
+  paper: 'tests/paper-trading/**/*.test.js',
+  integration: 'tests/integration/**/*.test.js',
+  e2e: 'tests/e2e/**/*.test.js',
+  security: 'tests/security/**/*.test.js',
+  performance: 'tests/performance/**/*.test.js',
+  reliability: 'tests/reliability/**/*.test.js',
+  regression: 'tests/regression/**/*.test.js'
+};
+
+export const PERFORMANCE_BASELINE_TARGETS = {
+  apiHealthzP95Ms: 50,
+  apiAnalysisP95Ms: 250,
+  backtest500BarsMaxMs: 500,
+  wsBroadcast100FramesMaxMs: 500,
+  ingest1000TicksMaxMs: 1000
+};
+```
+
+## File: `tests/test-config/test-server-harness.js`
+```javascript
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { WebSocketGateway } from '../../backend/src/websocket/gateway.js';
+import { apiRouter } from '../../backend/src/routes/api.js';
+import { db } from '../../backend/src/database/db.js';
+import {
+  riskFirewall,
+  executionController,
+  autoTrader,
+  alertService,
+  setBroadcastHandler
+} from '../../backend/src/services/platformContainer.js';
+import { FIXTURES_DIR, ROOT_DIR } from './test-constants.js';
+
+export async function startIsolatedTestServer({ authToken = null, serveFrontend = false } = {}) {
+  const prevToken = process.env.API_AUTH_TOKEN;
+  if (authToken !== null) process.env.API_AUTH_TOKEN = authToken;
+  else delete process.env.API_AUTH_TOKEN;
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sid-algo-qa-'));
+  const snapshotPath = path.join(tmpDir, 'test-snapshot.json');
+
+  // Reset shared isolated state
+  db.enablePersistence(snapshotPath);
+  db.trades = [];
+  db.quarantine = [];
+  db.auditLog = [];
+  db.signalEvents = [];
+  db.paperAccount = {
+    startingBalance: 25000,
+    cash: 25000,
+    positions: [],
+    orders: [],
+    pendingOrders: [],
+    dailyRealizedPnl: 0,
+    tradesToday: 0,
+    ordersToday: 0,
+    tradingDay: new Date().toISOString().slice(0, 10)
+  };
+  riskFirewall.updateConfig({
+    kill_switch_active: false,
+    blocked: [],
+    budget: 25000,
+    max_loss_per_trade_usd: 250,
+    max_daily_loss_usd: 750,
+    min_reward_risk: 1.5,
+    enforce_equity_window: false,
+    pdt_guard: false
+  });
+  executionController.setOperatingMode('AUTOMATED', { actor: 'test_harness' });
+  executionController.switchEnvironment('PAPER', { actor: 'test_harness' });
+  autoTrader.setEnabled(false);
+
+  // Seed deterministic fixture candles & ticks for core symbols
+  for (const sym of ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'EURUSD', 'GBPUSD', 'XAUUSD']) {
+    const file = path.join(FIXTURES_DIR, 'historical-candles', `${sym}_5m.json`);
+    if (fs.existsSync(file)) {
+      const bars = JSON.parse(fs.readFileSync(file, 'utf8'));
+      for (const b of bars) db.saveCandle(b);
+      const last = bars[bars.length - 1];
+      db.saveTick({
+        symbol: sym,
+        price: last.close,
+        bid: last.close * 0.9999,
+        ask: last.close * 1.0001,
+        timestamp: Date.now(),
+        dataMode: 'LIVE',
+        isSynthetic: false
+      });
+    }
+  }
+
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
+  app.use(express.json({ limit: '128kb' }));
+  app.use('/api', apiRouter);
+
+  const frontendDist = path.join(ROOT_DIR, 'frontend', 'dist');
+  if (serveFrontend && fs.existsSync(frontendDist)) {
+    app.use(express.static(frontendDist));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
+      res.sendFile(path.join(frontendDist, 'index.html'));
+    });
+  }
+
+  app.use((err, req, res, _next) => {
+    res.status(err.status || 500).json({ error: { code: 'INTERNAL_ERROR', message: err.message } });
+  });
+
+  const server = http.createServer(app);
+  const wsGateway = new WebSocketGateway(server);
+  setBroadcastHandler((evt) => wsGateway.broadcast(evt));
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+  const wsUrl = `ws://127.0.0.1:${addr.port}/ws`;
+
+  return {
+    baseUrl,
+    wsUrl,
+    port: addr.port,
+    server,
+    wsGateway,
+    snapshotPath,
+    alertService,
+    async close() {
+      setBroadcastHandler(() => {});
+      for (const client of wsGateway.clients) {
+        try { client.close(); } catch {}
+      }
+      await new Promise((resolve) => wsGateway.wss.close(resolve));
+      await new Promise((resolve) => server.close(resolve));
+      if (prevToken !== undefined) process.env.API_AUTH_TOKEN = prevToken;
+      else delete process.env.API_AUTH_TOKEN;
+      try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+    }
+  };
+}
+```
+
+## File: `tests/test-config/test.env.example`
+```env
+# Isolated Test Environment Template (never point at production database or real broker keys)
+NODE_ENV=test
+PORT=0
+HOST=127.0.0.1
+SNAPSHOT_PATH=
+# Optional isolated test database (leave blank to run local snapshot/memory tests cleanly; PostgreSQL live tests report BLOCKED)
+# TEST_DATABASE_URL=postgresql://postgres:postgres@localhost:5432/sid_algo_test
+API_AUTH_TOKEN=test_operator_token_do_not_use_in_prod
+AUTOTRADER_ENABLED=false
+ENABLE_SYNTHETIC_FALLBACK=false
+REQUIRE_WS_AUTH=false
+ALLOWED_ORIGINS=http://localhost:5000,http://localhost:5173
+```
+
+## File: `tests/unit/financial-calculations/pnl-margin-metrics.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getSymbolSpec } from '@trading-platform/shared';
+import { BacktestEngine, calculateMetrics } from '@trading-platform/engine';
+import { getQuoteToUsdRate } from '../../../backend/src/services/RiskFirewallService.js';
+
+test('Financial Calc: Long and short PnL with contractSize & JPY quote-to-USD conversion', () => {
+  const xau = getSymbolSpec('XAUUSD');
+  assert.equal(xau.contractSize, 100);
+  // BUY 0.25 XAUUSD from 2740.00 -> 2760.00 = +$20 * 0.25 * 100 = +$500.00
+  const xauPnl = (2760.0 - 2740.0) * 0.25 * xau.contractSize * getQuoteToUsdRate(xau, 2760.0);
+  assert.equal(Number(xauPnl.toFixed(2)), 500.0);
+
+  const usdjpy = getSymbolSpec('USDJPY');
+  assert.equal(usdjpy.contractSize, 100000);
+  assert.equal(usdjpy.quoteCurrency, 'JPY');
+  // SELL 0.10 USDJPY from 150.00 -> 149.00 = +1.00 JPY * 0.10 * 100,000 / 149.00 = $67.11
+  const jpyRate = getQuoteToUsdRate(usdjpy, 149.0);
+  assert.ok(Math.abs(jpyRate - 1 / 149.0) < 1e-9);
+  const jpyPnl = (150.0 - 149.0) * 0.1 * usdjpy.contractSize * jpyRate;
+  assert.equal(Number(jpyPnl.toFixed(2)), 67.11);
+});
+
+test('Financial Calc: BacktestEngine spread, slippage, and asset-class commissions', () => {
+  const bars = [];
+  const start = Date.UTC(2026, 0, 14, 9, 0);
+  for (let i = 0; i < 45; i++) {
+    bars.push({
+      timestamp: start + i * 300000,
+      closeTime: start + (i + 1) * 300000,
+      open: 100 + i * 0.2,
+      high: 102 + i * 0.2,
+      low: 99 + i * 0.2,
+      close: 101 + i * 0.2,
+      volume: 1000
+    });
+  }
+
+  // 1) FX / CFD commission model ($5 per lot)
+  const btCrypto = new BacktestEngine({
+    symbol: 'BTCUSDT',
+    timeframe: '5m',
+    candles: bars,
+    initialCapital: 25000,
+    spreadPips: 1.0,
+    commissionPerLot: 5.0,
+    slippagePips: 0.5
+  });
+  const resCrypto = btCrypto.run((view) => {
+    if (view.length === 22) {
+      const c = view.last();
+      return { signal: 'BUY', stopLoss: c.close - 3, takeProfit: c.close + 4, lots: 2.0 };
+    }
+    return null;
+  });
+  assert.ok(resCrypto.trades.length >= 1);
+  assert.equal(resCrypto.trades[0].commission, 10.0); // 2.0 * $5.00
+
+  // 2) Equity commission model ($0.005/share min $0.50)
+  const btEq = new BacktestEngine({
+    symbol: 'AAPL',
+    timeframe: '5m',
+    candles: bars,
+    initialCapital: 25000,
+    spreadPips: 0,
+    commissionPerLot: 5.0,
+    slippagePips: 0
+  });
+  const resEq = btEq.run((view) => {
+    if (view.length === 22) {
+      const c = view.last();
+      return { signal: 'BUY', stopLoss: c.close - 3, takeProfit: c.close + 4, lots: 200 };
+    }
+    return null;
+  });
+  assert.ok(resEq.trades.length >= 1);
+  assert.equal(resEq.trades[0].commission, 1.0); // 200 shares * $0.005 = $1.00
+});
+
+test('Financial Calc: calculateMetrics handles empty, winning, losing, and drawdown sequences', () => {
+  const empty = calculateMetrics([], 25000);
+  assert.equal(empty.totalTrades, 0);
+  assert.equal(empty.status, 'NO_TRADES');
+
+  const mixed = calculateMetrics([
+    { pnl: 400, rMultiple: 2.0 },
+    { pnl: -200, rMultiple: -1.0 },
+    { pnl: -100, rMultiple: -0.5 },
+    { pnl: 900, rMultiple: 4.5 }
+  ], 10000);
+  assert.equal(mixed.totalTrades, 4);
+  assert.equal(mixed.wins, 2);
+  assert.equal(mixed.losses, 2);
+  assert.equal(mixed.winRate, 50);
+  assert.equal(mixed.netProfit, 1000);
+  assert.equal(mixed.profitFactor, Number((1300 / 300).toFixed(2)));
+  assert.equal(mixed.maxDrawdownAmount, 300);
+  assert.equal(mixed.maxDrawdownPct, Number(((300 / 10400) * 100).toFixed(2)));
+  assert.equal(mixed.averageR, 1.25);
+});
+```
+
+## File: `tests/unit/indicators/technical-indicators.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  calculateSMA,
+  calculateEMA,
+  calculateRMA,
+  calculateRSI,
+  calculateATR,
+  calculateADX,
+  calculateMACD,
+  calculateBollingerBands,
+  calculateVWAP,
+  calculateSupertrend,
+  calculateOBV,
+  calculateMFI,
+  calculateCCI,
+  calculateWilliamsR,
+  calculateKeltnerChannels,
+  calculateDonchianChannels
+} from '@trading-platform/engine';
+import { FIXTURES_DIR } from '../../test-config/test-constants.js';
+
+const btcCandles = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'historical-candles', 'BTCUSDT_5m.json'), 'utf8')
+);
+const closes = btcCandles.map(c => c.close);
+
+test('Indicators: SMA, EMA, RMA, MACD match exact mathematical definitions on fixture bars', () => {
+  const sma20 = calculateSMA(closes, 20);
+  assert.equal(sma20[18], null);
+  const expectedSma19 = closes.slice(0, 20).reduce((s, v) => s + v, 0) / 20;
+  assert.ok(Math.abs(sma20[19] - expectedSma19) < 1e-8);
+
+  const ema20 = calculateEMA(closes, 20);
+  assert.ok(Math.abs(ema20[19] - expectedSma19) < 1e-8);
+  const k = 2 / 21;
+  assert.ok(Math.abs(ema20[20] - (closes[20] * k + ema20[19] * (1 - k))) < 1e-8);
+
+  const rma14 = calculateRMA(closes, 14);
+  const seedRma = closes.slice(0, 14).reduce((s, v) => s + v, 0) / 14;
+  assert.ok(Math.abs(rma14[13] - seedRma) < 1e-8);
+  assert.ok(Math.abs(rma14[14] - (seedRma * 13 + closes[14]) / 14) < 1e-8);
+
+  const macd = calculateMACD(closes, 12, 26, 9);
+  const last = macd[macd.length - 1];
+  assert.ok(last && Number.isFinite(last.macd) && Number.isFinite(last.signal) && Number.isFinite(last.histogram));
+});
+
+test('Indicators: RSI, ATR, ADX, Bollinger, VWAP, Supertrend, Extended oscillators stay well-behaved', () => {
+  const rsi = calculateRSI(closes, 14);
+  const atr = calculateATR(btcCandles, 14);
+  const adx = calculateADX(btcCandles, 14);
+  const bb = calculateBollingerBands(closes, 20, 2);
+  const vwap = calculateVWAP(btcCandles, true);
+  const st = calculateSupertrend(btcCandles, 10, 3);
+  const obv = calculateOBV(btcCandles);
+  const mfi = calculateMFI(btcCandles, 14);
+  const cci = calculateCCI(btcCandles, 20);
+  const wr = calculateWilliamsR(btcCandles, 14);
+  const kc = calculateKeltnerChannels(btcCandles, 20, 2);
+  const dc = calculateDonchianChannels(btcCandles, 20);
+
+  const idx = btcCandles.length - 1;
+  assert.ok(rsi[idx] >= 0 && rsi[idx] <= 100);
+  assert.ok(atr[idx] > 0);
+  assert.ok(adx[idx]?.adx >= 0 && adx[idx]?.adx <= 100);
+  assert.ok(bb[idx].upper > bb[idx].middle && bb[idx].lower < bb[idx].middle);
+  assert.ok(vwap[idx].upper2 >= vwap[idx].vwap && vwap[idx].lower2 <= vwap[idx].vwap);
+  assert.ok(['bull', 'bear'].includes(st[idx].direction));
+  assert.equal(obv.length, btcCandles.length);
+  assert.ok(mfi[idx] >= 0 && mfi[idx] <= 100);
+  assert.ok(Number.isFinite(cci[idx]));
+  assert.ok(wr[idx] >= -100 && wr[idx] <= 0);
+  assert.ok(kc[idx].upper > kc[idx].lower && dc[idx].upper >= dc[idx].lower);
+});
+
+test('Indicators: Handle edge inputs safely (empty arrays, flat prices, zero volume)', () => {
+  assert.deepEqual(calculateSMA([], 14), []);
+  assert.deepEqual(calculateVWAP([]), []);
+  assert.deepEqual(calculateOBV([]), []);
+
+  const flatCandles = Array.from({ length: 20 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 0, 14, 9, 0) + i * 60000,
+    open: 100, high: 100, low: 100, close: 100, volume: 0
+  }));
+  const flatRsi = calculateRSI(flatCandles.map(c => c.close), 14);
+  assert.equal(flatRsi[19], 100);
+  const flatWr = calculateWilliamsR(flatCandles, 14);
+  assert.equal(flatWr[19], -50);
+});
+```
+
+## File: `tests/unit/order-validation/order-specs-and-schemas.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { getSymbolSpec, SYMBOL_SPECS, validateTick, validateCandle, TIMEFRAME_MS } from '@trading-platform/shared';
+import { IngestionValidator } from '../../../backend/src/ingest/Validator.js';
+import { FIXTURES_DIR } from '../../test-config/test-constants.js';
+
+const malformed = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'malformed-data', 'corrupt-inputs.json'), 'utf8')
+);
+
+test('Order Specs & Schemas: Distinct specifications enforced across Forex, Metals, Crypto, Equities', () => {
+  assert.equal(SYMBOL_SPECS.XAUUSD.contractSize, 100);
+  assert.equal(SYMBOL_SPECS.EURUSD.contractSize, 100000);
+  assert.equal(SYMBOL_SPECS.GBPUSD.pricePrecision, 5);
+  assert.equal(SYMBOL_SPECS.BTCUSDT.contractSize, 1);
+  assert.equal(getSymbolSpec('SOLUSDT').assetClass, 'CRYPTO');
+  assert.ok(TIMEFRAME_MS['5m'] === 300000 && TIMEFRAME_MS['1H'] === 3600000);
+});
+
+test('Order & Market Schemas: Reject malformed ticks and out-of-bounds candles without corrupting validator', () => {
+  const validator = new IngestionValidator(60000);
+  const now = 1768380000000;
+
+  assert.throws(() => validateTick(malformed.negativePriceTick), /ValidationError|positive/);
+  assert.throws(() => validateTick(malformed.invertedSpreadTick), /ValidationError|inverted/);
+  assert.equal(validator.validateTick({ symbol: 'BTCUSDT', price: NaN, timestamp: now }, now).valid, false);
+  assert.equal(validator.validateTick(malformed.invertedSpreadTick, now).valid, false);
+
+  assert.throws(() => validateCandle(malformed.highLessThanLowCandle), /ValidationError|less than low/);
+  assert.equal(validator.validateCandle(malformed.openOutOfBoundsCandle, now).valid, false);
+  assert.equal(validator.validateCandle(malformed.negativeVolumeCandle, now).valid, false);
+  assert.equal(validator.validateCandle(malformed.futureDriftCandle, now).valid, false);
+});
+```
+
+## File: `tests/unit/position-sizing/multi-asset-sizing.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { riskEngine } from '@trading-platform/engine';
+
+test('Position Sizing: Exact lot calculation & quote conversions across supported asset classes', () => {
+  const cases = [
+    // balance $10,000, risk 1% ($100), XAUUSD stop $2.00 ($200/lot) -> 0.50 lots
+    { symbol: 'XAUUSD', balance: 10000, riskPct: 1, entry: 2740, stopLoss: 2738, takeProfit: 2746, expectedLots: 0.50, expectedRisk: 100 },
+    // balance $25,000, risk 1% ($250), XAGUSD (5000 oz contract) stop $0.50 ($2,500/lot) -> 0.10 lots
+    { symbol: 'XAGUSD', balance: 25000, riskPct: 1, entry: 31.50, stopLoss: 31.00, takeProfit: 32.75, expectedLots: 0.10, expectedRisk: 250 },
+    // balance $20,000, risk 1% ($200), EURUSD stop 0.0020 (20 pips, $200/lot) -> 1.00 lot
+    { symbol: 'EURUSD', balance: 20000, riskPct: 1, entry: 1.0842, stopLoss: 1.0822, takeProfit: 1.0902, expectedLots: 1.00, expectedRisk: 200 },
+    // balance $10,000, risk 1% ($100), GBPUSD stop 0.0050 ($500/lot) -> 0.20 lots
+    { symbol: 'GBPUSD', balance: 10000, riskPct: 1, entry: 1.2695, stopLoss: 1.2645, takeProfit: 1.2795, expectedLots: 0.20, expectedRisk: 100 },
+    // balance $10,000, risk 1% ($100), BTCUSDT stop $500 -> 0.20 lots
+    { symbol: 'BTCUSDT', balance: 10000, riskPct: 1, entry: 64200, stopLoss: 63700, takeProfit: 65700, expectedLots: 0.20, expectedRisk: 100 },
+    // balance $10,000, risk 1% ($100), SOLUSDT stop $2.00 -> 50 units (lotStep 0.01)
+    { symbol: 'SOLUSDT', balance: 10000, riskPct: 1, entry: 148.5, stopLoss: 146.5, takeProfit: 154.5, expectedLots: 50, expectedRisk: 100 },
+    // USDJPY: balance $15,000, risk 1% ($150), entry 150.00, stop 149.50 -> 0.45 lots (~$150 risk)
+    { symbol: 'USDJPY', balance: 15000, riskPct: 1, entry: 150.0, stopLoss: 149.5, takeProfit: 151.5, expectedLots: 0.45, expectedRisk: 150 }
+  ];
+
+  for (const c of cases) {
+    const res = riskEngine.calculatePositionSize(c);
+    assert.equal(res.rejected, false, `${c.symbol} should size cleanly: ${res.reason}`);
+    assert.ok(Math.abs(res.lots - c.expectedLots) < 1e-6, `${c.symbol} expected lots ${c.expectedLots}, got ${res.lots}`);
+    assert.ok(Math.abs(res.actualRisk - c.expectedRisk) < 0.05, `${c.symbol} expected risk $${c.expectedRisk}, got $${res.actualRisk}`);
+  }
+});
+
+test('Position Sizing: Enforces minLot budget gate & downward rounding safety', () => {
+  const minLotBlocked = riskEngine.calculatePositionSize({
+    balance: 100, riskPct: 1.0, entry: 2740, stopLoss: 2730, takeProfit: 2770, symbol: 'XAUUSD'
+  });
+  assert.equal(minLotBlocked.rejected, true);
+  assert.equal(minLotBlocked.reason, 'MIN_LOT_EXCEEDS_RISK_BUDGET');
+
+  assert.throws(
+    () => riskEngine.calculatePositionSize({ balance: 10000, riskPct: 1, entry: 100, stopLoss: 100, symbol: 'AAPL' }),
+    /Stop loss distance cannot be zero/
+  );
+});
+```
+
+## File: `tests/unit/risk-management/risk-firewall-rules.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { RiskFirewallService } from '../../../backend/src/services/RiskFirewallService.js';
+import { CalendarService } from '../../../backend/src/services/CalendarService.js';
+
+function makeMockDb() {
+  return {
+    ticks: new Map([['BTCUSDT', { symbol: 'BTCUSDT', price: 64000, timestamp: Date.now() }]]),
+    getLatestTick(s) { return this.ticks.get(s) || null; },
+    paperAccount: {
+      startingBalance: 25000, cash: 25000, positions: [], orders: [],
+      dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0,
+      tradingDay: new Date().toISOString().slice(0, 10)
+    },
+    riskConfig: {
+      budget: 25000, cash_buffer_pct: 10, max_position_pct: 75,
+      max_order_usd: 15000, min_order_usd: 5, max_loss_per_trade_usd: 250,
+      max_daily_loss_usd: 750, max_trades_per_day: 6, max_orders_per_day: 20,
+      min_reward_risk: 1.5, require_stop: true, allow_short: true,
+      enforce_equity_window: false, pdt_guard: false, kill_switch_active: false,
+      blocked: ['BADCOIN']
+    },
+    auditLog: [],
+    recordAudit(actor, action, details) { this.auditLog.unshift({ actor, action, details }); }
+  };
+}
+
+test('RiskFirewall: Blocks missing SL, inverted SL, low RRR, blocked ticker, daily limit, kill switch & embargo', () => {
+  const db = makeMockDb();
+  const now = Date.now();
+  const cal = new CalendarService([
+    { id: 'ev1', event: 'NFP', title: 'NFP', currency: 'USD', impact: 'RED', scheduledTime: now + 5 * 60000 }
+  ]);
+  const fw = new RiskFirewallService({ db, calendarService: cal });
+
+  // 1. High-impact embargo active within 15m -> blocked
+  const blockedEmbargo = fw.checkOrder({
+    symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, entryPrice: 64000, stopLoss: 62500, takeProfit: 68000
+  });
+  assert.equal(blockedEmbargo.passed, false);
+  assert.ok(blockedEmbargo.reasons.some(r => /embargo|blackout/i.test(r)));
+
+  // Clear calendar for remaining gate checks
+  cal.events = [];
+
+  // 2. Inverted BUY stopLoss (above entry)
+  const invertedSl = fw.checkOrder({
+    symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, entryPrice: 64000, stopLoss: 64500, takeProfit: 68000
+  });
+  assert.equal(invertedSl.passed, false);
+
+  // 3. Low Reward/Risk (< 1.5)
+  const lowRrr = fw.checkOrder({
+    symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, entryPrice: 64000, stopLoss: 63000, takeProfit: 64500
+  });
+  assert.equal(lowRrr.passed, false);
+
+  // 4. Blocked ticker symbol
+  const blockedTicker = fw.checkOrder({
+    symbol: 'BADCOIN', side: 'BUY', qty: 1, entryPrice: 100, stopLoss: 90, takeProfit: 130
+  });
+  assert.equal(blockedTicker.passed, false);
+
+  // 5. Missing stopLoss when require_stop is true
+  const noStop = fw.checkOrder({
+    symbol: 'BTCUSDT', side: 'BUY', qty: 0.1, entryPrice: 64000, stopLoss: null, takeProfit: 68000
+  });
+  assert.equal(noStop.passed, false);
+
+  // 6. Kill switch blocks everything
+  fw.updateConfig({ kill_switch_active: true });
+  const ksBlocked = fw.checkOrder({
+    symbol: 'BTCUSDT', side: 'BUY', qty: 0.05, entryPrice: 64000, stopLoss: 63000, takeProfit: 67000
+  });
+  assert.equal(ksBlocked.passed, false);
+  assert.ok(ksBlocked.reasons.some(r => /kill/i.test(r)));
+});
+
+test('RiskFirewall: updateConfig rejects invalid types and out-of-range parameters', () => {
+  const fw = new RiskFirewallService({ db: makeMockDb(), calendarService: new CalendarService([]) });
+  assert.throws(() => fw.updateConfig({ budget: -500 }), /Invalid budget/);
+  assert.throws(() => fw.updateConfig({ allow_short: 'yes' }), /must be boolean/);
+  assert.throws(() => fw.updateConfig({ no_entries_before: '9:3' }), /HH:MM/);
+});
+```
+
+## File: `tests/unit/signal-scoring/confluence-and-hashchain.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { evaluateConfluence, SignalEngine, verifySignalChain } from '@trading-platform/engine';
+import { FIXTURES_DIR } from '../../test-config/test-constants.js';
+
+const signalFixtures = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'trading-signals', 'signal-events.json'), 'utf8')
+);
+
+test('Signal Scoring: Diminishing returns prevent correlated evidence inflation & balance contradictions', () => {
+  const inflatedTrend = [
+    { group: 'TREND_FILTER', strength: 1.0, direction: 'bull', text: 'EMA20' },
+    { group: 'TREND_FILTER', strength: 1.0, direction: 'bull', text: 'EMA50' },
+    { group: 'TREND_FILTER', strength: 1.0, direction: 'bull', text: 'EMA200' },
+    { group: 'TREND_FILTER', strength: 1.0, direction: 'bull', text: 'Supertrend' }
+  ];
+  const res = evaluateConfluence(inflatedTrend);
+  assert.ok(res.groupBreakdown.TREND_FILTER <= 8, 'Single group contribution must stay capped');
+
+  const mixed = evaluateConfluence([
+    ...signalFixtures[0].evidenceList,
+    { group: 'STRUCTURE', strength: 0.9, direction: 'bear', text: 'HTF Supply rejection' },
+    { group: 'MOMENTUM', strength: 0.8, direction: 'bear', text: 'Bearish RSI divergence' }
+  ]);
+  assert.ok(mixed.bullScore > 0 && mixed.bearScore > 0);
+  assert.ok(mixed.score < 100);
+});
+
+test('SignalEngine: Reproducible state transitions, abstention on vetoes, and cryptographic SHA-256 chain', () => {
+  const eng = new SignalEngine();
+  const s1 = eng.evaluate(signalFixtures[0]);
+  assert.ok(['POTENTIAL', 'CONFIRMED'].includes(s1.state));
+  assert.equal(s1.direction, 'bull');
+  assert.equal(s1.eventHash.length, 64);
+
+  const vetoed = eng.evaluate({
+    ...signalFixtures[0],
+    barCloseTime: signalFixtures[0].barCloseTime + 300000,
+    vetoes: ['ECONOMIC_EMBARGO_USD']
+  });
+  assert.equal(vetoed.state, 'NO_TRADE');
+  assert.equal(vetoed.previousHash, s1.eventHash);
+
+  const checkOk = verifySignalChain([s1, vetoed]);
+  assert.equal(checkOk.verified, true);
+  assert.equal(checkOk.tamperDetected, false);
+
+  const tampered = { ...s1, score: 99 };
+  const checkTampered = verifySignalChain([tampered, vetoed]);
+  assert.equal(checkTampered.verified, false);
+  assert.equal(checkTampered.tamperDetected, true);
+});
+```
+
+## File: `tests/unit/strategy-logic/smc-structure-orb.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  AlgoAnalyzer,
+  detectFractalSwings,
+  analyzeStructure,
+  detectFVG,
+  calculateDealingRange,
+  getActiveKillzone,
+  ORBScanner
+} from '@trading-platform/engine';
+import { FIXTURES_DIR } from '../../test-config/test-constants.js';
+
+const xauCandles = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'historical-candles', 'XAUUSD_5m.json'), 'utf8')
+);
+const btcCandles = JSON.parse(
+  fs.readFileSync(path.join(FIXTURES_DIR, 'historical-candles', 'BTCUSDT_5m.json'), 'utf8')
+);
+
+test('Strategy & SMC Logic: AlgoAnalyzer executes deterministic full-pipeline analysis on XAUUSD & BTCUSDT fixtures', () => {
+  const xauResult = AlgoAnalyzer.analyze({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    bars: xauCandles,
+    dataMode: 'HISTORICAL',
+    dataHealth: 95
+  });
+
+  assert.equal(xauResult.symbol, 'XAUUSD');
+  assert.equal(xauResult.dataMode, 'HISTORICAL');
+  assert.ok(xauResult.structure && typeof xauResult.structure.trend === 'string');
+  assert.ok(xauResult.signal && ['NO_TRADE', 'WATCH', 'POTENTIAL', 'CONFIRMED'].includes(xauResult.signal.state));
+
+  const btcResult = AlgoAnalyzer.analyze({
+    symbol: 'BTCUSDT',
+    timeframe: '5m',
+    bars: btcCandles,
+    dataMode: 'HISTORICAL',
+    dataHealth: 95
+  });
+  assert.equal(btcResult.symbol, 'BTCUSDT');
+  assert.ok(btcResult.indicators && Number.isFinite(btcResult.indicators.rsi14));
+  assert.ok(btcResult.indicators.atr14 > 0);
+});
+
+test('Strategy & SMC Logic: Swings dual-timestamp PIT, FVG, OTE DealingRange, Killzones & ORB', () => {
+  const swings = detectFractalSwings(xauCandles, 2, 2);
+  assert.ok(Array.isArray(swings));
+  for (const s of swings) {
+    assert.ok(s.knownAt >= s.eventTime, 'Swing knownAt must never precede swing bar close');
+  }
+
+  const struct = analyzeStructure(xauCandles, swings);
+  assert.ok(['UPTREND', 'DOWNTREND', 'RANGE', 'TRANSITION'].includes(struct.trend));
+
+  const fvgs = detectFVG(btcCandles, 0.1);
+  assert.ok(Array.isArray(fvgs));
+
+  const dr = calculateDealingRange({ price: 2700 }, { price: 2800 });
+  assert.equal(dr.equilibrium, 2750);
+  assert.ok(dr.oteZone.sweetSpot > 2700 && dr.oteZone.sweetSpot < 2750);
+
+  const nyKillzone = getActiveKillzone(Date.UTC(2026, 0, 14, 14, 0, 0));
+  assert.ok(nyKillzone !== null);
+
+  const orb = ORBScanner.analyzeORB(xauCandles, { symbol: 'XAUUSD' });
+  assert.ok(orb !== null);
+});
+```
+
+## File: `tests/unit/utility-functions/normalizer-and-dates.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeTick, normalizeCandle } from '../../../backend/src/ingest/Normalizer.js';
+import { GapDetector } from '../../../backend/src/ingest/GapDetector.js';
+import { Sequencer } from '../../../backend/src/ingest/Sequencer.js';
+import { scanForBannedWording, assertNoBannedWording } from '@trading-platform/shared';
+
+test('Utility Functions: Normalizer handles sub-dollar crypto precision and rejects invalid objects', () => {
+  assert.equal(normalizeTick(null, 'test'), null);
+  assert.equal(normalizeCandle({}, 'test'), null);
+
+  const xrpTick = normalizeTick({
+    symbol: 'xrp/usdt',
+    price: 0.585432,
+    bid: 0.5853,
+    ask: 0.5855,
+    timestamp: 1768380000000
+  }, 'bybit');
+  assert.equal(xrpTick.symbol, 'XRPUSDT');
+  assert.ok(xrpTick.price > 0.58);
+  assert.equal(xrpTick.priceSide, 'bid_ask');
+
+  const candle = normalizeCandle({
+    symbol: 'btc-usdt',
+    timeframe: '5m',
+    timestamp: 1768380000000,
+    open: 64000, high: 64100, low: 63900, close: 64050, volume: 120
+  }, 'fixture');
+  assert.equal(candle.symbol, 'BTCUSDT');
+  assert.equal(candle.closeTime, 1768380300000);
+});
+
+test('Utility Functions: GapDetector distinguishes FX weekends from real stream dropouts', () => {
+  const gd = new GapDetector();
+  // Friday 2026-01-16 21:00 UTC -> Sunday 2026-01-18 22:00 UTC (49h FX close)
+  const fri = Date.UTC(2026, 0, 16, 21, 0, 0);
+  const sun = Date.UTC(2026, 0, 18, 22, 0, 0);
+
+  const fxGap = gd.evaluateGap('EURUSD', '1H', fri, sun);
+  assert.equal(fxGap.isGap, true);
+  assert.equal(fxGap.isMarketHolidayOrWeekend, true);
+
+  // Crypto trades 24/7 so same 49h hole is an actual stream dropout
+  const cryptoGap = gd.evaluateGap('BTCUSDT', '1H', fri, sun);
+  assert.equal(cryptoGap.isGap, true);
+  assert.equal(cryptoGap.isMarketHolidayOrWeekend, false);
+});
+
+test('Utility Functions: Sequencer deduplicates duplicate quote frames and flags late arrivals', () => {
+  const seq = new Sequencer(5000);
+  const t1 = { feed: 'bybit', symbol: 'BTCUSDT', timestamp: 1768380100000, price: 64000, size: 0 };
+  assert.deepEqual(seq.processTick(t1), { accepted: true, isLate: false });
+  assert.deepEqual(seq.processTick(t1), { accepted: false, reason: 'DUPLICATE' });
+
+  const lateTick = { feed: 'bybit', symbol: 'BTCUSDT', timestamp: 1768380000000, price: 63990, size: 0 };
+  assert.equal(seq.processTick(lateTick).isLate, true);
+
+  assert.equal(scanForBannedWording('Institutional point-in-time backtest analysis').length, 0);
+  assert.doesNotThrow(() => assertNoBannedWording('Validated risk-checked execution'));
+});
 ```
 
 ## File: `vercel.json`

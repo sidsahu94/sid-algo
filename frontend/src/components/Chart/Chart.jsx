@@ -2,7 +2,11 @@ import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE' }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', chartPrefs = {} }) {
+  const bullColor = chartPrefs.bullColor || '#10b981';
+  const bearColor = chartPrefs.bearColor || '#ef4444';
+  const showVolume = chartPrefs.showVolume !== false;
+  const showGrid = chartPrefs.showGrid !== false;
   const baseCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
@@ -155,31 +159,37 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     const candleWidth = Math.max(2, stepX * 0.7);
 
     // Price grid
-    ctx.strokeStyle = '#131926';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 5; i++) {
-      const y = (chartHeight / 5) * i;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartWidth, y);
-      ctx.stroke();
+    if (showGrid) {
+      ctx.strokeStyle = '#131926';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 5; i++) {
+        const y = (chartHeight / 5) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
 
-      const priceVal = paddedMax - (paddedRange / 5) * i;
-      const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
-      ctx.fillStyle = '#64748b';
-      ctx.font = '11px JetBrains Mono, monospace';
-      ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
+        const priceVal = paddedMax - (paddedRange / 5) * i;
+        const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
+        ctx.fillStyle = '#64748b';
+        ctx.font = '11px JetBrains Mono, monospace';
+        ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
+      }
     }
 
-    // Track left-aligned label Y positions so S/R & OB tags never overlap
+    // Track left-aligned label Y positions deterministically (bounded search prevents infinite oscillation freeze!)
     const usedLeftLabelY = [];
     const reserveLeftY = (desiredY) => {
-      let cy = Math.max(12, Math.min(chartHeight - 6, desiredY));
-      while (usedLeftLabelY.some(prev => Math.abs(prev - cy) < 13)) {
-        cy = cy + 13 <= chartHeight - 6 ? cy + 13 : cy - 13;
+      const base = Math.max(12, Math.min(chartHeight - 6, desiredY));
+      for (let step = 0; step < 18; step++) {
+        const offset = step === 0 ? 0 : (step % 2 === 1 ? Math.ceil(step / 2) * 13 : -Math.ceil(step / 2) * 13);
+        const candidate = Math.max(12, Math.min(chartHeight - 6, base + offset));
+        if (!usedLeftLabelY.some(prev => Math.abs(prev - candidate) < 13)) {
+          usedLeftLabelY.push(candidate);
+          return candidate;
+        }
       }
-      usedLeftLabelY.push(cy);
-      return cy;
+      return base;
     };
 
     // Custom User Drawn Horizontal Levels
@@ -324,13 +334,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     }
 
     // Volume Bars
-    if (maxVol > 0) {
+    if (showVolume && maxVol > 0) {
       const volMaxH = chartHeight * 0.16;
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const h = ((c.volume || 0) / maxVol) * volMaxH;
         const isUp = c.close >= c.open;
-        ctx.fillStyle = isUp ? 'rgba(16, 185, 129, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+        ctx.fillStyle = isUp ? `${bullColor}38` : `${bearColor}38`;
         ctx.fillRect(x - candleWidth / 2, chartHeight - h, candleWidth, h);
       });
     }
@@ -351,7 +361,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const isUp = c.close >= c.open;
-        const color = isUp ? '#10b981' : '#ef4444';
+        const color = isUp ? bullColor : bearColor;
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.3;
@@ -615,12 +625,15 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           <h2 style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.4px' }}>{symbol}</h2>
           <span style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{timeframe}</span>
           {inspectedCandle && (
-            <div style={{ display: 'flex', gap: '10px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
               <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
               <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
               <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
-              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#10b981' : '#ef4444' }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
               <span>Vol: <strong style={{ color: '#cbd5e1' }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
+              <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '3px', background: inspectedCandle.state === 'FORMING' ? 'rgba(6,182,212,0.16)' : 'rgba(148,163,184,0.14)', color: inspectedCandle.state === 'FORMING' ? '#22d3ee' : 'var(--text-muted)' }}>
+                {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
+              </span>
             </div>
           )}
         </div>
