@@ -21,19 +21,31 @@ function safeEqual(a, b) {
 }
 
 export function verifySessionCookieValue(cookieHeader, secret) {
-  if (!cookieHeader || !secret) return false;
+  if (!cookieHeader) return false;
   const cookies = String(cookieHeader).split(';');
   for (const part of cookies) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const name = part.slice(0, idx).trim();
-    if (name !== 'sid_op_session') continue;
     const val = decodeURIComponent(part.slice(idx + 1).trim());
-    const [expStr, sig] = val.split('.');
-    const exp = Number(expStr);
-    if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
-    const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
-    if (safeEqual(sig, expectedSig)) return true;
+    if (name === 'sid_op_session' && secret) {
+      const [expStr, sig] = val.split('.');
+      const exp = Number(expStr);
+      if (!Number.isFinite(exp) || exp < Date.now() || !sig) continue;
+      const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+      if (safeEqual(sig, expectedSig)) return true;
+    } else if (name === 'sid_user_session') {
+      const userSecret = process.env.USER_SESSION_SECRET || secret;
+      if (!userSecret || !val.includes('.')) continue;
+      const [payload, sig] = val.split('.');
+      if (!payload || !sig) continue;
+      const expectedSig = crypto.createHmac('sha256', userSecret).update(payload).digest('hex');
+      if (!safeEqual(sig, expectedSig)) continue;
+      try {
+        const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        if (parsed?.uid && Number.isFinite(parsed.exp) && parsed.exp >= Date.now()) return true;
+      } catch {}
+    }
   }
   return false;
 }

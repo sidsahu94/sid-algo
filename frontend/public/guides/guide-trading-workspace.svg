@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <rect width="800" height="420" rx="10" fill="#101316"/>
+  <rect x="14" y="14" width="772" height="40" rx="5" fill="#171B20" stroke="#303840"/>
+  <text x="28" y="38" fill="#D6B46A" font-family="sans-serif" font-size="11" font-weight="bold">MARKET: COMMODITIES / XAUUSD</text>
+  <text x="275" y="38" fill="#B9C3CC" font-family="sans-serif" font-size="11">Timeframes: 1m · 5m · 15m · 1H · 4H · 1D</text>
+  <rect x="570" y="22" width="95" height="24" rx="4" fill="#1D232A" stroke="#20C9A6"/>
+  <text x="582" y="38" fill="#20C9A6" font-family="sans-serif" font-size="10" font-weight="bold">⇄ Swap Panels</text>
+  <rect x="676" y="22" width="96" height="24" rx="4" fill="#1D232A" stroke="#D6B46A"/>
+  <text x="687" y="38" fill="#D6B46A" font-family="sans-serif" font-size="10" font-weight="bold">Positions ▴</text>
+
+  <rect x="14" y="64" width="175" height="240" rx="6" fill="#171B20" stroke="#303840"/>
+  <text x="26" y="86" fill="#20C9A6" font-family="sans-serif" font-size="11" font-weight="bold">LEFT PANEL (Watchlist)</text>
+  <rect x="26" y="98" width="150" height="28" rx="4" fill="#1D232A"/>
+  <text x="34" y="116" fill="#F3F5F7" font-family="monospace" font-size="10">Crypto · FX · Metals</text>
+  <rect x="26" y="134" width="150" height="32" rx="4" fill="#20C9A6" opacity="0.14" stroke="#20C9A6"/>
+  <text x="34" y="154" fill="#F3F5F7" font-family="monospace" font-size="11">BTCUSDT   LIVE</text>
+  <rect x="26" y="174" width="150" height="32" rx="4" fill="#1D232A"/>
+  <text x="34" y="194" fill="#B9C3CC" font-family="monospace" font-size="11">XAUUSD    PROXY</text>
+  <rect x="26" y="214" width="150" height="32" rx="4" fill="#1D232A"/>
+  <text x="34" y="234" fill="#B9C3CC" font-family="monospace" font-size="11">EURUSD    FX</text>
+
+  <rect x="193" y="64" width="4" height="240" fill="#20C9A6" opacity="0.6"/>
+
+  <rect x="201" y="64" width="365" height="240" rx="6" fill="#1D232A" stroke="#303840"/>
+  <text x="216" y="86" fill="#F3F5F7" font-family="sans-serif" font-size="11" font-weight="bold">CENTRE PANEL (Canvas Chart + Drawing + Layouts)</text>
+  <line x1="220" y1="220" x2="545" y2="145" stroke="#20C997" stroke-width="2" stroke-dasharray="4 3"/>
+  <rect x="255" y="185" width="12" height="38" fill="#20C997"/>
+  <rect x="285" y="170" width="12" height="28" fill="#20C997"/>
+  <rect x="315" y="175" width="12" height="24" fill="#F06464"/>
+  <rect x="345" y="155" width="12" height="36" fill="#20C997"/>
+  <rect x="375" y="138" width="12" height="34" fill="#20C997"/>
+  <rect x="405" y="142" width="12" height="22" fill="#F06464"/>
+  <rect x="435" y="122" width="12" height="36" fill="#20C997"/>
+  <rect x="216" y="260" width="335" height="30" rx="4" fill="#101316" stroke="#303840"/>
+  <text x="228" y="279" fill="#B9C3CC" font-family="sans-serif" font-size="10">Drag splitters to resize · Simple vs Adv Chart · 1x2 Compare · + H-Line Draw</text>
+
+  <rect x="570" y="64" width="4" height="240" fill="#20C9A6" opacity="0.6"/>
+
+  <rect x="578" y="64" width="208" height="240" rx="6" fill="#171B20" stroke="#303840"/>
+  <text x="590" y="86" fill="#D6B46A" font-family="sans-serif" font-size="11" font-weight="bold">RIGHT PANEL (AI Intelligence)</text>
+  <rect x="590" y="98" width="184" height="58" rx="4" fill="#1D232A" stroke="#20C9A6"/>
+  <text x="600" y="118" fill="#20C9A6" font-family="monospace" font-size="11" font-weight="bold">CONFIRMED / NO_TRADE</text>
+  <text x="600" y="136" fill="#B9C3CC" font-family="sans-serif" font-size="10">Score + Regime + Timestamp</text>
+  <rect x="590" y="166" width="184" height="60" rx="4" fill="#1D232A"/>
+  <text x="600" y="185" fill="#F3F5F7" font-family="sans-serif" font-size="10" font-weight="bold">Entry / SL / TP Plan + R:R</text>
+  <text x="600" y="203" fill="#B9C3CC" font-family="sans-serif" font-size="10">Supporting vs Contradictions</text>
+  <rect x="590" y="236" width="184" height="54" rx="4" fill="#1D232A"/>
+  <text x="600" y="255" fill="#20C9A6" font-family="sans-serif" font-size="10" font-weight="bold">MTF Matrix &amp; L2 Depth</text>
+  <text x="600" y="273" fill="#B9C3CC" font-family="monospace" font-size="10">5m · 15m · 1H · 4H · 1D</text>
+
+  <rect x="14" y="314" width="772" height="92" rx="6" fill="#171B20" stroke="#D6B46A" opacity="0.9"/>
+  <text x="28" y="336" fill="#D6B46A" font-family="sans-serif" font-size="11" font-weight="bold">RESIZABLE BOTTOM EXECUTION DRAWER (COLLAPSIBLE)</text>
+  <text x="28" y="358" fill="#F3F5F7" font-family="monospace" font-size="11">Open Positions  |  Pending Orders  |  Trade History  |  Strategy Performance  |  Execution Logs</text>
+  <text x="28" y="382" fill="#B9C3CC" font-family="sans-serif" font-size="11">Monitor open MTM P&amp;L, resting Limit/Stop orders, closed markers, and paper fills directly below the chart.</text>
+</svg>

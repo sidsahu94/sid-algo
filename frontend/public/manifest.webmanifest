@@ -1,23 +1,23 @@
 {
   "id": "/",
-  "name": "Sid Algo Terminal",
-  "short_name": "SidAlgo",
-  "description": "Multi-asset live market research, SMC & ORB algo signals, 10,000-run Time Machine, and Paper Broker.",
+  "name": "SID ALGO",
+  "short_name": "SID ALGO",
+  "description": "SID ALGO Quantitative Intelligence — Institutional Multi-Asset Analysis, Algorithmic Strategies, Backtesting, and Disciplined Risk Control.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "display_override": ["window-controls-overlay", "standalone"],
   "orientation": "any",
-  "background_color": "#070a10",
-  "theme_color": "#070a10",
+  "background_color": "#101316",
+  "theme_color": "#101316",
   "categories": ["finance", "productivity"],
+  "shortcuts": [
+    { "name": "Control Centre", "short_name": "Home", "url": "/dashboard" },
+    { "name": "Trading Workspace", "short_name": "Workspace", "url": "/workspace" },
+    { "name": "AI Intelligence", "short_name": "AI Intel", "url": "/ai" },
+    { "name": "User Guide & Help", "short_name": "Help", "url": "/help" }
+  ],
   "icons": [
-    {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
@@ -29,6 +29,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }

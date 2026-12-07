@@ -8,15 +8,20 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
 const DEFAULT_USER_PREFS = {
+  preferredMarket: 'ALL',
+  experienceLevel: 'INTERMEDIATE',
   tradingStyle: 'INTRADAY',
+  chartLayout: 'ADVANCED',
+  executionPreference: 'MANUAL_ONLY',
   riskProfile: 'MODERATE',
   signalPreference: 'BOTH',
-  accentColor: '#06b6d4',
+  accentColor: '#20C9A6',
   density: 'COMFORTABLE',
-  bullColor: '#10b981',
-  bearColor: '#ef4444',
+  bullColor: '#20C997',
+  bearColor: '#F06464',
   showGrid: true,
   showVolume: true,
+  sidebarCollapsed: false,
   favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD'],
   recentSymbols: ['BTCUSDT']
 };
@@ -41,7 +46,14 @@ export function useMarketStore() {
   const [paperPortfolio, setPaperPortfolio] = useState(null);
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
   const [executionState, setExecutionState] = useState(null);
-  const [authState, setAuthState] = useState({ authRequired: false, authenticated: true });
+  const [authState, setAuthState] = useState({
+    authRequired: false,
+    authenticated: true,
+    operatorUnlocked: false,
+    user: null,
+    sessionLoaded: false,
+    guestExplore: typeof sessionStorage !== 'undefined' && sessionStorage.getItem('sid_guest_explore') === '1'
+  });
   const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
@@ -62,7 +74,7 @@ export function useMarketStore() {
   }, [theme]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#06b6d4');
+    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#20C9A6');
     document.documentElement.dataset.density = userPrefs.density || 'COMFORTABLE';
     try {
       localStorage.setItem('sid_algo_prefs_v1', JSON.stringify(userPrefs));
@@ -70,7 +82,16 @@ export function useMarketStore() {
   }, [userPrefs]);
 
   const updateUserPrefs = useCallback((patch) => {
-    setUserPrefs((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+    setUserPrefs((prev) => {
+      const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) };
+      fetch('/api/account/preferences', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next)
+      }).catch(() => {});
+      return next;
+    });
   }, []);
 
   const selectInstrument = useCallback((sym) => {
@@ -238,9 +259,17 @@ export function useMarketStore() {
       if (!res.ok) return null;
       const json = await res.json();
       if (json.data) {
+        const nextUser = json.data.user || null;
+        if (nextUser?.preferences) {
+          setUserPrefs((prev) => ({ ...prev, ...nextUser.preferences }));
+        }
         const next = {
           authRequired: Boolean(json.data.authRequired),
-          authenticated: Boolean(json.data.authenticated)
+          authenticated: Boolean(json.data.authenticated),
+          operatorUnlocked: Boolean(json.data.operatorUnlocked),
+          user: nextUser,
+          sessionLoaded: true,
+          guestExplore: typeof sessionStorage !== 'undefined' && sessionStorage.getItem('sid_guest_explore') === '1'
         };
         setAuthState(next);
         return next;
@@ -273,6 +302,138 @@ export function useMarketStore() {
     }
   }, []);
 
+  const registerUser = useCallback(async ({ email, name, password }) => {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, name, password })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Registration failed');
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    const u = json.data?.user || null;
+    if (u?.preferences) setUserPrefs((prev) => ({ ...prev, ...u.preferences }));
+    setAuthState((prev) => ({
+      ...prev,
+      authenticated: true,
+      user: u,
+      sessionLoaded: true,
+      guestExplore: false
+    }));
+    setWsNonce((n) => n + 1);
+    refreshPortfolio();
+    refreshAutoTrader();
+    refreshExecutionState();
+    pushToast(`Welcome to SID ALGO, ${u?.name || 'Trader'}`, 'success');
+    return json.data;
+  }, [refreshPortfolio, refreshAutoTrader, refreshExecutionState, pushToast]);
+
+  const loginUser = useCallback(async ({ email, password }) => {
+    const res = await fetch('/api/auth/user-login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Login failed');
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    const u = json.data?.user || null;
+    if (u?.preferences) setUserPrefs((prev) => ({ ...prev, ...u.preferences }));
+    setAuthState((prev) => ({
+      ...prev,
+      authenticated: true,
+      user: u,
+      sessionLoaded: true,
+      guestExplore: false
+    }));
+    setWsNonce((n) => n + 1);
+    refreshPortfolio();
+    refreshAutoTrader();
+    refreshExecutionState();
+    pushToast(`Signed in as ${u?.name || u?.email}`, 'success');
+    return u;
+  }, [refreshPortfolio, refreshAutoTrader, refreshExecutionState, pushToast]);
+
+  const verifyEmail = useCallback(async (code) => {
+    const res = await fetch('/api/auth/verify-email', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Verification failed');
+    const u = json.data?.user || null;
+    setAuthState((prev) => ({ ...prev, user: u }));
+    pushToast('Email verified successfully', 'success');
+    return u;
+  }, [pushToast]);
+
+  const resendVerification = useCallback(async () => {
+    const res = await fetch('/api/auth/resend-verification', { method: 'POST', credentials: 'include' });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Could not reissue verification code');
+    return json.data;
+  }, []);
+
+  const forgotPassword = useCallback(async (email) => {
+    const res = await fetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Password recovery request failed');
+    return json.data;
+  }, []);
+
+  const resetPassword = useCallback(async ({ email, token, newPassword }) => {
+    const res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, token, newPassword })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Password reset failed');
+    const u = json.data?.user || null;
+    setAuthState((prev) => ({ ...prev, authenticated: true, user: u, guestExplore: false }));
+    pushToast('Password reset and session unlocked', 'success');
+    return u;
+  }, [pushToast]);
+
+  const completeOnboarding = useCallback(async (payload = {}) => {
+    updateUserPrefs(payload);
+    if (payload.tradingStyle) {
+      if (payload.tradingStyle === 'SCALPING') setSelectedTimeframe('1m');
+      else if (payload.tradingStyle === 'INTRADAY') setSelectedTimeframe('5m');
+      else if (payload.tradingStyle === 'SWING') setSelectedTimeframe('1H');
+      else if (payload.tradingStyle === 'POSITION') setSelectedTimeframe('1D');
+    }
+    try {
+      const res = await fetch('/api/account/onboarding', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.data?.user) {
+          setAuthState((prev) => ({ ...prev, user: json.data.user }));
+        }
+      }
+    } catch {}
+    try { localStorage.setItem('sid_algo_onboarded', '1'); } catch {}
+  }, [updateUserPrefs]);
+
+  const enterGuestExplorer = useCallback(() => {
+    try { sessionStorage.setItem('sid_guest_explore', '1'); localStorage.removeItem('sid_explicit_logout'); } catch {}
+    setAuthState((prev) => ({ ...prev, guestExplore: true }));
+  }, []);
+
   const loginOperator = useCallback(async (token) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
@@ -284,10 +445,15 @@ export function useMarketStore() {
     if (!res.ok) {
       throw new Error(json.error?.message || 'Authentication failed');
     }
-    setAuthState({
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    setAuthState((prev) => ({
+      ...prev,
       authRequired: Boolean(json.data?.authRequired),
-      authenticated: Boolean(json.data?.authenticated)
-    });
+      authenticated: Boolean(json.data?.authenticated),
+      operatorUnlocked: true,
+      user: json.data?.user ?? prev.user,
+      guestExplore: false
+    }));
     setWsNonce(n => n + 1);
     refreshPortfolio();
     refreshAutoTrader();
@@ -298,9 +464,10 @@ export function useMarketStore() {
 
   const logoutOperator = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired }));
+    try { sessionStorage.removeItem('sid_guest_explore'); localStorage.setItem('sid_explicit_logout', '1'); } catch {}
+    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired, operatorUnlocked: false, user: null, guestExplore: false }));
     setPaperPortfolio(null);
-    pushToast('Operator session locked', 'info');
+    pushToast('Session signed out', 'info');
   }, [pushToast]);
 
   const setOperatingMode = useCallback(async (operatingMode) => {
@@ -626,6 +793,14 @@ export function useMarketStore() {
     refreshExecutionState,
     setOperatingMode,
     authState,
+    registerUser,
+    loginUser,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
+    completeOnboarding,
+    enterGuestExplorer,
     loginOperator,
     logoutOperator,
     unreadAlerts,

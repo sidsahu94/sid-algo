@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <rect width="800" height="420" rx="10" fill="#101316"/>
+  <text x="26" y="36" fill="#F3F5F7" font-family="sans-serif" font-size="15" font-weight="bold">Installing SID ALGO on Desktop, Android &amp; iOS (Standalone PWA)</text>
+
+  <rect x="26" y="60" width="236" height="230" rx="6" fill="#1D232A" stroke="#20C9A6"/>
+  <text x="42" y="88" fill="#20C9A6" font-family="sans-serif" font-size="13" font-weight="bold">Windows / macOS / Linux</text>
+  <text x="42" y="114" fill="#B9C3CC" font-family="sans-serif" font-size="11">1. Open SID ALGO in Chrome</text>
+  <text x="42" y="132" fill="#B9C3CC" font-family="sans-serif" font-size="11">   or Microsoft Edge over HTTPS.</text>
+  <text x="42" y="158" fill="#B9C3CC" font-family="sans-serif" font-size="11">2. Click &quot;Install App&quot; in the</text>
+  <text x="42" y="176" fill="#B9C3CC" font-family="sans-serif" font-size="11">   SID ALGO header OR the</text>
+  <text x="42" y="194" fill="#B9C3CC" font-family="sans-serif" font-size="11">   browser address-bar Install icon.</text>
+  <text x="42" y="232" fill="#20C997" font-family="monospace" font-size="10">Standalone Desktop Window</text>
+
+  <rect x="282" y="60" width="236" height="230" rx="6" fill="#1D232A" stroke="#D6B46A"/>
+  <text x="298" y="88" fill="#D6B46A" font-family="sans-serif" font-size="13" font-weight="bold">Android (Chrome)</text>
+  <text x="298" y="114" fill="#B9C3CC" font-family="sans-serif" font-size="11">1. Open SID ALGO in Chrome.</text>
+  <text x="298" y="140" fill="#B9C3CC" font-family="sans-serif" font-size="11">2. Tap Menu (⋮) -&gt; Install app</text>
+  <text x="298" y="158" fill="#B9C3CC" font-family="sans-serif" font-size="11">   or &quot;Install App&quot; banner button.</text>
+  <text x="298" y="184" fill="#B9C3CC" font-family="sans-serif" font-size="11">3. Launches from Home Screen</text>
+  <text x="298" y="202" fill="#B9C3CC" font-family="sans-serif" font-size="11">   with Bottom Navigation Bar.</text>
+  <text x="298" y="232" fill="#D6B46A" font-family="monospace" font-size="10">Touch-Optimized Mobile Shell</text>
+
+  <rect x="538" y="60" width="236" height="230" rx="6" fill="#1D232A" stroke="#B9C3CC"/>
+  <text x="554" y="88" fill="#F3F5F7" font-family="sans-serif" font-size="13" font-weight="bold">iPhone &amp; iPad (Safari)</text>
+  <text x="554" y="114" fill="#B9C3CC" font-family="sans-serif" font-size="11">1. Open SID ALGO in Safari.</text>
+  <text x="554" y="140" fill="#B9C3CC" font-family="sans-serif" font-size="11">2. Tap the Share button (↑).</text>
+  <text x="554" y="166" fill="#B9C3CC" font-family="sans-serif" font-size="11">3. Choose &quot;Add to Home Screen&quot;</text>
+  <text x="554" y="184" fill="#B9C3CC" font-family="sans-serif" font-size="11">   and confirm &quot;Add&quot;.</text>
+  <text x="554" y="232" fill="#B9C3CC" font-family="monospace" font-size="10">Safe-Area Notched Fullscreen</text>
+
+  <rect x="26" y="308" width="748" height="84" rx="6" fill="#171B20" stroke="#303840"/>
+  <text x="44" y="334" fill="#20C9A6" font-family="sans-serif" font-size="12" font-weight="bold">Safe Offline Shell &amp; Non-Disruptive App Updates</text>
+  <text x="44" y="356" fill="#B9C3CC" font-family="sans-serif" font-size="11">Service Worker caches UI shell assets only (never private /api or /ws responses). When new versions deploy,</text>
+  <text x="44" y="374" fill="#B9C3CC" font-family="sans-serif" font-size="11">an &quot;Update Available&quot; notification lets you reload safely without losing unsaved work.</text>
+</svg>

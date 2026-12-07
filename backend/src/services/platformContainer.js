@@ -19,6 +19,8 @@ import { AutoTraderService } from './AutoTraderService.js';
 import { StrategyService } from './StrategyService.js';
 import { ExecutionController } from './ExecutionController.js';
 import { VaultService } from './VaultService.js';
+import { AuthService } from './AuthService.js';
+import { HelpService } from './HelpService.js';
 
 let broadcastFn = () => {};
 
@@ -40,6 +42,8 @@ export const macroService = new MacroService();
 export const calendarService = new CalendarService();
 export const alertService = new AlertService(calendarService, db);
 export const strategyService = new StrategyService(db);
+export const authService = new AuthService(db);
+export const helpService = new HelpService();
 
 if (!alertService.getRule('rule-default-confluence')) {
   alertService.createRule({

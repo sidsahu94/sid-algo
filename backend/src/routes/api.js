@@ -40,8 +40,11 @@ import {
   vaultService,
   newsIntel,
   autoTrader,
-  strategyService
+  strategyService,
+  authService,
+  helpService
 } from '../services/platformContainer.js';
+import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
 export const apiRouter = Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -111,7 +114,38 @@ function isRefreshRateLimited(ip, symbol) {
   return false;
 }
 
-function isOperatorAuthenticated(req) {
+function setAuthCookieHeader(res, req, cookieName, value, maxAgeMs) {
+  const attrs = [
+    `${cookieName}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(maxAgeMs / 1000)}`,
+    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
+  ];
+  const prev = res.getHeader('Set-Cookie');
+  const next = attrs.join('; ');
+  if (prev) {
+    res.setHeader('Set-Cookie', Array.isArray(prev) ? [...prev, next] : [prev, next]);
+  } else {
+    res.setHeader('Set-Cookie', next);
+  }
+}
+
+function clearAuthCookies(res) {
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+    `${USER_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+  ]);
+}
+
+function getAuthenticatedUser(req) {
+  const userVal = readCookie(req, USER_SESSION_COOKIE);
+  if (!userVal) return null;
+  return authService.verifyUserSessionCookieValue(userVal);
+}
+
+function hasStrictOperatorAuth(req) {
   const token = process.env.API_AUTH_TOKEN;
   if (!token) return true;
   const authHeader = req.headers.authorization || '';
@@ -119,6 +153,11 @@ function isOperatorAuthenticated(req) {
   const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
   const provided = bearer || headerKey;
   return Boolean(hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token)));
+}
+
+function isOperatorAuthenticated(req) {
+  if (hasStrictOperatorAuth(req)) return true;
+  return Boolean(getAuthenticatedUser(req));
 }
 
 function asyncHandler(fn) {
@@ -137,16 +176,136 @@ function requireOperatorAuth(req, res, next) {
   });
 }
 
-// Operator Auth Session Endpoints (HttpOnly Cookie + Token validation)
+// Operator & Account Auth Session Endpoints (HttpOnly Cookie + Token / Password Authentication)
 apiRouter.get('/auth/session', (req, res) => {
   const authRequired = Boolean(process.env.API_AUTH_TOKEN);
-  const authenticated = !authRequired || hasValidSessionCookie(req, process.env.API_AUTH_TOKEN);
+  const operatorUnlocked = hasStrictOperatorAuth(req);
+  const user = getAuthenticatedUser(req);
+  const authenticated = !authRequired || operatorUnlocked || Boolean(user);
   res.json({
     data: {
       authRequired,
-      authenticated
+      authenticated,
+      operatorUnlocked: authRequired ? operatorUnlocked : false,
+      user
     }
   });
+});
+
+apiRouter.post('/auth/register', (req, res) => {
+  try {
+    const out = authService.register(req.body || {});
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.status(201).json({
+      data: {
+        authenticated: true,
+        user: out.user,
+        verification: out.verification
+      }
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'REGISTER_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/user-login', (req, res) => {
+  try {
+    const out = authService.login({
+      email: req.body?.email,
+      password: req.body?.password,
+      ip: String(req.ip || 'local')
+    });
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.json({
+      data: {
+        authenticated: true,
+        user: out.user
+      }
+    });
+  } catch (err) {
+    if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+    res.status(err.statusCode || 401).json({ error: { code: err.code || 'LOGIN_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/verify-email', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required to verify email.' } });
+  try {
+    const updated = authService.verifyEmail(user.id, req.body?.code);
+    res.json({ data: { user: updated } });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'VERIFY_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/resend-verification', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } });
+  try {
+    const result = authService.resendVerification(user.id);
+    res.json({ data: result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: 'RESEND_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/forgot-password', (req, res) => {
+  const result = authService.forgotPassword(req.body?.email);
+  res.json({ data: result });
+});
+
+apiRouter.post('/auth/reset-password', (req, res) => {
+  try {
+    const out = authService.resetPassword(req.body || {});
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.json({ data: { authenticated: true, user: out.user } });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'RESET_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.get('/account/profile', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user && !hasStrictOperatorAuth(req)) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  res.json({ data: { user, operatorUnlocked: hasStrictOperatorAuth(req) } });
+});
+
+apiRouter.put('/account/preferences', requireOperatorAuth, (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.json({ data: { savedToAccount: false, preferences: req.body || {} } });
+  }
+  const updated = authService.savePreferences(user.id, req.body || {});
+  res.json({ data: { savedToAccount: true, user: updated } });
+});
+
+apiRouter.post('/account/onboarding', requireOperatorAuth, (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.json({ data: { savedToAccount: false, onboardingComplete: true } });
+  }
+  const updated = authService.completeOnboarding(user.id, req.body || {});
+  res.json({ data: { savedToAccount: true, user: updated } });
+});
+
+// Grounded Application Help, Glossary & Visual Q&A API
+apiRouter.get('/help/overview', (req, res) => {
+  const q = req.query.q ? String(req.query.q) : '';
+  const overview = helpService.getOverview();
+  res.json({
+    data: {
+      ...overview,
+      topics: q ? helpService.searchTopics(q) : overview.topics
+    }
+  });
+});
+
+apiRouter.post('/help/ask', (req, res) => {
+  const result = helpService.ask(req.body?.question || '');
+  res.json({ data: result });
 });
 
 apiRouter.post('/auth/login', (req, res) => {
@@ -188,21 +347,13 @@ apiRouter.post('/auth/login', (req, res) => {
 
   loginAttempts.delete(ipKey);
   const sessionVal = createSessionToken(secret);
-  const cookieAttrs = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionVal)}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
-  ];
-  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
-  res.json({ data: { authRequired: true, authenticated: true } });
+  setAuthCookieHeader(res, req, SESSION_COOKIE_NAME, sessionVal, SESSION_TTL_MS);
+  res.json({ data: { authRequired: true, authenticated: true, operatorUnlocked: true, user: getAuthenticatedUser(req) } });
 });
 
 apiRouter.post('/auth/logout', (req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
-  res.json({ data: { authenticated: false } });
+  clearAuthCookies(res);
+  res.json({ data: { authenticated: false, operatorUnlocked: false, user: null } });
 });
 
 function validateSymbolParam(raw) {
@@ -670,6 +821,14 @@ apiRouter.put('/execution/mode', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
+  if (String(req.body?.environment || '').toUpperCase() === 'LIVE' && process.env.API_AUTH_TOKEN && !hasStrictOperatorAuth(req)) {
+    return res.status(403).json({
+      error: {
+        code: 'OPERATOR_TOKEN_REQUIRED',
+        message: 'External LIVE routing unlock requires operator API_AUTH_TOKEN authorization.'
+      }
+    });
+  }
   try {
     const state = executionController.switchEnvironment(req.body?.environment, {
       confirmLiveAuthorization: req.body?.confirmLiveAuthorization,

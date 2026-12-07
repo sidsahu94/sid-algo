@@ -1,6 +1,15 @@
-const CACHE_NAME = 'sid-algo-shell-v3';
-const MAX_CACHE_ENTRIES = 60;
-const PRECACHE_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE_NAME = 'sid-algo-shell-v4';
+const MAX_CACHE_ENTRIES = 80;
+const PRECACHE_URLS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+  '/logo-sid-algo.webp'
+];
 
 async function trimCache(cacheName, maxEntries) {
   try {
@@ -16,10 +25,15 @@ async function trimCache(cacheName, maxEntries) {
 }
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -31,8 +45,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache live market/REST/WS traffic or cross-origin assets
+  // Strictly exclude API, WebSocket, and authenticated endpoints from SW caching
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api') || url.pathname.startsWith('/ws') || event.request.method !== 'GET') {
+    return;
+  }
+
+  // Network-first for HTML navigation so fresh deploys load without stale assets; fallback to cached shell offline
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/index.html', clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 }))
+    );
     return;
   }
 
@@ -50,7 +80,7 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() =>
         caches.match(event.request).then(
-          (cached) => cached || caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 })
+          (cached) => cached || caches.match('/index.html') || new Response('Offline', { status: 503 })
         )
       )
   );

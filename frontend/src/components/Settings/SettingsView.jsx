@@ -70,10 +70,10 @@ export function SettingsView({
   };
 
   const accentChoices = [
+    { name: 'SID Teal', value: '#20C9A6' },
+    { name: 'Gold', value: '#D6B46A' },
     { name: 'Cyan', value: '#06b6d4' },
-    { name: 'Emerald', value: '#10b981' },
-    { name: 'Amber', value: '#f59e0b' },
-    { name: 'Violet', value: '#8b5cf6' }
+    { name: 'Emerald', value: '#20C997' }
   ];
 
   return (
@@ -98,7 +98,7 @@ export function SettingsView({
           </h3>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Interface Theme</span>
-            <button onClick={onToggleTheme} className="btn">{theme === 'dark' ? 'Dark Mode' : 'Light Mode'} (Switch)</button>
+            <button onClick={onToggleTheme} className="btn">Active: {theme === 'dark' ? 'Dark' : 'Light'} (Switch)</button>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Accent Color</span>
@@ -158,6 +158,32 @@ export function SettingsView({
           <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
             Analysis Profile &amp; Execution Environment
           </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Experience Tier</span>
+            <select
+              aria-label="Experience Tier"
+              value={userPrefs.experienceLevel || 'INTERMEDIATE'}
+              onChange={(e) => onUpdatePrefs({ experienceLevel: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="BEGINNER">Beginner</option>
+              <option value="INTERMEDIATE">Intermediate</option>
+              <option value="ADVANCED">Advanced</option>
+              <option value="PROFESSIONAL">Professional</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Chart Layout</span>
+            <select
+              aria-label="Chart Layout"
+              value={userPrefs.chartLayout || 'ADVANCED'}
+              onChange={(e) => onUpdatePrefs({ chartLayout: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="SIMPLE">Simple</option>
+              <option value="ADVANCED">Advanced</option>
+            </select>
+          </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Trading Style</span>
             <select

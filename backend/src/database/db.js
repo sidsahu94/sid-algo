@@ -26,6 +26,7 @@ class MemoryStore {
     ];
     this.auditLog = [];
     this.analyses = new Map();
+    this.users = [];
     this.strategies = [];
     this.alertRules = [];
     this.alertNotifications = [];
@@ -106,6 +107,7 @@ class MemoryStore {
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
     if (raw.executionConfig) this.executionConfig = raw.executionConfig;
     if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
+    if (Array.isArray(raw.users)) this.users = raw.users;
   }
 
   _buildSnapshotPayload() {
@@ -135,7 +137,8 @@ class MemoryStore {
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
       executionConfig: this.executionConfig,
-      encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : []
+      encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : [],
+      users: Array.isArray(this.users) ? this.users.slice(0, 500) : []
     };
   }
 
@@ -508,6 +511,37 @@ class MemoryStore {
     this.watchlists = [...list];
     this._scheduleSnapshotSave();
     return this.watchlists;
+  }
+
+  findUserByEmail(email) {
+    if (typeof email !== 'string') return null;
+    const norm = email.trim().toLowerCase();
+    return this.users.find(u => u.email === norm) || null;
+  }
+
+  findUserById(id) {
+    if (!id) return null;
+    return this.users.find(u => u.id === id) || null;
+  }
+
+  createUser(user) {
+    this.users.push(user);
+    if (this.users.length > 500) this.users.shift();
+    this.flushSnapshot();
+    return user;
+  }
+
+  updateUser(id, patch) {
+    const idx = this.users.findIndex(u => u.id === id);
+    if (idx === -1) return null;
+    this.users[idx] = {
+      ...this.users[idx],
+      ...patch,
+      id,
+      updatedAt: Date.now()
+    };
+    this.flushSnapshot();
+    return this.users[idx];
   }
 }
 

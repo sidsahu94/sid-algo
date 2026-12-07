@@ -3,17 +3,41 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#070a10" />
+    <meta name="theme-color" content="#101316" />
+    <meta name="description" content="SID ALGO — Quantitative Intelligence Platform. Institutional market analysis, SMC/ICT structure, backtesting, and disciplined execution." />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Sid Algo" />
-    <title>Sid Algo Terminal — Multi-Device Research &amp; Live Signals</title>
+    <meta name="apple-mobile-web-app-title" content="SID ALGO" />
+    <title>SID ALGO — Quantitative Intelligence</title>
+    <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      html, body { background: #101316; color: #F3F5F7; margin: 0; height: 100%; font-family: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      #sid-boot-splash {
+        min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: radial-gradient(circle at 50% 35%, rgba(214, 180, 106, 0.08), transparent 45%), #101316;
+        padding: 24px; text-align: center;
+      }
+      #sid-boot-splash img { width: min(230px, 62vw); height: auto; object-fit: contain; margin-bottom: 18px; }
+      #sid-boot-splash .tagline { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #B9C3CC; margin-bottom: 14px; }
+      #sid-boot-splash .bar { width: 180px; height: 2px; background: #1D232A; overflow: hidden; border-radius: 2px; }
+      #sid-boot-splash .bar::after {
+        content: ""; display: block; width: 65%; height: 100%;
+        background: linear-gradient(90deg, transparent, #20C9A6, #D6B46A, transparent);
+        animation: sidSplash 1.15s ease-in-out infinite;
+      }
+      @keyframes sidSplash { 0% { transform: translateX(-100%); } 100% { transform: translateX(220%); } }
+    </style>
   </head>
-  <body class="bg-terminal text-slate-100 antialiased">
+  <body>
+    <div id="sid-boot-splash" role="status" aria-label="Loading SID ALGO" style="position:fixed;inset:0;z-index:9999;">
+      <img src="/logo-sid-algo.webp" alt="SID ALGO Quantitative Intelligence" />
+      <div class="tagline">Trade with Intelligence · Execute with Precision</div>
+      <div class="bar"></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

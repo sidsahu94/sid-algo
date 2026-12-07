@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <rect width="800" height="420" rx="10" fill="#101316"/>
+  <text x="26" y="36" fill="#F3F5F7" font-family="sans-serif" font-size="15" font-weight="bold">Point-in-Time (PIT) Backtesting, Walk-Forward OOS &amp; Replay</text>
+
+  <rect x="26" y="56" width="748" height="110" rx="6" fill="#171B20" stroke="#303840"/>
+  <text x="42" y="80" fill="#20C9A6" font-family="sans-serif" font-size="12" font-weight="bold">Chronological Bar-by-Bar Execution (Zero Lookahead)</text>
+  <rect x="42" y="96" width="460" height="44" rx="4" fill="#20C9A6" opacity="0.16" stroke="#20C9A6"/>
+  <text x="58" y="122" fill="#F3F5F7" font-family="monospace" font-size="11">70% In-Sample Bars (Signal Generated at Close -&gt; Filled Next Bar Open)</text>
+  <rect x="512" y="96" width="246" height="44" rx="4" fill="#D6B46A" opacity="0.16" stroke="#D6B46A"/>
+  <text x="526" y="122" fill="#D6B46A" font-family="monospace" font-size="11">30% Out-of-Sample Parity Check</text>
+
+  <rect x="26" y="182" width="366" height="210" rx="6" fill="#1D232A" stroke="#303840"/>
+  <text x="42" y="208" fill="#F3F5F7" font-family="sans-serif" font-size="13" font-weight="bold">Realistic Execution Friction</text>
+  <text x="42" y="234" fill="#B9C3CC" font-family="sans-serif" font-size="11">• Live Bid/Ask Spread modeled per asset class</text>
+  <text x="42" y="256" fill="#B9C3CC" font-family="sans-serif" font-size="11">• Adverse Fill Slippage + Commission Cost</text>
+  <text x="42" y="278" fill="#B9C3CC" font-family="sans-serif" font-size="11">• Quote-to-USD FX conversion on Cross-JPY pairs</text>
+  <text x="42" y="300" fill="#B9C3CC" font-family="sans-serif" font-size="11">• Ambiguous same-bar SL+TP resolves conservatively</text>
+  <text x="42" y="328" fill="#D6B46A" font-family="monospace" font-size="11">CUSUM Drift detects live degradation vs baseline</text>
+
+  <rect x="408" y="182" width="366" height="210" rx="6" fill="#1D232A" stroke="#20C9A6"/>
+  <text x="424" y="208" fill="#20C9A6" font-family="sans-serif" font-size="13" font-weight="bold">Market Replay Studio &amp; Concept Edge</text>
+  <text x="424" y="234" fill="#B9C3CC" font-family="sans-serif" font-size="11">1. Step candle-by-candle through historical market dates.</text>
+  <text x="424" y="256" fill="#B9C3CC" font-family="sans-serif" font-size="11">2. Future bars remain invisible to both chart and engine.</text>
+  <text x="424" y="278" fill="#B9C3CC" font-family="sans-serif" font-size="11">3. Measure BOS/OB/FVG/Sweep forward ATR expectancy.</text>
+  <text x="424" y="300" fill="#B9C3CC" font-family="sans-serif" font-size="11">4. Run 10,000-path Time Machine distribution checks.</text>
+  <rect x="424" y="322" width="330" height="44" rx="4" fill="#101316" stroke="#303840"/>
+  <text x="438" y="348" fill="#20C997" font-family="monospace" font-size="11">Back ←   ▶ Play (1x..5x)   → Step Forward</text>
+</svg>

@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-07T19:24:45.989Z`
-Total source/doc files included: **205**
+Generated at: `2026-12-07T19:54:02.047Z`
+Total source/doc files included: **216**
 
 ## Repository File Tree
 - .env.example
@@ -28,9 +28,11 @@ Total source/doc files included: **205**
 - backend/src/server.js
 - backend/src/services/AiService.js
 - backend/src/services/AlertService.js
+- backend/src/services/AuthService.js
 - backend/src/services/AutoTraderService.js
 - backend/src/services/CalendarService.js
 - backend/src/services/ExecutionController.js
+- backend/src/services/HelpService.js
 - backend/src/services/JournalService.js
 - backend/src/services/LiveAnalystService.js
 - backend/src/services/MacroService.js
@@ -69,18 +71,27 @@ Total source/doc files included: **205**
 - frontend/src/App.jsx
 - frontend/src/components/Ai/AiView.jsx
 - frontend/src/components/Alerts/AlertsLedgerView.jsx
+- frontend/src/components/Auth/AuthViews.jsx
 - frontend/src/components/Chart/Chart.jsx
+- frontend/src/components/Help/HelpCentreView.jsx
 - frontend/src/components/Journal/JournalView.jsx
+- frontend/src/components/Landing/LandingPage.jsx
 - frontend/src/components/Macro/MacroView.jsx
 - frontend/src/components/News/NewsView.jsx
+- frontend/src/components/Onboarding/OnboardingWizard.jsx
 - frontend/src/components/Overview/OverviewView.jsx
 - frontend/src/components/PaperDesk/PaperDesk.jsx
 - frontend/src/components/Replay/ReplayView.jsx
 - frontend/src/components/Research/ResearchView.jsx
 - frontend/src/components/Scanner/ScannerView.jsx
 - frontend/src/components/Settings/SettingsView.jsx
+- frontend/src/components/Shell/CommandPalette.jsx
+- frontend/src/components/Shell/PageHeader.jsx
+- frontend/src/components/Shell/Sidebar.jsx
 - frontend/src/components/Watchlist/Watchlist.jsx
+- frontend/src/components/Workspace/TradingWorkspace.jsx
 - frontend/src/main.jsx
+- frontend/src/router/routes.js
 - frontend/src/stores/marketStore.js
 - frontend/src/styles/terminal.css
 - frontend/vite.config.js
@@ -424,6 +435,7 @@ class MemoryStore {
     ];
     this.auditLog = [];
     this.analyses = new Map();
+    this.users = [];
     this.strategies = [];
     this.alertRules = [];
     this.alertNotifications = [];
@@ -504,6 +516,7 @@ class MemoryStore {
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
     if (raw.executionConfig) this.executionConfig = raw.executionConfig;
     if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
+    if (Array.isArray(raw.users)) this.users = raw.users;
   }
 
   _buildSnapshotPayload() {
@@ -533,7 +546,8 @@ class MemoryStore {
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
       executionConfig: this.executionConfig,
-      encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : []
+      encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : [],
+      users: Array.isArray(this.users) ? this.users.slice(0, 500) : []
     };
   }
 
@@ -906,6 +920,37 @@ class MemoryStore {
     this.watchlists = [...list];
     this._scheduleSnapshotSave();
     return this.watchlists;
+  }
+
+  findUserByEmail(email) {
+    if (typeof email !== 'string') return null;
+    const norm = email.trim().toLowerCase();
+    return this.users.find(u => u.email === norm) || null;
+  }
+
+  findUserById(id) {
+    if (!id) return null;
+    return this.users.find(u => u.id === id) || null;
+  }
+
+  createUser(user) {
+    this.users.push(user);
+    if (this.users.length > 500) this.users.shift();
+    this.flushSnapshot();
+    return user;
+  }
+
+  updateUser(id, patch) {
+    const idx = this.users.findIndex(u => u.id === id);
+    if (idx === -1) return null;
+    this.users[idx] = {
+      ...this.users[idx],
+      ...patch,
+      id,
+      updatedAt: Date.now()
+    };
+    this.flushSnapshot();
+    return this.users[idx];
   }
 }
 
@@ -3610,8 +3655,11 @@ import {
   vaultService,
   newsIntel,
   autoTrader,
-  strategyService
+  strategyService,
+  authService,
+  helpService
 } from '../services/platformContainer.js';
+import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
 export const apiRouter = Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -3681,7 +3729,38 @@ function isRefreshRateLimited(ip, symbol) {
   return false;
 }
 
-function isOperatorAuthenticated(req) {
+function setAuthCookieHeader(res, req, cookieName, value, maxAgeMs) {
+  const attrs = [
+    `${cookieName}=${encodeURIComponent(value)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${Math.floor(maxAgeMs / 1000)}`,
+    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
+  ];
+  const prev = res.getHeader('Set-Cookie');
+  const next = attrs.join('; ');
+  if (prev) {
+    res.setHeader('Set-Cookie', Array.isArray(prev) ? [...prev, next] : [prev, next]);
+  } else {
+    res.setHeader('Set-Cookie', next);
+  }
+}
+
+function clearAuthCookies(res) {
+  res.setHeader('Set-Cookie', [
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+    `${USER_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+  ]);
+}
+
+function getAuthenticatedUser(req) {
+  const userVal = readCookie(req, USER_SESSION_COOKIE);
+  if (!userVal) return null;
+  return authService.verifyUserSessionCookieValue(userVal);
+}
+
+function hasStrictOperatorAuth(req) {
   const token = process.env.API_AUTH_TOKEN;
   if (!token) return true;
   const authHeader = req.headers.authorization || '';
@@ -3689,6 +3768,11 @@ function isOperatorAuthenticated(req) {
   const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
   const provided = bearer || headerKey;
   return Boolean(hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token)));
+}
+
+function isOperatorAuthenticated(req) {
+  if (hasStrictOperatorAuth(req)) return true;
+  return Boolean(getAuthenticatedUser(req));
 }
 
 function asyncHandler(fn) {
@@ -3707,16 +3791,136 @@ function requireOperatorAuth(req, res, next) {
   });
 }
 
-// Operator Auth Session Endpoints (HttpOnly Cookie + Token validation)
+// Operator & Account Auth Session Endpoints (HttpOnly Cookie + Token / Password Authentication)
 apiRouter.get('/auth/session', (req, res) => {
   const authRequired = Boolean(process.env.API_AUTH_TOKEN);
-  const authenticated = !authRequired || hasValidSessionCookie(req, process.env.API_AUTH_TOKEN);
+  const operatorUnlocked = hasStrictOperatorAuth(req);
+  const user = getAuthenticatedUser(req);
+  const authenticated = !authRequired || operatorUnlocked || Boolean(user);
   res.json({
     data: {
       authRequired,
-      authenticated
+      authenticated,
+      operatorUnlocked: authRequired ? operatorUnlocked : false,
+      user
     }
   });
+});
+
+apiRouter.post('/auth/register', (req, res) => {
+  try {
+    const out = authService.register(req.body || {});
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.status(201).json({
+      data: {
+        authenticated: true,
+        user: out.user,
+        verification: out.verification
+      }
+    });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'REGISTER_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/user-login', (req, res) => {
+  try {
+    const out = authService.login({
+      email: req.body?.email,
+      password: req.body?.password,
+      ip: String(req.ip || 'local')
+    });
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.json({
+      data: {
+        authenticated: true,
+        user: out.user
+      }
+    });
+  } catch (err) {
+    if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+    res.status(err.statusCode || 401).json({ error: { code: err.code || 'LOGIN_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/verify-email', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required to verify email.' } });
+  try {
+    const updated = authService.verifyEmail(user.id, req.body?.code);
+    res.json({ data: { user: updated } });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'VERIFY_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/resend-verification', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } });
+  try {
+    const result = authService.resendVerification(user.id);
+    res.json({ data: result });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: 'RESEND_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/forgot-password', (req, res) => {
+  const result = authService.forgotPassword(req.body?.email);
+  res.json({ data: result });
+});
+
+apiRouter.post('/auth/reset-password', (req, res) => {
+  try {
+    const out = authService.resetPassword(req.body || {});
+    setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
+    res.json({ data: { authenticated: true, user: out.user } });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'RESET_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.get('/account/profile', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user && !hasStrictOperatorAuth(req)) {
+    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Authentication required.' } });
+  }
+  res.json({ data: { user, operatorUnlocked: hasStrictOperatorAuth(req) } });
+});
+
+apiRouter.put('/account/preferences', requireOperatorAuth, (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.json({ data: { savedToAccount: false, preferences: req.body || {} } });
+  }
+  const updated = authService.savePreferences(user.id, req.body || {});
+  res.json({ data: { savedToAccount: true, user: updated } });
+});
+
+apiRouter.post('/account/onboarding', requireOperatorAuth, (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    return res.json({ data: { savedToAccount: false, onboardingComplete: true } });
+  }
+  const updated = authService.completeOnboarding(user.id, req.body || {});
+  res.json({ data: { savedToAccount: true, user: updated } });
+});
+
+// Grounded Application Help, Glossary & Visual Q&A API
+apiRouter.get('/help/overview', (req, res) => {
+  const q = req.query.q ? String(req.query.q) : '';
+  const overview = helpService.getOverview();
+  res.json({
+    data: {
+      ...overview,
+      topics: q ? helpService.searchTopics(q) : overview.topics
+    }
+  });
+});
+
+apiRouter.post('/help/ask', (req, res) => {
+  const result = helpService.ask(req.body?.question || '');
+  res.json({ data: result });
 });
 
 apiRouter.post('/auth/login', (req, res) => {
@@ -3758,21 +3962,13 @@ apiRouter.post('/auth/login', (req, res) => {
 
   loginAttempts.delete(ipKey);
   const sessionVal = createSessionToken(secret);
-  const cookieAttrs = [
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionVal)}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}`,
-    ...(process.env.NODE_ENV === 'production' || req.secure ? ['Secure'] : [])
-  ];
-  res.setHeader('Set-Cookie', cookieAttrs.join('; '));
-  res.json({ data: { authRequired: true, authenticated: true } });
+  setAuthCookieHeader(res, req, SESSION_COOKIE_NAME, sessionVal, SESSION_TTL_MS);
+  res.json({ data: { authRequired: true, authenticated: true, operatorUnlocked: true, user: getAuthenticatedUser(req) } });
 });
 
 apiRouter.post('/auth/logout', (req, res) => {
-  res.setHeader('Set-Cookie', `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
-  res.json({ data: { authenticated: false } });
+  clearAuthCookies(res);
+  res.json({ data: { authenticated: false, operatorUnlocked: false, user: null } });
 });
 
 function validateSymbolParam(raw) {
@@ -4240,6 +4436,14 @@ apiRouter.put('/execution/mode', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
+  if (String(req.body?.environment || '').toUpperCase() === 'LIVE' && process.env.API_AUTH_TOKEN && !hasStrictOperatorAuth(req)) {
+    return res.status(403).json({
+      error: {
+        code: 'OPERATOR_TOKEN_REQUIRED',
+        message: 'External LIVE routing unlock requires operator API_AUTH_TOKEN authorization.'
+      }
+    });
+  }
   try {
     const state = executionController.switchEnvironment(req.body?.environment, {
       confirmLiveAuthorization: req.body?.confirmLiveAuthorization,
@@ -6614,6 +6818,390 @@ export class AlertService {
 }
 ```
 
+## File: `backend/src/services/AuthService.js`
+```javascript
+/**
+ * Institutional Account & Session Authentication Service
+ * Uses salted scrypt password hashes, constant-time signature comparisons,
+ * brute-force lockout protection, verification codes, and password recovery tokens.
+ */
+
+import crypto from 'node:crypto';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+export const USER_SESSION_COOKIE = 'sid_user_session';
+export const USER_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function hashToken(raw) {
+  return crypto.createHash('sha256').update(String(raw)).digest('hex');
+}
+
+export class AuthService {
+  constructor(db) {
+    this.db = db;
+    this.loginAttempts = new Map();
+    this.maxFailures = 5;
+    this.lockoutMs = 15 * 60 * 1000;
+  }
+
+  getSigningSecret() {
+    return process.env.USER_SESSION_SECRET || process.env.API_AUTH_TOKEN || EPHEMERAL_FALLBACK_SECRET;
+  }
+
+  hashPassword(password) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+  }
+
+  verifyPassword(password, stored) {
+    if (typeof stored !== 'string' || !stored.includes(':')) return false;
+    const [salt, hexHash] = stored.split(':');
+    if (!salt || !hexHash) return false;
+    const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+    return safeEqual(derived, hexHash);
+  }
+
+  toPublicUser(user) {
+    if (!user) return null;
+    return {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      emailVerified: Boolean(user.emailVerified),
+      onboardingComplete: Boolean(user.onboardingComplete),
+      role: user.role || 'TRADER',
+      preferences: user.preferences || {},
+      createdAt: user.createdAt,
+      lastLoginAt: user.lastLoginAt || null
+    };
+  }
+
+  createUserSessionCookieValue(userId) {
+    const exp = Date.now() + USER_SESSION_TTL_MS;
+    const payload = Buffer.from(JSON.stringify({ uid: userId, exp }), 'utf8').toString('base64url');
+    const sig = crypto.createHmac('sha256', this.getSigningSecret()).update(payload).digest('hex');
+    return `${payload}.${sig}`;
+  }
+
+  verifyUserSessionCookieValue(cookieVal) {
+    if (typeof cookieVal !== 'string' || !cookieVal.includes('.')) return null;
+    const [payload, sig] = cookieVal.split('.');
+    if (!payload || !sig) return null;
+    const expectedSig = crypto.createHmac('sha256', this.getSigningSecret()).update(payload).digest('hex');
+    if (!safeEqual(sig, expectedSig)) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+      if (!parsed?.uid || !Number.isFinite(parsed.exp) || parsed.exp < Date.now()) return null;
+      const user = this.db.findUserById(parsed.uid);
+      return user ? this.toPublicUser(user) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _checkRateLimit(key) {
+    const now = Date.now();
+    const rec = this.loginAttempts.get(key);
+    if (rec && rec.lockedUntil && rec.lockedUntil > now) {
+      const retrySec = Math.ceil((rec.lockedUntil - now) / 1000);
+      const err = new Error(`Too many failed attempts. Retry in ${retrySec}s.`);
+      err.statusCode = 429;
+      err.code = 'AUTH_LOCKED';
+      err.retryAfterSec = retrySec;
+      throw err;
+    }
+  }
+
+  _recordFailure(key) {
+    const now = Date.now();
+    const prev = this.loginAttempts.get(key);
+    const inWin = prev && (now - prev.firstFailAt) < this.lockoutMs;
+    const count = inWin ? prev.count + 1 : 1;
+    this.loginAttempts.set(key, {
+      count,
+      firstFailAt: inWin ? prev.firstFailAt : now,
+      lockedUntil: count >= this.maxFailures ? now + this.lockoutMs : null
+    });
+    if (this.loginAttempts.size > 2000) {
+      let evict = 200;
+      for (const oldKey of this.loginAttempts.keys()) {
+        this.loginAttempts.delete(oldKey);
+        if (--evict <= 0) break;
+      }
+    }
+  }
+
+  register({ email, name, password }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanName = String(name || '').trim().slice(0, 60);
+    const rawPass = String(password || '');
+
+    if (!EMAIL_RE.test(cleanEmail)) {
+      const err = new Error('Please enter a valid email address.');
+      err.statusCode = 400;
+      err.code = 'INVALID_EMAIL';
+      throw err;
+    }
+    if (cleanName.length < 2) {
+      const err = new Error('Display name must be at least 2 characters.');
+      err.statusCode = 400;
+      err.code = 'INVALID_NAME';
+      throw err;
+    }
+    if (rawPass.length < 8) {
+      const err = new Error('Password must be at least 8 characters long.');
+      err.statusCode = 400;
+      err.code = 'WEAK_PASSWORD';
+      throw err;
+    }
+    if (this.db.findUserByEmail(cleanEmail)) {
+      const err = new Error('An account with this email already exists.');
+      err.statusCode = 409;
+      err.code = 'EMAIL_EXISTS';
+      throw err;
+    }
+
+    const verifyCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const user = {
+      id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+      email: cleanEmail,
+      name: cleanName,
+      passwordHash: this.hashPassword(rawPass),
+      emailVerified: false,
+      verifyTokenHash: hashToken(verifyCode),
+      verifyExpiresAt: Date.now() + 24 * 60 * 60 * 1000,
+      resetTokenHash: null,
+      resetExpiresAt: null,
+      onboardingComplete: false,
+      role: 'TRADER',
+      preferences: {
+        preferredMarket: 'CRYPTO',
+        experienceLevel: 'INTERMEDIATE',
+        tradingStyle: 'INTRADAY',
+        chartLayout: 'ADVANCED',
+        executionPreference: 'MANUAL_ONLY',
+        riskProfile: 'MODERATE',
+        signalPreference: 'BOTH',
+        accentColor: '#20C9A6',
+        bullColor: '#20C997',
+        bearColor: '#F06464',
+        showGrid: true,
+        showVolume: true,
+        sidebarCollapsed: false,
+        favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'EURUSD']
+      },
+      createdAt: Date.now(),
+      lastLoginAt: Date.now()
+    };
+
+    this.db.createUser(user);
+    this.db.recordAudit?.('AuthService', 'USER_REGISTERED', { userId: user.id, email: cleanEmail });
+
+    const smtpConfigured = Boolean(process.env.SMTP_HOST);
+    return {
+      user: this.toPublicUser(user),
+      sessionCookie: this.createUserSessionCookieValue(user.id),
+      verification: {
+        smtpConfigured,
+        notice: smtpConfigured
+          ? 'Verification code dispatched to your registered email.'
+          : 'No external SMTP mailer is configured on this self-hosted instance. Enter the verification code below to confirm your address.',
+        ...(process.env.NODE_ENV !== 'production' || !smtpConfigured ? { localVerificationCode: verifyCode } : {})
+      }
+    };
+  }
+
+  login({ email, password, ip = 'local' }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const rateKey = `${ip}:${cleanEmail}`;
+    this._checkRateLimit(rateKey);
+
+    const user = this.db.findUserByEmail(cleanEmail);
+    if (!user || !this.verifyPassword(String(password || ''), user.passwordHash)) {
+      this._recordFailure(rateKey);
+      const err = new Error('Invalid email or password.');
+      err.statusCode = 401;
+      err.code = 'INVALID_CREDENTIALS';
+      throw err;
+    }
+
+    this.loginAttempts.delete(rateKey);
+    const updated = this.db.updateUser(user.id, { lastLoginAt: Date.now() });
+    this.db.recordAudit?.('AuthService', 'USER_LOGIN', { userId: user.id });
+
+    return {
+      user: this.toPublicUser(updated),
+      sessionCookie: this.createUserSessionCookieValue(user.id)
+    };
+  }
+
+  verifyEmail(userId, code) {
+    const user = this.db.findUserById(userId);
+    if (!user) {
+      const err = new Error('User account not found.');
+      err.statusCode = 404;
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
+    if (user.emailVerified) return this.toPublicUser(user);
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode || !user.verifyTokenHash || !safeEqual(hashToken(cleanCode), user.verifyTokenHash)) {
+      const err = new Error('Invalid verification code.');
+      err.statusCode = 400;
+      err.code = 'INVALID_VERIFICATION_CODE';
+      throw err;
+    }
+    if (user.verifyExpiresAt && user.verifyExpiresAt < Date.now()) {
+      const err = new Error('Verification code expired. Request a new code.');
+      err.statusCode = 400;
+      err.code = 'VERIFICATION_EXPIRED';
+      throw err;
+    }
+    const updated = this.db.updateUser(user.id, {
+      emailVerified: true,
+      verifyTokenHash: null,
+      verifyExpiresAt: null
+    });
+    this.db.recordAudit?.('AuthService', 'EMAIL_VERIFIED', { userId: user.id });
+    return this.toPublicUser(updated);
+  }
+
+  resendVerification(userId) {
+    const user = this.db.findUserById(userId);
+    if (!user) {
+      const err = new Error('User account not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const verifyCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+    this.db.updateUser(user.id, {
+      verifyTokenHash: hashToken(verifyCode),
+      verifyExpiresAt: Date.now() + 24 * 60 * 60 * 1000
+    });
+    const smtpConfigured = Boolean(process.env.SMTP_HOST);
+    return {
+      smtpConfigured,
+      notice: smtpConfigured
+        ? 'A fresh verification code has been dispatched.'
+        : 'Self-hosted mode (no SMTP): use this verification code directly.',
+      ...(process.env.NODE_ENV !== 'production' || !smtpConfigured ? { localVerificationCode: verifyCode } : {})
+    };
+  }
+
+  forgotPassword(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const user = this.db.findUserByEmail(cleanEmail);
+    const smtpConfigured = Boolean(process.env.SMTP_HOST);
+    if (!user) {
+      // Do not enumerate emails in public responses
+      return {
+        accepted: true,
+        smtpConfigured,
+        notice: 'If an account matches this email, recovery instructions are ready.'
+      };
+    }
+
+    const resetToken = crypto.randomBytes(12).toString('hex').toUpperCase();
+    this.db.updateUser(user.id, {
+      resetTokenHash: hashToken(resetToken),
+      resetExpiresAt: Date.now() + 15 * 60 * 1000
+    });
+    this.db.recordAudit?.('AuthService', 'PASSWORD_RESET_REQUESTED', { userId: user.id });
+
+    return {
+      accepted: true,
+      smtpConfigured,
+      notice: smtpConfigured
+        ? 'Recovery token generated and queued via configured mailer.'
+        : 'No external SMTP mailer is configured. Enter the recovery token generated for this session within 15 minutes (or contact your instance administrator with API_AUTH_TOKEN in production).',
+      ...(process.env.NODE_ENV !== 'production' ? { devResetToken: resetToken } : {})
+    };
+  }
+
+  resetPassword({ email, token, newPassword }) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const cleanToken = String(token || '').trim().toUpperCase();
+    const rawPass = String(newPassword || '');
+    if (rawPass.length < 8) {
+      const err = new Error('New password must be at least 8 characters.');
+      err.statusCode = 400;
+      throw err;
+    }
+    const user = this.db.findUserByEmail(cleanEmail);
+    if (!user || !user.resetTokenHash || !safeEqual(hashToken(cleanToken), user.resetTokenHash)) {
+      const err = new Error('Invalid password recovery token or email.');
+      err.statusCode = 400;
+      err.code = 'INVALID_RESET_TOKEN';
+      throw err;
+    }
+    if (!user.resetExpiresAt || user.resetExpiresAt < Date.now()) {
+      const err = new Error('Password recovery token has expired. Request a new reset.');
+      err.statusCode = 400;
+      err.code = 'RESET_EXPIRED';
+      throw err;
+    }
+
+    const updated = this.db.updateUser(user.id, {
+      passwordHash: this.hashPassword(rawPass),
+      resetTokenHash: null,
+      resetExpiresAt: null
+    });
+    this.db.recordAudit?.('AuthService', 'PASSWORD_RESET_COMPLETED', { userId: user.id });
+    return {
+      user: this.toPublicUser(updated),
+      sessionCookie: this.createUserSessionCookieValue(user.id)
+    };
+  }
+
+  savePreferences(userId, patch = {}) {
+    const user = this.db.findUserById(userId);
+    if (!user) return null;
+    const allowedKeys = [
+      'preferredMarket', 'experienceLevel', 'tradingStyle', 'chartLayout',
+      'executionPreference', 'riskProfile', 'signalPreference', 'accentColor',
+      'density', 'bullColor', 'bearColor', 'showGrid', 'showVolume',
+      'sidebarCollapsed', 'favoriteSymbols'
+    ];
+    const cleanPatch = {};
+    for (const k of allowedKeys) {
+      if (patch[k] !== undefined) cleanPatch[k] = patch[k];
+    }
+    const updated = this.db.updateUser(user.id, {
+      preferences: { ...(user.preferences || {}), ...cleanPatch }
+    });
+    return this.toPublicUser(updated);
+  }
+
+  completeOnboarding(userId, payload = {}) {
+    const user = this.db.findUserById(userId);
+    if (!user) return null;
+    const nextPrefs = {
+      ...(user.preferences || {}),
+      ...(payload.preferredMarket ? { preferredMarket: String(payload.preferredMarket) } : {}),
+      ...(payload.experienceLevel ? { experienceLevel: String(payload.experienceLevel) } : {}),
+      ...(payload.tradingStyle ? { tradingStyle: String(payload.tradingStyle) } : {}),
+      ...(payload.chartLayout ? { chartLayout: String(payload.chartLayout) } : {})
+    };
+    const updated = this.db.updateUser(user.id, {
+      onboardingComplete: true,
+      preferences: nextPrefs
+    });
+    this.db.recordAudit?.('AuthService', 'ONBOARDING_COMPLETED', { userId: user.id, skipped: Boolean(payload.skipped) });
+    return this.toPublicUser(updated);
+  }
+}
+```
+
 ## File: `backend/src/services/AutoTraderService.js`
 ```javascript
 /**
@@ -7465,6 +8053,315 @@ export class ExecutionController {
       };
     }
     return { allowed: true, environment: targetEnv };
+  }
+}
+```
+
+## File: `backend/src/services/HelpService.js`
+```javascript
+/**
+ * Grounded Application Help, Interactive User Guide & Glossary Service
+ * Answers user questions strictly from verified SID ALGO capabilities with visual guide references.
+ * Explicitly responds when a question is outside available application documentation.
+ */
+
+export const GLOSSARY_TERMS = [
+  { term: 'BOS', fullName: 'Break of Structure', summary: 'A confirmed candle close beyond a protected swing high (uptrend) or swing low (downtrend) confirming trend continuation.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'CHoCH', fullName: 'Change of Character', summary: 'The first structural close breaking the most recent counter-trend swing point, signaling a potential trend shift.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'FVG', fullName: 'Fair Value Gap', summary: 'A 3-candle price imbalance where bar 1 high and bar 3 low (or vice versa) leave an unfilled liquidity void and Consequent Encroachment midpoint.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'OB', fullName: 'Order Block', summary: 'The final opposing candle preceding an impulsive displacement move that breaks market structure.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'Liquidity Sweep', fullName: 'Stop-Hunt / Wick Rejection', summary: 'Price probes above a prior swing high or below a prior swing low to trigger resting stops, then closes back inside the range.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'ATR', fullName: 'Average True Range', summary: 'Volatility measurement averaging bar-to-bar true price ranges; used to calibrate dynamic stops and normalise forward event returns.', visual: '/guides/guide-risk-execution.svg' },
+  { term: 'RSI / EMA', fullName: 'Momentum & Moving Averages', summary: 'RSI measures overbought/oversold momentum across 14 bars; EMA weights recent closes to track dynamic trend support.', visual: '/guides/guide-trading-workspace.svg' },
+  { term: 'Support / Resistance', fullName: 'Clustered Reaction Levels', summary: 'Horizontal liquidity zones formed by repeated swing highs/lows where buyers or sellers previously defended price.', visual: '/guides/guide-trading-workspace.svg' },
+  { term: 'Fibonacci / OTE', fullName: 'Optimal Trade Entry Retracement', summary: 'Deals with equilibrium (50%) and 62%–79% discount/premium retracement pockets inside a confirmed impulse dealing range.', visual: '/guides/guide-smc-structure.svg' },
+  { term: 'Risk / Reward', fullName: 'R-Multiple Ratio', summary: 'Potential target distance divided by initial stop-loss distance. Risk Firewall enforces your configured minimum R:R before execution.', visual: '/guides/guide-risk-execution.svg' },
+  { term: 'Drawdown', fullName: 'Peak-to-Trough Equity Decline', summary: 'Percentage decline from maximum closed or intraday equity peak to subsequent trough.', visual: '/guides/guide-risk-execution.svg' },
+  { term: 'Slippage & Spread', fullName: 'Execution Friction Costs', summary: 'Spread is the live bid/ask gap; slippage is adverse fill drift applied transparently during paper orders and backtests.', visual: '/guides/guide-backtest-replay.svg' },
+  { term: 'Margin & Position Sizing', fullName: 'Risk-Capped Unit Allocation', summary: 'Calculates exact lot/share quantity from max USD risk per trade divided by stop distance and quote-to-USD FX conversion.', visual: '/guides/guide-risk-execution.svg' }
+];
+
+export const HELP_TOPICS = [
+  {
+    id: 'navigation-command',
+    category: 'Navigation & Quick Actions',
+    title: 'Using Navigation, Back History & Command Centre (Ctrl+K)',
+    summary: 'Move effortlessly between Control Centre, Trading Workspace, AI Intelligence, Risk, and Backtesting without losing workflow context.',
+    keywords: ['navigate', 'navigation', 'sidebar', 'back', 'breadcrumb', 'ctrl+k', 'command', 'search', 'shortcut', 'find', 'menu', 'overview'],
+    imageUrl: '/guides/guide-shell-navigation.svg',
+    imageAlt: 'SID ALGO application shell diagram showing collapsible sidebar, breadcrumbs, back button, and Ctrl+K command palette',
+    targetRoute: '/dashboard',
+    whatItDoes: 'Coordinates all platform workspaces under one collapsible shell with full browser-history Back navigation, breadcrumbs, and a keyboard-driven Command Palette.',
+    inputsRequired: 'Press Ctrl+K (or Cmd+K on macOS) or click the Search bar in the top header.',
+    expectedOutput: 'Instant jump to any instrument (BTCUSDT, XAUUSD, EURUSD, NVDA), workspace view, or documentation topic.',
+    limitations: 'Private account and execution routes require an active authenticated session when API_AUTH_TOKEN is enforced.',
+    steps: [
+      'Open or collapse the left Sidebar anytime using the collapse button to reclaim horizontal chart space.',
+      'Press Ctrl+K (or click Command Centre in the top bar) to search symbols, open AI Intelligence, inspect Risk, or search guides.',
+      'Use the Back button or header breadcrumbs on any page to return to your prior step without losing active inputs.',
+      'Use Alt+1 through Alt+7 inside the Trading Workspace to switch chart timeframes rapidly.'
+    ]
+  },
+  {
+    id: 'trading-workspace',
+    category: 'Trading Workspace',
+    title: 'Universal Instrument Selector & 3-Panel Resizable Workspace',
+    summary: 'Select Crypto, Forex, Commodities, or Indices and drag panel splitters or collapse panes to customize your workstation.',
+    keywords: ['workspace', 'panel', 'resize', 'collapse', 'chart', 'instrument', 'watchlist', 'timeframe', 'drawing', 'indicator', 'simple', 'advanced', 'gold', 'xauusd', 'crypto', 'forex'],
+    imageUrl: '/guides/guide-trading-workspace.svg',
+    imageAlt: 'Annotated diagram of SID ALGO 3-panel resizable trading workspace, market category selector, and bottom positions drawer',
+    targetRoute: '/workspace',
+    whatItDoes: 'Unifies instrument screening (left), multi-timeframe Canvas charting + drawing tools (centre), AI & technical intelligence (right), and live positions/orders below.',
+    inputsRequired: 'Choose a market category (Crypto, Forex, Commodities, Indices), select an instrument (e.g. XAUUSD), and pick your timeframe (1m–1D).',
+    expectedOutput: 'Synchronised candles, active technical overlays, AI signal scoring, and paper position markers with live price updates.',
+    limitations: 'XAUUSD and XAGUSD stream via COMEX futures proxy when using Yahoo fallback feeds and display proxy notices outside active hours.',
+    steps: [
+      'Use the Universal Market & Instrument selector in the top header or Left Watchlist to switch between Crypto, Forex, Commodities, and Equities/Indices.',
+      'Drag the vertical dividers between Watchlist, Chart, and AI Analysis panels—or click collapse buttons—to focus on the chart.',
+      'Toggle Simple vs Advanced chart layout, trading style (Scalping / Intraday / Swing / Position), and experience tier in Workspace Controls.',
+      'Open the collapsible bottom Execution Drawer to inspect Open Positions, Pending Orders, Trade History, Strategy Performance, and Execution Logs.'
+    ]
+  },
+  {
+    id: 'ai-smc-intelligence',
+    category: 'AI & Market Structure',
+    title: 'Understanding AI Intelligence, Confidence Scores & SMC Detections',
+    summary: 'Inspect market regime, BOS/CHoCH, Order Blocks, Fair Value Gaps, Liquidity Sweeps, contradicting factors, and No-Trade verdicts.',
+    keywords: ['ai', 'intelligence', 'smc', 'bos', 'choch', 'fvg', 'order block', 'ob', 'liquidity', 'sweep', 'signal', 'confidence', 'no-trade', 'explanation', 'regime', 'mtf'],
+    imageUrl: '/guides/guide-smc-structure.svg',
+    imageAlt: 'Visual guide showing SID ALGO AI Intelligence cards, BOS/CHoCH structure, Order Blocks, Fair Value Gaps, and No-Trade veto gates',
+    targetRoute: '/ai',
+    whatItDoes: 'Combines deterministic multi-timeframe quantitative rules, SMC/ICT geometry, macro/news risk, and numeric verification rather than generic chatbot text.',
+    inputsRequired: 'Select an instrument and timeframe with valid closed market candles.',
+    expectedOutput: 'Structured setup state (CONFIRMED, POTENTIAL, WATCH, or NO_TRADE), Entry/SL/TP levels, supporting vs opposing factors, and exact timestamps.',
+    limitations: 'Confidence is a weighted factor-agreement index—never a win probability—and NO_TRADE automatically activates when conditions are unclear or degraded.',
+    steps: [
+      'Open AI Intelligence from the sidebar or the right panel of the Trading Workspace.',
+      'Review Data Timestamp, Feed Source, and Market Regime before reading any directional bias.',
+      'Compare Supporting Evidence against Contradictions and Missing Factors (e.g. counter-trend HTF or low RVOL).',
+      'Inspect Entry, Stop-Loss, and Take-Profit reasoning or run an Adversarial Challenge to stress-test a setup against risk gates.'
+    ]
+  },
+  {
+    id: 'risk-paper-execution',
+    category: 'Risk & Execution',
+    title: '13-Gate Risk Firewall, Position Sizing & Kill Switch Controls',
+    summary: 'Size trades safely from USD risk limits, inspect paper execution quality, and maintain strict separation from live broker routing.',
+    keywords: ['risk', 'firewall', 'size', 'sizing', 'stop loss', 'sl', 'tp', 'kill switch', 'paper', 'live', 'order', 'execution', 'leverage', 'drawdown', 'exposure'],
+    imageUrl: '/guides/guide-risk-execution.svg',
+    imageAlt: 'Diagram of the SID ALGO 13-Gate Risk Firewall, R:R calculator, Kill Switch, and Paper vs Live isolation workflow',
+    targetRoute: '/risk',
+    whatItDoes: 'Validates every manual and automated order against stop-loss presence, R:R floor, max USD risk per trade, daily loss cap, and calendar blackouts.',
+    inputsRequired: 'Symbol, direction (BUY/SELL), entry reference, stop loss, and optional take profit.',
+    expectedOutput: 'Exact quote-converted unit size, notional exposure, pass/fail gate checklist, and server-side fill pricing when executed.',
+    limitations: 'Live broker execution remains locked until an authorized operator enables LIVE mode with verified exchange/broker API keys on the server.',
+    steps: [
+      'Navigate to Risk Management -> Risk Rules or Paper Execution Desk.',
+      'Set your budget, max loss per trade ($), max daily loss ($), minimum R:R ratio, and Require Stop Loss toggle.',
+      'Always click "Size & Check Risk" before submitting any order to verify all 13 gates pass cleanly.',
+      'Use "Emergency Kill Switch" anytime to halt automated bots, cancel resting pending orders, and flatten open paper exposure.'
+    ]
+  },
+  {
+    id: 'backtesting-replay',
+    category: 'Strategies & Backtesting',
+    title: 'Point-in-Time Backtesting, Walk-Forward OOS & Market Replay Studio',
+    summary: 'Build and validate strategies on real historical bars with spread, slippage, and zero future-candle leakage.',
+    keywords: ['backtest', 'backtesting', 'replay', 'walk-forward', 'oos', 'monte carlo', 'cusum', 'drift', 'strategy', 'builder', 'concept edge', 'simulation', 'overfitting'],
+    imageUrl: '/guides/guide-backtest-replay.svg',
+    imageAlt: 'Visual workflow showing Point-in-Time BacktestEngine, 70/30 Walk-Forward Out-of-Sample parity, and Market Replay Studio',
+    targetRoute: '/backtesting',
+    whatItDoes: 'Evaluates strategies chronologically bar-by-bar with realistic spread, commission, slippage, OOS validation, and interactive historical candle replay.',
+    inputsRequired: 'Historical market candles (>= 40–60 closed bars), strategy rules or EMA/ATR parameters.',
+    expectedOutput: 'Trades list, Win Rate, Profit Factor, Expectancy, Max Drawdown, 70/30 Walk-Forward parity, and Time Machine session fan.',
+    limitations: 'Historical simulations assume deterministic candle OHLC fills and do not represent live order book queue priority.',
+    steps: [
+      'Open Strategies -> Strategy Builder to define confluence threshold, minimum R:R, assets, and timeframes; run strategy validation checks.',
+      'Open Analytics -> Backtesting (Time Machine) to execute real EMA backtests, custom parameter simulations, and 70/30 Walk-Forward OOS checks.',
+      'Inspect Forward vs Backtest CUSUM Drift to verify whether live/paper performance diverges from baseline expectancy.',
+      'Use Market Replay Studio to step candle-by-candle through historical dates and practice discretionary execution with PITView isolation.'
+    ]
+  },
+  {
+    id: 'data-health-feeds',
+    category: 'Data Reliability & Connectivity',
+    title: 'Understanding Live, Delayed, Stale & Disconnected Market States',
+    summary: 'Verify feed timestamps, provider diagnostics, and why SID ALGO blocks automated execution during stale or closed sessions.',
+    keywords: ['data', 'live', 'delayed', 'stale', 'disconnected', 'offline', 'websocket', 'health', 'feed', 'timestamp', 'closed', 'provider', 'reconnect', 'error'],
+    imageUrl: '/guides/guide-data-health-feeds.svg',
+    imageAlt: 'SID ALGO Data Quality Intelligence diagram contrasting Healthy Live streams vs Delayed, Stale, and Market Closed gates',
+    targetRoute: '/alerts',
+    whatItDoes: 'Continuously scores quote freshness, outlier rejections, gap continuity, and WebSocket sequence integrity across every watchlist symbol.',
+    inputsRequired: 'Automatic telemetry from connected Binance/Bybit/Coinbase WebSocket and Yahoo Finance/FRED/CFTC pollers.',
+    expectedOutput: 'Per-symbol 0–100 health score and explicit badge: LIVE, DELAYED, STALE, CLOSED, or OFFLINE.',
+    limitations: 'When offline or when market exchanges are closed (e.g. weekend equities/COMEX), automated order placement stays disabled rather than fabricating ticks.',
+    steps: [
+      'Check the top header Market Feed pill (`DATA LIVE · H:xx`) and WebSocket status anytime.',
+      'Hover over gold/silver (`XAUUSD`/`XAGUSD`) or equity badges in the Watchlist to confirm session state (`CLOSED`, `DELAYED`, or proxy source).',
+      'Open System Health & Alerts to inspect provider health checks, quarantined bad ticks, and cryptographic signal ledger verification.'
+    ]
+  },
+  {
+    id: 'pwa-install-mobile',
+    category: 'App Installation & Devices',
+    title: 'Installing SID ALGO as a Standalone Desktop or Mobile App (PWA)',
+    summary: 'Install SID ALGO on Windows, macOS, Linux, Android Chrome, or iPhone/iPad Safari and receive clean update prompts.',
+    keywords: ['install', 'pwa', 'app', 'desktop', 'mobile', 'android', 'iphone', 'ios', 'safari', 'chrome', 'edge', 'offline', 'update'],
+    imageUrl: '/guides/guide-pwa-install.svg',
+    imageAlt: 'Step-by-step visual guide for installing SID ALGO PWA on Windows/macOS, Android Chrome, and iOS Safari',
+    targetRoute: '/settings',
+    whatItDoes: 'Packages SID ALGO as an installable Progressive Web App with standalone window mode, safe offline shell caching, and update notifications.',
+    inputsRequired: 'HTTPS context (or localhost development) in a compatible modern browser.',
+    expectedOutput: 'Standalone desktop window or mobile home-screen app icon opening directly into SID ALGO.',
+    limitations: 'iOS Safari requires manual "Share -> Add to Home Screen" because Apple restricts browser beforeinstallprompt APIs; offline mode blocks live order submission safely.',
+    steps: [
+      'On Windows/macOS/Linux (Chrome or Edge) or Android Chrome, click "Install App" in the header when available or use your browser address-bar Install icon.',
+      'On iPhone/iPad Safari, tap Share -> Add to Home Screen.',
+      'On mobile viewports, use the bottom navigation bar (`Home`, `Markets`, `Workspace`, `Portfolio`, `More`) tailored for touch ergonomics.',
+      'When a new deploy ships, click "Update App" in the update prompt banner to activate the new version safely without clearing your workspace.'
+    ]
+  },
+  {
+    id: 'onboarding-account-security',
+    category: 'Account & Onboarding',
+    title: 'Account Registration, Onboarding Preferences & Broker Vault Security',
+    summary: 'Create an account, customize your trading profile, replay the guided tour, and encrypt optional broker credentials.',
+    keywords: ['account', 'login', 'register', 'signup', 'password', 'forgot', 'reset', 'onboarding', 'tour', 'profile', 'preferences', 'vault', 'security', 'api key', 'theme', 'light', 'dark'],
+    imageUrl: '/guides/guide-shell-navigation.svg',
+    imageAlt: 'SID ALGO Account & Onboarding workspace navigation overview',
+    targetRoute: '/settings',
+    whatItDoes: 'Secures sessions via salted scrypt hashing + HttpOnly cookies, stores preferences per user, and encrypts broker secrets server-side with AES-256-GCM.',
+    inputsRequired: 'Email, display name, password (>= 8 chars), and optional onboarding selections.',
+    expectedOutput: 'Persisted user profile, customized workspace defaults, and encrypted broker vault storage with redacted UI display.',
+    limitations: 'Onboarding preferences never enable automated live trading; exchange secrets are never kept in browser localStorage.',
+    steps: [
+      'Register or sign in cleanly from the Landing Page; complete email verification if prompted.',
+      'Run the 8-step Onboarding Wizard (or replay it anytime from your User Profile menu -> Replay Tour) to choose preferred asset class, skill level, and trading style.',
+      'Visit Account -> Settings to switch Light/Dark theme, chart colors, operating mode, or store encrypted broker credentials.'
+    ]
+  }
+];
+
+export class HelpService {
+  getOverview() {
+    return {
+      topics: HELP_TOPICS,
+      glossary: GLOSSARY_TERMS,
+      updatedAt: '2026-12-08'
+    };
+  }
+
+  searchTopics(query = '') {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return HELP_TOPICS;
+    return HELP_TOPICS.filter((t) =>
+      t.title.toLowerCase().includes(q) ||
+      t.summary.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q) ||
+      t.keywords.some((k) => k.includes(q))
+    );
+  }
+
+  ask(rawQuestion) {
+    const q = String(rawQuestion || '').trim();
+    if (!q || q.length < 2) {
+      return {
+        found: false,
+        question: q,
+        answer: 'Please enter a specific question about using SID ALGO (for example: risk firewall, Ctrl+K search, market replay, or PWA installation).',
+        suggestions: HELP_TOPICS.slice(0, 4).map((t) => ({ id: t.id, title: t.title, imageUrl: t.imageUrl, targetRoute: t.targetRoute }))
+      };
+    }
+
+    const lower = q.toLowerCase();
+    const tokens = lower.replace(/[^a-z0-9+/\s-]/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+
+    // Explicit out-of-scope rejection patterns (predictions, financial advice, external unsupported requests)
+    const unsupportedPattern = /\b(predict price|price prediction|will btc|will gold|stock tip|buy now|financial advice|tax return|weather|recipe|joke|metatrader|mt4|mt5|ninjatrader)\b/i;
+    if (unsupportedPattern.test(lower)) {
+      return {
+        found: false,
+        question: q,
+        answer: 'Sorry, an answer to that question is not available in the SID ALGO application guide.',
+        note: 'SID ALGO Help covers verified platform features, quantitative tools, risk controls, data reliability, and account workflows—not price forecasts or unsupported third-party terminals.',
+        suggestions: HELP_TOPICS.slice(0, 4).map((t) => ({ id: t.id, title: t.title, imageUrl: t.imageUrl, targetRoute: t.targetRoute }))
+      };
+    }
+
+    // Score topics
+    let bestTopic = null;
+    let bestScore = 0;
+
+    for (const topic of HELP_TOPICS) {
+      let score = 0;
+      const titleLower = topic.title.toLowerCase();
+      const summaryLower = topic.summary.toLowerCase();
+      for (const kw of topic.keywords) {
+        if (lower.includes(kw)) score += kw.length >= 4 ? 4 : 3;
+      }
+      for (const tok of tokens) {
+        if (titleLower.includes(tok)) score += 2.5;
+        if (summaryLower.includes(tok)) score += 1.5;
+        if (topic.whatItDoes.toLowerCase().includes(tok)) score += 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestTopic = topic;
+      }
+    }
+
+    // Check Glossary match cleanly if question asks "what is <term>" or mentions glossary
+    let matchedGlossary = null;
+    for (const g of GLOSSARY_TERMS) {
+      const gKey = g.term.toLowerCase();
+      const gFull = g.fullName.toLowerCase();
+      if (lower.includes(gKey) || lower.includes(gFull)) {
+        matchedGlossary = g;
+        break;
+      }
+    }
+
+    if (matchedGlossary && bestScore < 4) {
+      return {
+        found: true,
+        question: q,
+        topicId: `glossary-${matchedGlossary.term}`,
+        title: `${matchedGlossary.term} — ${matchedGlossary.fullName}`,
+        answer: matchedGlossary.summary,
+        steps: [
+          'Open the Trading Workspace or AI Intelligence view to inspect how this metric/structure is evaluated on live closed bars.',
+          'Review both supporting evidence and contradicting/invalidation rules before sizing any position.'
+        ],
+        imageUrl: matchedGlossary.visual,
+        imageAlt: `Visual diagram explaining ${matchedGlossary.term} in SID ALGO`,
+        targetRoute: '/ai',
+        relatedTopics: HELP_TOPICS.slice(0, 3).map((t) => ({ id: t.id, title: t.title }))
+      };
+    }
+
+    if (!bestTopic || bestScore < 2.5) {
+      return {
+        found: false,
+        question: q,
+        answer: 'Sorry, an answer to that question is not available in the SID ALGO application guide.',
+        note: 'Try asking about Navigation (Ctrl+K), Trading Workspace panels, AI Intelligence/SMC, Risk Firewall/Kill Switch, Backtesting/Replay, Live/Stale Data Status, Account/Onboarding, or App Installation.',
+        suggestions: HELP_TOPICS.slice(0, 4).map((t) => ({ id: t.id, title: t.title, imageUrl: t.imageUrl, targetRoute: t.targetRoute }))
+      };
+    }
+
+    return {
+      found: true,
+      question: q,
+      topicId: bestTopic.id,
+      title: bestTopic.title,
+      answer: `${bestTopic.summary} ${bestTopic.whatItDoes}`,
+      steps: bestTopic.steps,
+      imageUrl: bestTopic.imageUrl,
+      imageAlt: bestTopic.imageAlt,
+      targetRoute: bestTopic.targetRoute,
+      limitations: bestTopic.limitations,
+      relatedTopics: HELP_TOPICS.filter((t) => t.id !== bestTopic.id).slice(0, 3).map((t) => ({ id: t.id, title: t.title }))
+    };
   }
 }
 ```
@@ -10150,6 +11047,8 @@ import { AutoTraderService } from './AutoTraderService.js';
 import { StrategyService } from './StrategyService.js';
 import { ExecutionController } from './ExecutionController.js';
 import { VaultService } from './VaultService.js';
+import { AuthService } from './AuthService.js';
+import { HelpService } from './HelpService.js';
 
 let broadcastFn = () => {};
 
@@ -10171,6 +11070,8 @@ export const macroService = new MacroService();
 export const calendarService = new CalendarService();
 export const alertService = new AlertService(calendarService, db);
 export const strategyService = new StrategyService(db);
+export const authService = new AuthService(db);
+export const helpService = new HelpService();
 
 if (!alertService.getRule('rule-default-confluence')) {
   alertService.createRule({
@@ -11192,19 +12093,31 @@ function safeEqual(a, b) {
 }
 
 export function verifySessionCookieValue(cookieHeader, secret) {
-  if (!cookieHeader || !secret) return false;
+  if (!cookieHeader) return false;
   const cookies = String(cookieHeader).split(';');
   for (const part of cookies) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const name = part.slice(0, idx).trim();
-    if (name !== 'sid_op_session') continue;
     const val = decodeURIComponent(part.slice(idx + 1).trim());
-    const [expStr, sig] = val.split('.');
-    const exp = Number(expStr);
-    if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
-    const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
-    if (safeEqual(sig, expectedSig)) return true;
+    if (name === 'sid_op_session' && secret) {
+      const [expStr, sig] = val.split('.');
+      const exp = Number(expStr);
+      if (!Number.isFinite(exp) || exp < Date.now() || !sig) continue;
+      const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+      if (safeEqual(sig, expectedSig)) return true;
+    } else if (name === 'sid_user_session') {
+      const userSecret = process.env.USER_SESSION_SECRET || secret;
+      if (!userSecret || !val.includes('.')) continue;
+      const [payload, sig] = val.split('.');
+      if (!payload || !sig) continue;
+      const expectedSig = crypto.createHmac('sha256', userSecret).update(payload).digest('hex');
+      if (!safeEqual(sig, expectedSig)) continue;
+      try {
+        const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+        if (parsed?.uid && Number.isFinite(parsed.exp) && parsed.exp >= Date.now()) return true;
+      } catch {}
+    }
   }
   return false;
 }
@@ -13756,17 +14669,41 @@ Command: `node scripts/verify.js`
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#070a10" />
+    <meta name="theme-color" content="#101316" />
+    <meta name="description" content="SID ALGO — Quantitative Intelligence Platform. Institutional market analysis, SMC/ICT structure, backtesting, and disciplined execution." />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-    <meta name="apple-mobile-web-app-title" content="Sid Algo" />
-    <title>Sid Algo Terminal — Multi-Device Research &amp; Live Signals</title>
+    <meta name="apple-mobile-web-app-title" content="SID ALGO" />
+    <title>SID ALGO — Quantitative Intelligence</title>
+    <link rel="icon" type="image/png" href="/icon-192.png" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
-    <link rel="apple-touch-icon" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      html, body { background: #101316; color: #F3F5F7; margin: 0; height: 100%; font-family: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      #sid-boot-splash {
+        min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: radial-gradient(circle at 50% 35%, rgba(214, 180, 106, 0.08), transparent 45%), #101316;
+        padding: 24px; text-align: center;
+      }
+      #sid-boot-splash img { width: min(230px, 62vw); height: auto; object-fit: contain; margin-bottom: 18px; }
+      #sid-boot-splash .tagline { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: #B9C3CC; margin-bottom: 14px; }
+      #sid-boot-splash .bar { width: 180px; height: 2px; background: #1D232A; overflow: hidden; border-radius: 2px; }
+      #sid-boot-splash .bar::after {
+        content: ""; display: block; width: 65%; height: 100%;
+        background: linear-gradient(90deg, transparent, #20C9A6, #D6B46A, transparent);
+        animation: sidSplash 1.15s ease-in-out infinite;
+      }
+      @keyframes sidSplash { 0% { transform: translateX(-100%); } 100% { transform: translateX(220%); } }
+    </style>
   </head>
-  <body class="bg-terminal text-slate-100 antialiased">
+  <body>
+    <div id="sid-boot-splash" role="status" aria-label="Loading SID ALGO" style="position:fixed;inset:0;z-index:9999;">
+      <img src="/logo-sid-algo.webp" alt="SID ALGO Quantitative Intelligence" />
+      <div class="tagline">Trade with Intelligence · Execute with Precision</div>
+      <div class="bar"></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
@@ -13799,9 +14736,18 @@ Command: `node scripts/verify.js`
 
 ## File: `frontend/public/sw.js`
 ```javascript
-const CACHE_NAME = 'sid-algo-shell-v3';
-const MAX_CACHE_ENTRIES = 60;
-const PRECACHE_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
+const CACHE_NAME = 'sid-algo-shell-v4';
+const MAX_CACHE_ENTRIES = 80;
+const PRECACHE_URLS = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/icon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/apple-touch-icon.png',
+  '/logo-sid-algo.webp'
+];
 
 async function trimCache(cacheName, maxEntries) {
   try {
@@ -13817,10 +14763,15 @@ async function trimCache(cacheName, maxEntries) {
 }
 
 self.addEventListener('install', (event) => {
-  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -13832,8 +14783,24 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
-  // Never cache live market/REST/WS traffic or cross-origin assets
+  // Strictly exclude API, WebSocket, and authenticated endpoints from SW caching
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api') || url.pathname.startsWith('/ws') || event.request.method !== 'GET') {
+    return;
+  }
+
+  // Network-first for HTML navigation so fresh deploys load without stale assets; fallback to cached shell offline
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((res) => {
+          if (res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/index.html', clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 }))
+    );
     return;
   }
 
@@ -13851,7 +14818,7 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() =>
         caches.match(event.request).then(
-          (cached) => cached || caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 })
+          (cached) => cached || caches.match('/index.html') || new Response('Offline', { status: 503 })
         )
       )
   );
@@ -13862,34 +14829,51 @@ self.addEventListener('fetch', (event) => {
 ```jsx
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { useMarketStore } from './stores/marketStore.js';
-import { Watchlist } from './components/Watchlist/Watchlist.jsx';
-import { Chart } from './components/Chart/Chart.jsx';
+import { useAppRouter } from './router/routes.js';
+import { Sidebar, SIDEBAR_SECTIONS } from './components/Shell/Sidebar.jsx';
+import { PageHeader } from './components/Shell/PageHeader.jsx';
+import { CommandPalette } from './components/Shell/CommandPalette.jsx';
 import './styles/terminal.css';
 
+const LandingPage = lazy(() => import('./components/Landing/LandingPage.jsx').then(m => ({ default: m.LandingPage })));
+const LoginView = lazy(() => import('./components/Auth/AuthViews.jsx').then(m => ({ default: m.LoginView })));
+const RegisterView = lazy(() => import('./components/Auth/AuthViews.jsx').then(m => ({ default: m.RegisterView })));
+const VerifyEmailView = lazy(() => import('./components/Auth/AuthViews.jsx').then(m => ({ default: m.VerifyEmailView })));
+const ForgotPasswordView = lazy(() => import('./components/Auth/AuthViews.jsx').then(m => ({ default: m.ForgotPasswordView })));
+const UnauthorizedView = lazy(() => import('./components/Auth/AuthViews.jsx').then(m => ({ default: m.UnauthorizedView })));
+const OnboardingWizard = lazy(() => import('./components/Onboarding/OnboardingWizard.jsx').then(m => ({ default: m.OnboardingWizard })));
+
 const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const TradingWorkspace = lazy(() => import('./components/Workspace/TradingWorkspace.jsx').then(m => ({ default: m.TradingWorkspace })));
 const ScannerView = lazy(() => import('./components/Scanner/ScannerView.jsx').then(m => ({ default: m.ScannerView })));
-const ReplayView = lazy(() => import('./components/Replay/ReplayView.jsx').then(m => ({ default: m.ReplayView })));
 const ResearchView = lazy(() => import('./components/Research/ResearchView.jsx').then(m => ({ default: m.ResearchView })));
 const PaperDesk = lazy(() => import('./components/PaperDesk/PaperDesk.jsx').then(m => ({ default: m.PaperDesk })));
+const ReplayView = lazy(() => import('./components/Replay/ReplayView.jsx').then(m => ({ default: m.ReplayView })));
 const JournalView = lazy(() => import('./components/Journal/JournalView.jsx').then(m => ({ default: m.JournalView })));
 const MacroView = lazy(() => import('./components/Macro/MacroView.jsx').then(m => ({ default: m.MacroView })));
 const NewsView = lazy(() => import('./components/News/NewsView.jsx').then(m => ({ default: m.NewsView })));
-const AiView = lazy(() => import('./components/Ai/AiView.jsx').then(m => ({ default: m.AiView })));
 const AlertsLedgerView = lazy(() => import('./components/Alerts/AlertsLedgerView.jsx').then(m => ({ default: m.AlertsLedgerView })));
+const AiView = lazy(() => import('./components/Ai/AiView.jsx').then(m => ({ default: m.AiView })));
 const SettingsView = lazy(() => import('./components/Settings/SettingsView.jsx').then(m => ({ default: m.SettingsView })));
+const HelpCentreView = lazy(() => import('./components/Help/HelpCentreView.jsx').then(m => ({ default: m.HelpCentreView })));
 
 const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
 
 export function App() {
-  const [activeTab, setActiveTab] = useState('TERMINAL');
-  const [mobilePane, setMobilePane] = useState('CHART');
+  const {
+    pathname,
+    currentRoute,
+    navigate,
+    goBack,
+    canGoBack,
+    intendedPath,
+    setIntendedPath
+  } = useAppRouter();
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [statusMenuOpen, setStatusMenuOpen] = useState(false);
-  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
-  const [indicatorFilter, setIndicatorFilter] = useState('');
-  const [splitChartMode, setSplitChartMode] = useState(false);
-  const [secondarySymbol, setSecondarySymbol] = useState('XAUUSD');
-  const [secondaryCandles, setSecondaryCandles] = useState([]);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [notifMenuOpen, setNotifMenuOpen] = useState(false);
+  const [recentNotifications, setRecentNotifications] = useState([]);
   const [tmPrefill, setTmPrefill] = useState(null);
   const [paperPrefill, setPaperPrefill] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
@@ -13899,14 +14883,21 @@ export function App() {
   const [mtfMatrix, setMtfMatrix] = useState(null);
   const [liquidityWalls, setLiquidityWalls] = useState(null);
   const [tradeMarkers, setTradeMarkers] = useState(null);
+  const [helpTopicId, setHelpTopicId] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalledPwa, setIsInstalledPwa] = useState(() =>
     typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true)
   );
   const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [swUpdateReg, setSwUpdateReg] = useState(null);
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [tokenInput, setTokenInput] = useState('');
   const [authError, setAuthError] = useState('');
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [explicitSignedOut, setExplicitSignedOut] = useState(() =>
+    typeof localStorage !== 'undefined' && localStorage.getItem('sid_explicit_logout') === '1'
+  );
 
   const {
     selectedSymbol,
@@ -13920,7 +14911,6 @@ export function App() {
     addSymbol,
     removeSymbol,
     candles,
-    activeTick,
     analysis,
     loadAnalysis,
     paperPortfolio,
@@ -13931,13 +14921,20 @@ export function App() {
     refreshExecutionState,
     setOperatingMode,
     authState,
+    registerUser,
+    loginUser,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
+    completeOnboarding,
+    enterGuestExplorer,
     loginOperator,
     logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
     dataHealth,
     wsStatus,
-    lastMessageTs,
     overlays,
     toggleOverlay,
     toasts,
@@ -13949,6 +14946,7 @@ export function App() {
     setChatMessages
   } = useMarketStore();
 
+  // PWA install, Service Worker update & online/offline listeners
   useEffect(() => {
     const onBeforeInstall = (e) => {
       e.preventDefault();
@@ -13958,50 +14956,58 @@ export function App() {
       setIsInstalledPwa(true);
       setInstallPrompt(null);
       setInstallModalOpen(false);
-      pushToast('Sid Algo Terminal installed on your device!', 'success');
+      pushToast('SID ALGO installed cleanly on your device', 'success');
+    };
+    const onSwUpdate = (e) => {
+      if (e.detail?.registration) setSwUpdateReg(e.detail.registration);
+    };
+    const onOnline = () => {
+      setIsOnline(true);
+      pushToast('Network connection restored', 'success');
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+      pushToast('Network offline — live execution disabled cleanly', 'error');
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
+    window.addEventListener('sid:sw-update', onSwUpdate);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     return () => {
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
+      window.removeEventListener('sid:sw-update', onSwUpdate);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
     };
   }, [pushToast]);
 
-  const handleInstallAppClick = async () => {
-    if (installPrompt) {
-      installPrompt.prompt();
-      const choice = await installPrompt.userChoice.catch(() => null);
-      if (choice?.outcome === 'accepted') {
-        setInstallPrompt(null);
-      }
-      return;
-    }
-    setInstallModalOpen(true);
-  };
-
+  // Listen for 401 auth prompts
   useEffect(() => {
-    if (!splitChartMode) return;
-    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}?timeframe=${selectedTimeframe}&limit=150`)
-      .then(r => r.json())
-      .then(j => { if (j.data) setSecondaryCandles(j.data); })
-      .catch(() => {});
-  }, [splitChartMode, secondarySymbol, selectedTimeframe]);
+    const onAuthRequired = () => {
+      setAuthError('');
+      setAuthModalOpen(true);
+    };
+    window.addEventListener('sid:auth-required', onAuthRequired);
+    return () => window.removeEventListener('sid:auth-required', onAuthRequired);
+  }, []);
 
-  // Global keyboard shortcuts: Ctrl+K (Symbol Search) + Alt+1..6 (Timeframe Switch)
+  // Global keyboard shortcuts: Ctrl+K Command Palette, Esc modals, Alt+1..7 TF switch
   useEffect(() => {
     const onKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setSearchOpen(prev => !prev);
+        setSearchOpen((prev) => !prev);
       } else if (e.key === 'Escape') {
         setSearchOpen(false);
-        setStatusMenuOpen(false);
+        setProfileMenuOpen(false);
+        setNotifMenuOpen(false);
         setMobileNavOpen(false);
-        setIndicatorMenuOpen(false);
         setAuthModalOpen(false);
         setInstallModalOpen(false);
-      } else if (e.altKey && activeTab === 'TERMINAL') {
+        setLogoutConfirmOpen(false);
+      } else if (e.altKey && currentRoute.view === 'TERMINAL') {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < TIMEFRAMES.length) {
           e.preventDefault();
@@ -14011,36 +15017,36 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, setSelectedTimeframe]);
+  }, [currentRoute.view, setSelectedTimeframe]);
 
-  // Poll L2 OrderBook, Liquidity Walls, MTF Matrix & Trade Markers only on TERMINAL
+  // Poll Workspace Live Microstructure, MTF Matrix, Liquidity Walls & Chart Markers
   useEffect(() => {
-    if (activeTab !== 'TERMINAL') return;
+    if (currentRoute.view !== 'TERMINAL') return;
     let active = true;
-    const item = watchlist.find(w => w.symbol === selectedSymbol);
+    const item = watchlist.find((w) => w.symbol === selectedSymbol);
     const isCrypto = item?.assetClass === 'CRYPTO' || /USDT$|BTC|ETH|SOL|XRP|BNB|DOGE|AVAX|ADA|LINK|SUI/i.test(selectedSymbol);
 
     const fetchLiveDetails = () => {
       if (isCrypto) {
         fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
-          .then(r => r.json())
-          .then(j => { if (active) setMicrostructure(j.data || null); })
+          .then((r) => r.json())
+          .then((j) => { if (active) setMicrostructure(j.data || null); })
           .catch(() => {});
         fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/liquidity-walls`)
-          .then(r => r.json())
-          .then(j => { if (active) setLiquidityWalls(j.data || null); })
+          .then((r) => r.json())
+          .then((j) => { if (active) setLiquidityWalls(j.data || null); })
           .catch(() => {});
       } else {
         setMicrostructure(null);
         setLiquidityWalls(null);
       }
       fetch(`/api/analysis/${encodeURIComponent(selectedSymbol)}/mtf-matrix`)
-        .then(r => r.json())
-        .then(j => { if (active) setMtfMatrix(j.data || null); })
+        .then((r) => r.json())
+        .then((j) => { if (active) setMtfMatrix(j.data || null); })
         .catch(() => {});
       fetch(`/api/trades/chart-markers/${encodeURIComponent(selectedSymbol)}`, { credentials: 'include' })
-        .then(r => (r.ok ? r.json() : null))
-        .then(j => { if (active) setTradeMarkers(j?.data || null); })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (active) setTradeMarkers(j?.data || null); })
         .catch(() => {});
     };
 
@@ -14050,11 +15056,49 @@ export function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [selectedSymbol, activeTab, watchlist]);
+  }, [selectedSymbol, currentRoute.view, watchlist]);
+
+  // Redirect authenticated users away from login/register pages automatically
+  useEffect(() => {
+    if ((currentRoute.view === 'AUTH_LOGIN' || currentRoute.view === 'AUTH_REGISTER') && authState.user) {
+      if (!authState.user.onboardingComplete) {
+        navigate('/onboarding', { replace: true });
+      } else {
+        navigate(intendedPath || '/dashboard', { replace: true });
+      }
+    }
+  }, [currentRoute.view, authState.user, navigate, intendedPath]);
+
+  const handleInstallAppClick = async () => {
+    if (installPrompt) {
+      installPrompt.prompt();
+      try {
+        const res = await installPrompt.userChoice;
+        if (res?.outcome === 'accepted') setInstallPrompt(null);
+      } catch {}
+    } else {
+      setInstallModalOpen(true);
+    }
+  };
+
+  const handleApplySwUpdate = () => {
+    const worker = swUpdateReg?.waiting;
+    if (worker) {
+      navigator.serviceWorker.addEventListener('controllerchange', () => window.location.reload(), { once: true });
+      worker.postMessage({ type: 'SKIP_WAITING' });
+    } else {
+      window.location.reload();
+    }
+  };
+
+  const handleOpenHelpTopic = (topicId) => {
+    setHelpTopicId(topicId);
+    navigate('/help');
+  };
 
   const handleCopyAiBrief = async () => {
     try {
-      const res = await fetch(`/api/analysis/${encodeURIComponent(selectedSymbol)}/ai-brief?timeframe=${selectedTimeframe}`);
+      const res = await fetch(`/api/analysis/${encodeURIComponent(selectedSymbol)}/ai-brief?timeframe=${selectedTimeframe}`, { credentials: 'include' });
       const json = await res.json();
       if (json.data?.markdown) {
         await navigator.clipboard.writeText(json.data.markdown);
@@ -14067,19 +15111,31 @@ export function App() {
     }
   };
 
-  const activeItem = watchlist.find(w => w.symbol === selectedSymbol);
-  const dataMode = analysis?.dataMode || activeItem?.dataMode || 'OFFLINE';
-  const sig = analysis?.signal;
-  const plan = sig?.tradePlan;
-  const ind = analysis?.indicators;
-  const smc = analysis?.smc;
-  const orb = analysis?.dayTrader?.orb;
-  const prec = analysis?.precision || 2;
-  const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
+  const loadNotificationsPopover = async () => {
+    setNotifMenuOpen((prev) => !prev);
+    setUnreadAlerts(0);
+    try {
+      const r = await fetch('/api/alerts/notifications?limit=8');
+      const j = await r.json();
+      if (j.data) setRecentNotifications(j.data);
+    } catch {}
+  };
 
-  // Clarified Execution Status Label (strictly separated from Market Data feed status)
+  const activeItem = watchlist.find((w) => w.symbol === selectedSymbol);
+  const dataMode = !isOnline ? 'OFFLINE' : (analysis?.dataMode || activeItem?.dataMode || 'OFFLINE');
   const opMode = executionState?.operatingMode || 'ANALYSIS_ONLY';
   const envMode = executionState?.environment || 'PAPER';
+
+  const marketFeedLabel = !isOnline
+    ? 'OFFLINE'
+    : wsStatus !== 'connected'
+      ? 'WS RECONNECTING'
+      : dataMode === 'LIVE' && dataHealth >= 60
+        ? `DATA LIVE · H:${dataHealth}`
+        : dataHealth < 60 && dataMode === 'LIVE'
+          ? `STALE · H:${dataHealth}`
+          : `DATA ${dataMode}`;
+
   const executionStatusLabel = envMode === 'LIVE'
     ? 'LIVE AUTHORIZED'
     : opMode === 'ANALYSIS_ONLY'
@@ -14088,58 +15144,150 @@ export function App() {
         ? 'PAPER · MANUAL'
         : 'PAPER · AUTO';
 
-  const marketFeedLabel = wsStatus !== 'connected'
-    ? 'WS RECONNECTING'
-    : dataMode === 'LIVE' && dataHealth >= 60
-      ? `DATA LIVE · H:${dataHealth}`
-      : dataHealth < 60 && dataMode === 'LIVE'
-        ? `STALE · H:${dataHealth}`
-        : `DATA ${dataMode}`;
+  const canAccessProtected = Boolean(
+    authState.user ||
+    authState.operatorUnlocked ||
+    authState.guestExplore ||
+    (!authState.authRequired && !explicitSignedOut)
+  );
 
-  const sigStateColor = sig?.state === 'CONFIRMED'
-    ? (sig.direction === 'bear' ? '#ef4444' : '#10b981')
-    : sig?.state === 'POTENTIAL' ? '#06b6d4'
-    : sig?.state === 'WATCH' ? '#f59e0b' : 'var(--accent-amber)';
+  // Sync persisted logout flag on redirect checks cleanly
+  useEffect(() => {
+    if (authState.user || authState.operatorUnlocked || authState.guestExplore) {
+      setExplicitSignedOut(false);
+      try { localStorage.removeItem('sid_explicit_logout'); } catch {}
+    }
+  }, [authState.user, authState.operatorUnlocked, authState.guestExplore]);
 
-  const openTimeMachineWithPlan = (sym, planObj) => {
-    setSelectedSymbol(sym);
-    setTmPrefill(planObj);
-    setActiveTab('RESEARCH');
-  };
+  // Public Standalone Views (Landing / Auth / Onboarding)
+  if (currentRoute.view === 'LANDING') {
+    return (
+      <Suspense fallback={<div className="auth-shell"><div className="skeleton" style={{ width: '320px', height: '140px' }} /></div>}>
+        <LandingPage
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          authenticated={authState.authenticated}
+          user={authState.user}
+          onNavigate={navigate}
+          onExplorePlatform={() => {
+            setExplicitSignedOut(false);
+            enterGuestExplorer();
+            navigate('/dashboard');
+          }}
+          onInstallApp={handleInstallAppClick}
+          canInstallPwa={!isInstalledPwa}
+        />
+        {toasts.length > 0 && (
+          <div className="toast-stack" role="status">
+            {toasts.map(t => (
+              <div key={t.id} className="toast"><span>{t.text}</span><button onClick={() => dismissToast(t.id)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>×</button></div>
+            ))}
+          </div>
+        )}
+      </Suspense>
+    );
+  }
 
-  const tabs = [
-    { id: 'OVERVIEW', label: 'Overview' },
-    { id: 'TERMINAL', label: 'Terminal' },
-    { id: 'SCANNER', label: 'Scanner' },
-    { id: 'NEWS', label: 'News & Cal' },
-    { id: 'PAPER', label: 'Paper Desk' },
-    { id: 'RESEARCH', label: 'Time Machine' },
-    { id: 'REPLAY', label: 'Replay' },
-    { id: 'JOURNAL', label: 'Journal' },
-    { id: 'MACRO', label: 'Macro' },
-    { id: 'ALERTS', label: unreadAlerts > 0 ? `Alerts (${unreadAlerts})` : 'Alerts' },
-    { id: 'AI_OFFICER', label: 'AI Officer' },
-    { id: 'SETTINGS', label: 'Settings' }
-  ];
+  if (currentRoute.view === 'AUTH_LOGIN') {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <LoginView
+          authState={authState}
+          intendedPath={intendedPath}
+          onNavigate={navigate}
+          onLoginUser={async (creds) => {
+            setExplicitSignedOut(false);
+            return loginUser(creds);
+          }}
+          onLoginOperator={async (tok) => {
+            setExplicitSignedOut(false);
+            return loginOperator(tok);
+          }}
+        />
+      </Suspense>
+    );
+  }
 
-  const indicatorRows = ind ? [
-    { key: 'RSI (14)', val: ind.rsi14 ?? '--', color: ind.rsi14 > 70 ? '#ef4444' : ind.rsi14 < 30 ? '#10b981' : '#fff' },
-    { key: 'Support / Res', val: `${analysis?.structure?.nearestSupport?.level?.toFixed(prec) ?? '--'} / ${analysis?.structure?.nearestResistance?.level?.toFixed(prec) ?? '--'}` },
-    { key: 'RVOL / ADX', val: `${ind.rvol ?? '--'}x / ${ind.adx14 ?? '--'}` },
-    { key: 'EMA (20)', val: ind.ema20?.toFixed(prec) ?? '--' },
-    { key: 'VWAP', val: ind.vwap?.toFixed(prec) ?? '--' },
-    { key: 'Supertrend', val: ind.supertrendDir ? `${ind.supertrendDir.toUpperCase()} (${ind.supertrendLevel ?? '--'})` : '--', color: ind.supertrendDir === 'bull' ? '#10b981' : '#ef4444' },
-    { key: 'MFI / CCI', val: `${ind.mfi14 ?? '--'} / ${ind.cci20 ?? '--'}` },
-    { key: 'HMA (16) / CMF', val: `${ind.hma16 ?? '--'} / ${ind.cmf20 ?? '--'}` },
-    { key: 'SAR / Pivot PP', val: `${ind.parabolicSarDir?.toUpperCase() || '--'} / ${analysis?.structure?.pivots?.pp ?? '--'}` },
-    { key: 'PDH / PDL', val: `${analysis?.structure?.sessionLevels?.pdh?.toFixed(prec) ?? '--'} / ${analysis?.structure?.sessionLevels?.pdl?.toFixed(prec) ?? '--'}` }
-  ].filter(r => !indicatorFilter.trim() || r.key.toLowerCase().includes(indicatorFilter.toLowerCase())) : [];
+  if (currentRoute.view === 'AUTH_REGISTER') {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <RegisterView
+          onNavigate={navigate}
+          onRegisterUser={async (payload) => {
+            setExplicitSignedOut(false);
+            return registerUser(payload);
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  if (currentRoute.view === 'AUTH_VERIFY') {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <VerifyEmailView
+          user={authState.user}
+          onVerifyEmail={verifyEmail}
+          onResendVerification={resendVerification}
+          onNavigate={navigate}
+        />
+      </Suspense>
+    );
+  }
+
+  if (currentRoute.view === 'AUTH_FORGOT') {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <ForgotPasswordView
+          onForgotPassword={forgotPassword}
+          onResetPassword={async (p) => {
+            setExplicitSignedOut(false);
+            return resetPassword(p);
+          }}
+          onNavigate={navigate}
+        />
+      </Suspense>
+    );
+  }
+
+  if (currentRoute.view === 'ONBOARDING') {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <OnboardingWizard
+          user={authState.user}
+          userPrefs={userPrefs}
+          onComplete={completeOnboarding}
+          onNavigate={navigate}
+        />
+      </Suspense>
+    );
+  }
+
+  if (currentRoute.protected && !canAccessProtected) {
+    return (
+      <Suspense fallback={<div className="auth-shell" />}>
+        <UnauthorizedView
+          intendedPath={pathname}
+          onNavigate={(target) => {
+            setIntendedPath(pathname);
+            navigate(target);
+          }}
+          onExplorePlatform={() => {
+            setExplicitSignedOut(false);
+            enterGuestExplorer();
+          }}
+        />
+      </Suspense>
+    );
+  }
+
+  const sidebarCollapsed = Boolean(userPrefs.sidebarCollapsed);
 
   return (
     <div className="app-shell">
-      {/* Clean Responsive Top Header */}
+      {/* Persistent Institutional Top Header */}
       <header className="terminal-header" style={{ position: 'relative' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <button
             className="btn mobile-menu-btn"
             aria-label="Toggle workspace menu"
@@ -14148,630 +15296,400 @@ export function App() {
           >
             ☰
           </button>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-            <div style={{ width: '9px', height: '9px', background: 'var(--accent-cyan)', borderRadius: '2px', boxShadow: '0 0 8px var(--accent-cyan)' }} />
-            <h1 style={{ fontSize: '13px', fontWeight: 800, letterSpacing: '0.8px', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>
-              Sid Algo
-            </h1>
-          </div>
           <button
+            type="button"
+            onClick={() => navigate('/dashboard')}
+            style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: 0 }}
+            title="SID ALGO Control Centre"
+          >
+            <img src="/icon-192.png" alt="SID ALGO" style={{ height: '28px', width: '28px', borderRadius: '5px', objectFit: 'contain' }} />
+            <div style={{ textAlign: 'left', lineHeight: 1.1 }}>
+              <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text-main)' }}>SID ALGO</div>
+              <div style={{ fontSize: '8px', letterSpacing: '1.1px', color: 'var(--accent-gold)', fontWeight: 700 }}>QUANT INTELLIGENCE</div>
+            </div>
+          </button>
+          <button
+            type="button"
             onClick={() => setSearchOpen(true)}
             className="btn"
-            style={{ fontSize: '11px', padding: '3px 8px', fontFamily: 'var(--font-mono)' }}
-            title="Switch or Search Instrument (Ctrl+K)"
+            style={{ fontSize: '11px', padding: '4px 9px', fontFamily: 'var(--font-mono)' }}
+            title="Global Command Centre & Search (Ctrl+K)"
           >
-            {selectedSymbol} ▾
+            ⌕ {selectedSymbol} <span className="hide-on-mobile">· Ctrl+K</span>
           </button>
         </div>
 
-        {/* Desktop Workspace Navigation Tabs */}
-        <nav role="tablist" aria-label="Workspace navigation" className="nav-scroll nav-scroll-desktop">
-          {tabs.map(tab => (
-            <button
-              key={tab.id}
-              role="tab"
-              aria-selected={activeTab === tab.id}
-              onClick={() => {
-                setActiveTab(tab.id);
-                if (tab.id === 'ALERTS') setUnreadAlerts(0);
-              }}
-              style={{
-                padding: '5px 9px',
-                borderRadius: '4px',
-                border: 'none',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                whiteSpace: 'nowrap',
-                background: activeTab === tab.id ? 'var(--accent-cyan)' : 'transparent',
-                color: activeTab === tab.id ? '#030712' : 'var(--text-muted)'
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </nav>
+        {/* Status, Notifications, Help, Theme & User Profile */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', maxWidth: '100%' }}>
+          <span
+            className={`badge ${isOnline && wsStatus === 'connected' && dataMode === 'LIVE' && dataHealth >= 60 ? 'badge-live' : 'badge-synthetic'}`}
+            title="Live Market Data Connection Health"
+          >
+            <span className="pulse-dot" />
+            {marketFeedLabel}
+          </span>
+          <span
+            className="badge hide-on-mobile"
+            style={{ background: 'var(--bg-card)', color: envMode === 'LIVE' ? 'var(--accent-red)' : 'var(--accent-cyan)', border: '1px solid var(--border-color)' }}
+          >
+            {executionStatusLabel}
+          </span>
 
-        {/* Clarified Execution + Market Feed Pills, App Install & Operator Unlock */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
           {!isInstalledPwa && (
             <button
+              type="button"
               onClick={handleInstallAppClick}
-              className="btn"
-              style={{ fontSize: '10px', padding: '3px 8px', borderColor: 'rgba(16,185,129,0.5)', color: '#34d399' }}
-              title="Install Sid Algo Terminal as a standalone app on Windows, macOS, Linux, Android or iOS"
+              className="btn btn-gold hide-on-mobile"
+              style={{ fontSize: '10px', padding: '4px 8px' }}
+              title="Install SID ALGO Standalone App"
             >
               ⬇ Install App
             </button>
           )}
-          {authState?.authRequired && (
-            <button
-              onClick={() => (authState.authenticated ? logoutOperator() : setAuthModalOpen(true))}
-              className="btn"
-              style={{
-                fontSize: '10px',
-                padding: '3px 8px',
-                borderColor: authState.authenticated ? '#10b981' : '#f59e0b',
-                color: authState.authenticated ? '#34d399' : '#fbbf24'
-              }}
-              title={authState.authenticated ? 'Operator session unlocked (click to lock)' : 'Operator login required for mutating/execution controls'}
-            >
-              {authState.authenticated ? '🔓 Unlocked' : '🔒 Unlock'}
-            </button>
-          )}
-          <span
-            className={dataMode === 'LIVE' && dataHealth >= 60 ? 'badge badge-live' : 'badge badge-synthetic'}
-            style={{ fontSize: '10px', padding: '3px 7px' }}
-            title="Market data connection & health score (distinct from order execution)"
-          >
-            <span className="pulse-dot" />
-            <span>{marketFeedLabel}</span>
-          </span>
 
           <button
-            onClick={() => setStatusMenuOpen(!statusMenuOpen)}
-            className="btn"
-            style={{
-              fontSize: '10px',
-              padding: '3px 8px',
-              borderColor: envMode === 'LIVE' ? '#ef4444' : opMode === 'ANALYSIS_ONLY' ? '#fbbf24' : 'rgba(6,182,212,0.5)',
-              color: envMode === 'LIVE' ? '#f87171' : opMode === 'ANALYSIS_ONLY' ? '#fbbf24' : '#22d3ee'
-            }}
-            title="Execution status, equity & quick system controls"
+            type="button"
+            onClick={loadNotificationsPopover}
+            className="btn hide-on-mobile"
+            aria-label="Notifications"
+            style={{ fontSize: '11px', padding: '4px 8px', position: 'relative' }}
+            title="Notification Centre"
           >
-            {executionStatusLabel} ▾
+            🔔{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenHelpTopic(currentRoute.helpTopicId)}
+            className="btn"
+            style={{ fontSize: '11px', padding: '4px 8px', color: 'var(--accent-gold)' }}
+            title="Help & Visual User Guide"
+          >
+            ? <span className="hide-on-mobile">Guide</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="btn"
+            style={{ fontSize: '11px', padding: '4px 8px' }}
+            title="Switch Dark / Light Theme"
+          >
+            {theme === 'dark' ? '☀' : '☾'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setProfileMenuOpen(!profileMenuOpen)}
+            className="btn"
+            style={{ fontSize: '11px', padding: '4px 9px', borderColor: authState.user || authState.operatorUnlocked ? 'var(--accent-cyan)' : 'var(--border-color)' }}
+          >
+            {authState.user ? authState.user.name.split(' ')[0] : (authState.operatorUnlocked ? 'Operator' : (authState.guestExplore ? 'Guest' : 'Account'))} ▾
           </button>
         </div>
 
-        {/* Account, Mode & System Popover */}
-        {statusMenuOpen && (
-          <div style={{ position: 'absolute', right: '14px', top: '100%', width: '280px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.6)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
+        {/* Notifications Popover */}
+        {notifMenuOpen && (
+          <div style={{ position: 'absolute', right: '90px', top: '100%', width: '300px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>Execution Environment</strong>
-              <span style={{ color: '#22d3ee', fontWeight: 700 }}>{envMode} (LIVE LOCKED)</span>
+              <strong>Recent Notifications</strong>
+              <button type="button" onClick={() => { setNotifMenuOpen(false); navigate('/alerts'); }} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '11px' }}>Open Alerts →</button>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Operating Mode</span>
-              <select
-                aria-label="Execution Operating Mode"
-                value={opMode}
-                onChange={(e) => setOperatingMode(e.target.value)}
-                style={{ padding: '3px 5px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}
-              >
-                <option value="ANALYSIS_ONLY">ANALYSIS ONLY</option>
-                <option value="MANUAL">MANUAL DESK</option>
-                <option value="AUTOMATED">AUTOMATED PAPER</option>
-              </select>
+            {recentNotifications.length > 0 ? recentNotifications.slice(0, 5).map((n) => (
+              <div key={n.id} style={{ padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '4px' }}>
+                <div style={{ fontWeight: 600 }}>{n.message}</div>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()}</div>
+              </div>
+            )) : <div style={{ color: 'var(--text-muted)' }}>No notifications triggered yet.</div>}
+          </div>
+        )}
+
+        {/* User Profile & System Popover */}
+        {profileMenuOpen && (
+          <div style={{ position: 'absolute', right: '14px', top: '100%', width: '270px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+            <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
+              <div style={{ fontWeight: 700 }}>{authState.user ? authState.user.name : (authState.operatorUnlocked ? 'Operator Session' : 'Guest Explorer')}</div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                {authState.user ? `${authState.user.email} · ${authState.user.emailVerified ? 'Verified' : 'Unverified'}` : 'Read-only market exploration'}
+              </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
               <span>Paper Equity</span>
               <strong style={{ fontFamily: 'var(--font-mono)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
             </div>
-            <div style={{ display: 'flex', gap: '6px' }}>
-              <button onClick={toggleAutoTrader} className="btn" style={{ flex: 1, fontSize: '10px', color: botEnabled ? '#34d399' : '#fbbf24' }}>
-                Bot: {botEnabled ? 'ACTIVE' : 'PAUSED'}
-              </button>
-              <button onClick={toggleTheme} className="btn" style={{ flex: 1, fontSize: '10px' }}>
-                Theme: {theme.toUpperCase()}
-              </button>
-            </div>
-            <button onClick={() => { setActiveTab('SETTINGS'); setStatusMenuOpen(false); }} className="btn btn-primary" style={{ fontSize: '11px' }}>
-              Open Customization &amp; Risk Settings
-            </button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/onboarding'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>↻ Replay Onboarding Tour</button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/settings'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>⚙ Account &amp; Preferences</button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>⌂ View Landing Page</button>
+            {authState.authRequired && !authState.authenticated && (
+              <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/login'); }} className="btn btn-primary" style={{ fontSize: '11px' }}>Sign In / Register</button>
+            )}
+            {(authState.user || authState.operatorUnlocked || authState.guestExplore) && (
+              <button type="button" onClick={() => { setProfileMenuOpen(false); setLogoutConfirmOpen(true); }} className="btn" style={{ color: 'var(--accent-red)', fontSize: '11px' }}>Sign Out</button>
+            )}
           </div>
         )}
       </header>
 
-      {/* Responsive Mobile Navigation Drawer */}
+      {/* Mobile Drawer */}
       {mobileNavOpen && (
-        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
-          {tabs.map(tab => (
+        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', zIndex: 42 }}>
+          {SIDEBAR_SECTIONS.flatMap((s) => s.items).map((item) => (
             <button
-              key={tab.id}
+              key={item.path}
+              type="button"
               onClick={() => {
-                setActiveTab(tab.id);
+                navigate(item.path);
                 setMobileNavOpen(false);
-                if (tab.id === 'ALERTS') setUnreadAlerts(0);
+                if (item.path === '/alerts') setUnreadAlerts(0);
               }}
               className="btn"
               style={{
                 fontSize: '11px',
                 padding: '7px 4px',
-                background: activeTab === tab.id ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                color: activeTab === tab.id ? '#030712' : 'var(--text-main)'
+                background: pathname === item.path ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: pathname === item.path ? '#101316' : 'var(--text-main)'
               }}
             >
-              {tab.label}
+              {item.label}
             </button>
           ))}
         </div>
       )}
 
-      {/* Non-LIVE / Degraded / Offline Data Banner */}
-      {(dataMode !== 'LIVE' || dataHealth < 60) && (
-        <div style={{ padding: '4px 14px', background: 'rgba(245,158,11,0.14)', borderBottom: '1px solid rgba(245,158,11,0.3)', fontSize: '11px', color: '#fbbf24' }}>
-          <strong>Data Notice:</strong> {selectedSymbol} feed is <code>{dataMode === 'LIVE' && dataHealth < 60 ? 'STALE' : dataMode}</code> (Health {dataHealth}/100). Live auto-execution remains gated.
+      {/* Service Worker Safe App Update Banner */}
+      {swUpdateReg && (
+        <div style={{ padding: '6px 14px', background: 'rgba(32, 201, 166, 0.14)', borderBottom: '1px solid var(--accent-cyan)', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+          <span>A new version of <strong>SID ALGO</strong> is ready. Reload safely when convenient to apply updates.</span>
+          <button type="button" onClick={handleApplySwUpdate} className="btn btn-primary" style={{ padding: '3px 10px', fontSize: '11px' }}>Update App</button>
         </div>
       )}
 
-      {/* Mobile Sub-Navigation inside Live Terminal */}
-      {activeTab === 'TERMINAL' && (
-        <div className="mobile-pane-tabs" role="tablist" aria-label="Mobile pane switcher">
-          {[
-            { id: 'MARKETS', label: `Markets (${selectedSymbol})` },
-            { id: 'CHART', label: `Chart (${selectedTimeframe})` },
-            { id: 'SIGNAL', label: `Decision (${sig?.score ?? 0})` }
-          ].map(p => (
-            <button
-              key={p.id}
-              role="tab"
-              aria-selected={mobilePane === p.id}
-              onClick={() => setMobilePane(p.id)}
-              className={`mobile-pane-btn ${mobilePane === p.id ? 'active' : ''}`}
-            >
-              {p.label}
-            </button>
-          ))}
+      {/* Offline / Degraded Feed / Closed Session Notice */}
+      {(!isOnline || dataMode !== 'LIVE' || dataHealth < 60) && (
+        <div style={{ padding: '4px 14px', background: 'rgba(214, 180, 106, 0.12)', borderBottom: '1px solid rgba(214, 180, 106, 0.32)', fontSize: '11px', color: 'var(--accent-gold)' }}>
+          <strong>Connectivity Notice:</strong> {!isOnline
+            ? 'Browser is currently OFFLINE. Cached shell active; live orders are disabled.'
+            : `${selectedSymbol} feed is ${dataMode === 'LIVE' && dataHealth < 60 ? 'STALE' : dataMode} (Health ${dataHealth}/100). Live auto-execution remains gated.`}
         </div>
       )}
 
-      {/* Workspace Body */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-        <Suspense fallback={<div style={{ padding: '24px', color: 'var(--text-muted)', fontSize: '12px' }}>Loading workspace module...</div>}>
-          {activeTab === 'OVERVIEW' && (
-            <OverviewView
-              watchlist={watchlist}
-              selectedSymbol={selectedSymbol}
-              analysis={analysis}
-              paperPortfolio={paperPortfolio}
-              executionState={executionState}
-              userPrefs={userPrefs}
-              onSelectInstrument={(sym) => { setSelectedSymbol(sym); setActiveTab('TERMINAL'); }}
-              onNavigate={setActiveTab}
+      {/* Main Body Frame: Left Sidebar + Standardized Stage */}
+      <div className="sid-body-frame">
+        <Sidebar
+          currentPath={pathname}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => updateUserPrefs({ sidebarCollapsed: !sidebarCollapsed })}
+          onNavigate={(p) => {
+            navigate(p);
+            if (p === '/alerts') setUnreadAlerts(0);
+          }}
+          unreadAlerts={unreadAlerts}
+        />
+
+        <main className="sid-main-stage">
+          {currentRoute.view !== 'TERMINAL' && (
+            <PageHeader
+              title={currentRoute.title}
+              section={currentRoute.section}
+              description={currentRoute.description}
+              canGoBack={canGoBack}
+              onGoBack={goBack}
+              onNavigate={navigate}
+              helpTopicId={currentRoute.helpTopicId}
+              onOpenHelp={handleOpenHelpTopic}
             />
           )}
 
-          {activeTab === 'TERMINAL' && (
-            <div className="terminal-layout">
-              <section className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}>
-                <Watchlist
+          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+            <Suspense fallback={<div style={{ padding: '24px' }}><div className="skeleton" style={{ height: '240px', width: '100%' }} /></div>}>
+              {currentRoute.view === 'OVERVIEW' && (
+                <OverviewView
                   watchlist={watchlist}
                   selectedSymbol={selectedSymbol}
-                  onSelectSymbol={(sym) => { setSelectedSymbol(sym); setMobilePane('CHART'); }}
-                  onAddSymbol={addSymbol}
-                  onRemoveSymbol={removeSymbol}
+                  analysis={analysis}
+                  paperPortfolio={paperPortfolio}
+                  executionState={executionState}
+                  autoTraderStatus={autoTraderStatus}
+                  wsStatus={wsStatus}
+                  dataHealth={dataHealth}
+                  userPrefs={userPrefs}
+                  onSelectInstrument={(sym) => {
+                    setSelectedSymbol(sym);
+                    navigate('/workspace');
+                  }}
+                  onNavigate={navigate}
                 />
-              </section>
+              )}
 
-              <section className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`} style={{ display: 'flex', flexDirection: 'column', position: 'relative' }}>
-                <div style={{ padding: '6px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
-                  <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap', alignItems: 'center' }}>
-                    {TIMEFRAMES.map((tf) => (
-                      <button
-                        key={tf}
-                        aria-pressed={selectedTimeframe === tf}
-                        onClick={() => setSelectedTimeframe(tf)}
-                        style={{
-                          padding: '4px 8px', borderRadius: '3px', border: 'none', fontSize: '11px', fontWeight: 700, cursor: 'pointer',
-                          background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'transparent',
-                          color: selectedTimeframe === tf ? '#000' : 'var(--text-muted)'
-                        }}
-                      >
-                        {tf}
-                      </button>
-                    ))}
-                  </div>
+              {currentRoute.view === 'TERMINAL' && (
+                <TradingWorkspace
+                  selectedSymbol={selectedSymbol}
+                  setSelectedSymbol={setSelectedSymbol}
+                  selectedTimeframe={selectedTimeframe}
+                  setSelectedTimeframe={setSelectedTimeframe}
+                  watchlist={watchlist}
+                  candles={candles}
+                  analysis={analysis}
+                  dataMode={dataMode}
+                  dataHealth={dataHealth}
+                  userPrefs={userPrefs}
+                  updateUserPrefs={updateUserPrefs}
+                  toggleFavoriteSymbol={toggleFavoriteSymbol}
+                  addSymbol={addSymbol}
+                  removeSymbol={removeSymbol}
+                  overlays={overlays}
+                  toggleOverlay={toggleOverlay}
+                  paperPortfolio={paperPortfolio}
+                  loadAnalysis={loadAnalysis}
+                  microstructure={microstructure}
+                  mtfMatrix={mtfMatrix}
+                  liquidityWalls={liquidityWalls}
+                  tradeMarkers={tradeMarkers}
+                  onNavigate={navigate}
+                  onOpenTimeMachineWithPlan={(sym, pObj) => {
+                    setSelectedSymbol(sym);
+                    setTmPrefill(pObj);
+                    navigate('/backtesting');
+                  }}
+                  onCopyAiBrief={handleCopyAiBrief}
+                  copiedBrief={copiedBrief}
+                  canGoBack={canGoBack}
+                  onGoBack={goBack}
+                  onOpenHelp={handleOpenHelpTopic}
+                  onNotice={pushToast}
+                />
+              )}
 
-                  <div style={{ display: 'flex', gap: '5px', alignItems: 'center', position: 'relative' }}>
-                    <select
-                      aria-label="Trading style"
-                      value={userPrefs.tradingStyle}
-                      onChange={(e) => updateUserPrefs({ tradingStyle: e.target.value })}
-                      style={{ padding: '3px 6px', fontSize: '10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-                    >
-                      <option value="SCALPING">Scalping</option>
-                      <option value="INTRADAY">Intraday</option>
-                      <option value="SWING">Swing</option>
-                      <option value="POSITION">Position</option>
-                    </select>
-                    <button onClick={() => setIndicatorMenuOpen(!indicatorMenuOpen)} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>
-                      Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
-                    </button>
-                    <button
-                      onClick={() => setSplitChartMode(!splitChartMode)}
-                      className="btn"
-                      style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}
-                    >
-                      {splitChartMode ? '1x1' : '1x2 Split'}
-                    </button>
-                    {indicatorMenuOpen && (
-                      <div style={{ position: 'absolute', right: 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '190px', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
-                        {[
-                          { key: 'ema', label: 'EMA (20/50)' },
-                          { key: 'sr', label: 'Support / Resistance' },
-                          { key: 'bollinger', label: 'Bollinger Bands' },
-                          { key: 'rsi', label: 'RSI Pane' },
-                          { key: 'smc', label: 'SMC / OrderBlocks' },
-                          { key: 'orb', label: 'Opening Range (ORB)' },
-                          { key: 'plan', label: 'Entry / SL / TP Plan' }
-                        ].map(ov => (
-                          <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
-                            <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
-                            {ov.label}
-                          </label>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
+              {currentRoute.view === 'SCANNER' && (
+                <ScannerView
+                  onSelectSymbol={(sym, tf) => {
+                    setSelectedSymbol(sym);
+                    if (tf) setSelectedTimeframe(tf);
+                    navigate('/workspace');
+                  }}
+                  onOpenTimeMachine={(sym, planObj) => {
+                    setSelectedSymbol(sym);
+                    setTmPrefill(planObj);
+                    navigate('/backtesting');
+                  }}
+                  onSendToPaperDesk={(sym, planObj) => {
+                    setSelectedSymbol(sym);
+                    setPaperPrefill({ symbol: sym, ...planObj, _nonce: Date.now() });
+                    navigate('/paper');
+                  }}
+                  onNotice={pushToast}
+                />
+              )}
 
-                <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: splitChartMode ? 'column' : 'row' }}>
-                  <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
-                    <Chart
-                      symbol={selectedSymbol}
-                      timeframe={selectedTimeframe}
-                      candles={candles}
-                      overlays={overlays}
-                      analysis={analysis}
-                      dataMode={dataMode}
-                      dataHealth={dataHealth}
-                      chartPrefs={userPrefs}
-                      activePositions={paperPortfolio?.positions || []}
-                      pendingOrders={paperPortfolio?.pendingOrders || []}
-                      tradeMarkers={tradeMarkers?.closed || []}
-                    />
-                  </div>
-                  {splitChartMode && (
-                    <div style={{ flex: 1, minHeight: 0, width: '100%', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
-                      <div style={{ padding: '4px 10px', background: 'var(--bg-secondary)', fontSize: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>Compare Asset:</span>
-                        <select aria-label="Compare secondary symbol" value={secondarySymbol} onChange={e => setSecondarySymbol(e.target.value)} style={{ background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', fontSize: '11px' }}>
-                          {watchlist.map(w => <option key={w.symbol} value={w.symbol}>{w.symbol}</option>)}
-                        </select>
-                      </div>
-                      <div style={{ flex: 1, minHeight: 0 }}>
-                        <Chart
-                          symbol={secondarySymbol}
-                          timeframe={selectedTimeframe}
-                          candles={secondaryCandles}
-                          overlays={{ ema: true, rsi: false }}
-                          dataMode={watchlist.find(w => w.symbol === secondarySymbol)?.dataMode || 'LIVE'}
-                          chartPrefs={userPrefs}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Right Pane: Hierarchical Decision First + Expandable Technical Details */}
-              <section className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`} style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div className="card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
-                      Algo Decision ({selectedSymbol} · {selectedTimeframe})
-                    </span>
-                    <div style={{ display: 'flex', gap: '4px' }}>
-                      <button onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }} title="Toggle favorite">
-                        {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? '★' : '☆'}
-                      </button>
-                      <button aria-label="Copy AI Brief" onClick={handleCopyAiBrief} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
-                        {copiedBrief ? '✓' : 'Brief'}
-                      </button>
-                      <button aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
-                        ↻
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Headline Decision Card */}
-                  <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                      <div style={{ fontSize: '18px', fontWeight: 800, color: sigStateColor }}>
-                        {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'ANALYZING...'}
-                      </div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 700 }}>
-                        {sig?.score ?? 0}/100
-                      </div>
-                    </div>
-                    <div style={{ height: '5px', background: '#1e293b', borderRadius: '3px', marginTop: '7px', overflow: 'hidden' }}>
-                      <div style={{ width: `${sig?.score || 0}%`, height: '100%', background: sigStateColor, transition: 'width 0.3s ease' }} />
-                    </div>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '6px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
-                      <span title="Weighted factor confluence capped against correlated indicator inflation">Trend: <strong style={{ color: '#fff' }}>{analysis?.structure?.trend || '--'}</strong></span>
-                      <span>HTF: <strong style={{ color: '#22d3ee' }}>{analysis?.htfBias?.bias?.toUpperCase() || 'N/A'}</strong></span>
-                      <span title="Heuristic agreement index (not a calibrated empirical win probability)">Est. Confidence: <strong>{sig?.confidence ?? 0}%</strong></span>
-                    </div>
-                  </div>
-
-                  {/* Primary Explanation: Why this decision? */}
-                  {(sig?.risks?.length > 0 || sig?.contradictions?.length > 0) && (
-                    <div style={{ padding: '8px 10px', background: 'rgba(245,158,11,0.09)', border: '1px solid rgba(245,158,11,0.3)', borderRadius: '5px', fontSize: '11px', marginBottom: '8px' }}>
-                      <strong style={{ color: '#fbbf24' }}>{sig?.state === 'NO_TRADE' ? 'Why No Trade:' : 'Key Risks / Contradictions:'}</strong>
-                      {(sig?.risks || []).slice(0, 2).map((r, i) => <div key={`rk-${i}`}>• {r}</div>)}
-                      {(sig?.contradictions || []).slice(0, 2).map((c, i) => <div key={`ct-${i}`}>• [{c.group}] {c.text}</div>)}
-                    </div>
-                  )}
-
-                  {plan && (
-                    <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', marginBottom: '8px', border: '1px solid var(--border-color)' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '6px' }}>
-                        <strong>Plan: {plan.side}</strong>
-                        <span style={{ color: 'var(--accent-cyan)' }}>RRR {plan.targetR}R ({userPrefs.riskProfile})</span>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
-                        <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>ENTRY</span>{plan.entry}</div>
-                        <div><span style={{ fontSize: '9px', color: '#f87171', display: 'block' }}>STOP LOSS</span>{plan.stopLoss}</div>
-                        <div><span style={{ fontSize: '9px', color: '#34d399', display: 'block' }}>TARGET</span>{plan.takeProfit}</div>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-                        <button onClick={() => openTimeMachineWithPlan(selectedSymbol, plan)} className="btn" style={{ fontSize: '11px', padding: '5px' }}>Time Machine</button>
-                        <button onClick={() => setActiveTab('PAPER')} className="btn btn-primary" style={{ fontSize: '11px', padding: '5px' }}>Paper Ticket →</button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Expandable Technical Indicators (Searchable) */}
-                  <details style={{ marginTop: '6px' }}>
-                    <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--accent-cyan)', padding: '5px 0' }}>
-                      Technical Indicators ({indicatorRows.length})
-                    </summary>
-                    <input
-                      aria-label="Search indicators"
-                      value={indicatorFilter}
-                      onChange={(e) => setIndicatorFilter(e.target.value)}
-                      placeholder="Filter indicator..."
-                      style={{ width: '100%', padding: '4px 7px', fontSize: '11px', marginBottom: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
-                    />
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '11px' }}>
-                      {indicatorRows.map(row => (
-                        <div key={row.key} style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
-                          <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>{row.key}</span>
-                          <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: row.color || 'var(--text-main)' }}>{row.val}</strong>
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-
-                  {/* Expandable Structure, SMC & Reasoning Evidence */}
-                  <details style={{ marginTop: '6px' }}>
-                    <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '5px 0' }}>
-                      Supporting Reasons &amp; SMC Evidence ({sig?.reasons?.length || 0})
-                    </summary>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px', marginTop: '4px' }}>
-                      {orb && orb.orHigh != null && (
-                        <div style={{ padding: '4px 7px', background: 'rgba(245,158,11,0.08)', borderRadius: '4px' }}>
-                          ORB: <strong>{orb.status}</strong> ({orb.orLow.toFixed(prec)}–{orb.orHigh.toFixed(prec)})
-                        </div>
-                      )}
-                      {(sig?.reasons || []).map((r, i) => (
-                        <div key={`rs-${i}`} style={{ padding: '4px 7px', background: 'rgba(16,185,129,0.08)', borderLeft: '2px solid #10b981' }}>
-                          <strong style={{ color: '#34d399', fontSize: '9px' }}>[{r.group}] </strong>{r.text}
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                </div>
-
-                {microstructure?.available && (
-                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)' }}>L2 Depth ({microstructure.source})</span>
-                      <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: microstructure.imbalancePct >= 0 ? '#10b981' : '#ef4444' }}>
-                        Imbal: {microstructure.imbalancePct}%
-                      </span>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
-                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
-                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SPREAD</span>{microstructure.spread}</div>
-                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : (microstructure.spotVolume24h != null ? Math.round(microstructure.spotVolume24h).toLocaleString() : '--')}</div>
-                    </div>
-                  </div>
-                )}
-
-                {Array.isArray(mtfMatrix?.matrix) && mtfMatrix.matrix.length > 0 && (
-                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
-                      <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>MTF Alignment</span>
-                      <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                        {mtfMatrix.consensus || 'MIXED'} ({Math.round((mtfMatrix.matrix.filter(m => m.direction === 'bull' || m.direction === 'bear').length / mtfMatrix.matrix.length) * 100)}% directional)
-                      </span>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                      {mtfMatrix.matrix.slice(0, 5).map((info) => {
-                        const isBull = info.direction === 'bull' || info.trend === 'UPTREND';
-                        const isBear = info.direction === 'bear' || info.trend === 'DOWNTREND';
-                        return (
-                          <div key={info.timeframe} style={{ padding: '4px', background: 'var(--bg-secondary)', borderRadius: '3px', textAlign: 'center' }} title={`${info.timeframe}: ${info.trend} (${info.signalState})`}>
-                            <div style={{ color: 'var(--text-muted)', fontSize: '9px' }}>{info.timeframe}</div>
-                            <div style={{ fontWeight: 700, color: isBull ? '#10b981' : isBear ? '#ef4444' : '#f59e0b' }}>
-                              {info.score ?? '--'}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {liquidityWalls?.available && ((liquidityWalls.bidWalls?.length || 0) > 0 || (liquidityWalls.askWalls?.length || 0) > 0) && (
-                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
-                    <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-amber)', textTransform: 'uppercase', marginBottom: '4px' }}>
-                      Liquidity Walls ({liquidityWalls.source})
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
-                      <div>
-                        <span style={{ color: '#10b981', fontSize: '9px', display: 'block' }}>TOP BID WALL</span>
-                        {liquidityWalls.bidWalls?.[0] ? `${liquidityWalls.bidWalls[0].price} (${Number(liquidityWalls.bidWalls[0].notionalUsd).toLocaleString()})` : '--'}
-                      </div>
-                      <div>
-                        <span style={{ color: '#ef4444', fontSize: '9px', display: 'block' }}>TOP ASK WALL</span>
-                        {liquidityWalls.askWalls?.[0] ? `${liquidityWalls.askWalls[0].price} (${Number(liquidityWalls.askWalls[0].notionalUsd).toLocaleString()})` : '--'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
-          {activeTab === 'SCANNER' && (
-            <ScannerView
-              onSelectSymbol={(sym, tf) => {
-                setSelectedSymbol(sym);
-                if (tf) setSelectedTimeframe(tf);
-                setActiveTab('TERMINAL');
-              }}
-              onOpenTimeMachine={openTimeMachineWithPlan}
-              onSendToPaperDesk={(sym, planObj) => {
-                setSelectedSymbol(sym);
-                setPaperPrefill({ symbol: sym, ...planObj, _nonce: Date.now() });
-                setActiveTab('PAPER');
-              }}
-              onNotice={pushToast}
-            />
-          )}
-
-          {activeTab === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
-          {activeTab === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={lastMessageTs} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
-          {activeTab === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
-          {activeTab === 'JOURNAL' && <JournalView onNotice={pushToast} />}
-          {activeTab === 'MACRO' && <MacroView onNotice={pushToast} />}
-          {activeTab === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
-          {activeTab === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
-          {activeTab === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
-          {activeTab === 'SETTINGS' && (
-            <SettingsView
-              theme={theme}
-              onToggleTheme={toggleTheme}
-              userPrefs={userPrefs}
-              onUpdatePrefs={updateUserPrefs}
-              executionState={executionState}
-              onSetOperatingMode={setOperatingMode}
-              onSwitchEnvironment={async (environment, broker) => {
-                const res = await fetch('/api/execution/environment', {
-                  method: 'POST',
-                  credentials: 'include',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ environment, broker, confirmLiveUnlock: environment === 'LIVE' })
-                });
-                if (res.status === 401) {
-                  window.dispatchEvent(new CustomEvent('sid:auth-required'));
-                  return { message: 'Operator authentication required' };
-                }
-                const json = await res.json();
-                await refreshExecutionState();
-                if (!res.ok) {
-                  pushToast(json.error?.message || 'Environment update blocked', 'error');
-                  return { message: json.error?.message || 'Blocked' };
-                }
-                pushToast(`Execution environment set to ${json.data?.environment}`, 'info');
-                return { message: `Environment: ${json.data?.environment}` };
-              }}
-              onResetDefaults={() => updateUserPrefs({
-                tradingStyle: 'INTRADAY',
-                riskProfile: 'MODERATE',
-                signalPreference: 'BOTH',
-                accentColor: '#06b6d4',
-                density: 'COMFORTABLE',
-                bullColor: '#10b981',
-                bearColor: '#ef4444',
-                showGrid: true,
-                showVolume: true
-              })}
-            />
-          )}
-        </Suspense>
+              {currentRoute.view === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
+              {currentRoute.view === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={null} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
+              {currentRoute.view === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
+              {currentRoute.view === 'JOURNAL' && <JournalView onNotice={pushToast} />}
+              {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
+              {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
+              {currentRoute.view === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
+              {currentRoute.view === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
+              {currentRoute.view === 'HELP' && <HelpCentreView onNavigate={navigate} initialTopicId={helpTopicId} onReplayOnboarding={() => navigate('/onboarding')} />}
+              {currentRoute.view === 'SETTINGS' && (
+                <SettingsView
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                  userPrefs={userPrefs}
+                  onUpdatePrefs={updateUserPrefs}
+                  executionState={executionState}
+                  onSetOperatingMode={setOperatingMode}
+                  onSwitchEnvironment={async (environment, broker) => {
+                    const res = await fetch('/api/execution/environment', {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ environment, broker, confirmLiveAuthorization: environment === 'LIVE' })
+                    });
+                    if (res.status === 401) {
+                      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+                      return { message: 'Operator authentication required' };
+                    }
+                    const json = await res.json();
+                    await refreshExecutionState();
+                    if (!res.ok) {
+                      pushToast(json.error?.message || 'Environment update blocked', 'error');
+                      return { message: json.error?.message || 'Blocked' };
+                    }
+                    pushToast(`Execution environment set to ${json.data?.environment}`, 'info');
+                    return { message: `Environment: ${json.data?.environment}` };
+                  }}
+                  onResetDefaults={() => updateUserPrefs({
+                    preferredMarket: 'ALL',
+                    experienceLevel: 'INTERMEDIATE',
+                    tradingStyle: 'INTRADAY',
+                    chartLayout: 'ADVANCED',
+                    riskProfile: 'MODERATE',
+                    signalPreference: 'BOTH',
+                    accentColor: '#20C9A6',
+                    density: 'COMFORTABLE',
+                    bullColor: '#20C997',
+                    bearColor: '#F06464',
+                    showGrid: true,
+                    showVolume: true
+                  })}
+                />
+              )}
+            </Suspense>
+          </div>
+        </main>
       </div>
 
-      {/* Global Ctrl+K Search Modal with Favorites & Recents */}
-      {searchOpen && (
-        <div className="modal-backdrop" onClick={() => setSearchOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '480px' }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Instrument Selector &amp; Search</h3>
-              <button onClick={() => setSearchOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
-            </div>
-            {(userPrefs.favoriteSymbols?.length > 0) && (
-              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                {userPrefs.favoriteSymbols.map(f => (
-                  <button key={f} onClick={() => { setSelectedSymbol(f); setSearchOpen(false); }} className="btn" style={{ fontSize: '10px', padding: '2px 7px' }}>★ {f}</button>
-                ))}
-              </div>
-            )}
-            <input
-              autoFocus
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value.toUpperCase())}
-              onKeyDown={async (e) => {
-                if (e.key === 'Enter' && searchQuery.trim()) {
-                  const target = searchQuery.trim();
-                  if (!watchlist.some(w => w.symbol === target)) await addSymbol(target);
-                  setSelectedSymbol(target);
-                  setSearchQuery('');
-                  setSearchOpen(false);
-                }
-              }}
-              placeholder="Search BTCUSDT, XAUUSD, XAGUSD, EURUSD, SOLUSDT + Enter"
-              style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', marginBottom: '10px', fontSize: '12px' }}
-            />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', maxHeight: '240px', overflowY: 'auto' }}>
-              {watchlist.filter(w => !searchQuery || w.symbol.includes(searchQuery) || (w.name || '').toUpperCase().includes(searchQuery)).map(w => (
-                <button
-                  key={w.symbol}
-                  onClick={() => {
-                    setSelectedSymbol(w.symbol);
-                    setActiveTab('TERMINAL');
-                    setSearchQuery('');
-                    setSearchOpen(false);
-                  }}
-                  style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', cursor: 'pointer', textAlign: 'left', fontSize: '12px' }}
-                >
-                  <span><strong>{w.symbol}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>({w.assetClass})</span></span>
-                  <span style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Mobile Bottom Navigation */}
+      <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
+        {[
+          { path: '/dashboard', label: 'Home', icon: '◈' },
+          { path: '/workspace', label: 'Workspace', icon: '▦' },
+          { path: '/ai', label: 'AI Intel', icon: '✦' },
+          { path: '/paper', label: 'Risk/Desk', icon: '⚖' },
+          { path: '/help', label: 'Guide', icon: '?' }
+        ].map((b) => (
+          <button
+            key={b.path}
+            type="button"
+            onClick={() => navigate(b.path)}
+            className={`mobile-bottom-btn ${pathname === b.path ? 'active' : ''}`}
+          >
+            <span style={{ fontSize: '14px' }}>{b.icon}</span>
+            <span>{b.label}</span>
+          </button>
+        ))}
+      </nav>
 
-      {/* Operator Login Modal (HttpOnly Cookie Auth) */}
+      {/* Global Ctrl+K Command Centre Modal */}
+      <CommandPalette
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        query={searchQuery}
+        onQueryChange={setSearchQuery}
+        watchlist={watchlist}
+        favoriteSymbols={userPrefs.favoriteSymbols || []}
+        onSelectSymbol={setSelectedSymbol}
+        onAddSymbol={addSymbol}
+        onNavigate={navigate}
+      />
+
+      {/* Operator Session / Account Unlock Modal on 401 */}
       {authModalOpen && (
         <div className="modal-backdrop" onClick={() => setAuthModalOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '400px' }} onClick={e => e.stopPropagation()}>
+          <div className="modal-panel" style={{ maxWidth: '410px' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Operator Session Unlock</h3>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Authentication Required</h3>
               <button onClick={() => setAuthModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
             </div>
             <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>
-              Enter your operator token (`API_AUTH_TOKEN`). Stored securely in an `HttpOnly` session cookie.
+              Enter your operator API token or sign in with your SID ALGO account.
             </p>
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
                 setAuthError('');
                 try {
+                  setExplicitSignedOut(false);
                   await loginOperator(tokenInput);
                   setTokenInput('');
                   setAuthModalOpen(false);
@@ -14785,13 +15703,42 @@ export function App() {
                 type="password"
                 autoFocus
                 value={tokenInput}
-                onChange={e => setTokenInput(e.target.value)}
+                onChange={(e) => setTokenInput(e.target.value)}
                 placeholder="Operator API token..."
                 style={{ padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', fontSize: '12px' }}
               />
-              {authError && <div style={{ color: '#f87171', fontSize: '12px' }}>{authError}</div>}
-              <button type="submit" className="btn btn-primary" style={{ padding: '9px' }}>Unlock Operator Session</button>
+              {authError && <div style={{ color: 'var(--accent-red)', fontSize: '12px' }}>{authError}</div>}
+              <button type="submit" className="btn btn-primary" style={{ padding: '9px' }}>Unlock with Operator Token</button>
+              <button type="button" onClick={() => { setAuthModalOpen(false); setIntendedPath(pathname); navigate('/login'); }} className="btn" style={{ padding: '8px' }}>Sign In with Email Account →</button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Logout Confirmation Modal */}
+      {logoutConfirmOpen && (
+        <div className="modal-backdrop" onClick={() => setLogoutConfirmOpen(false)}>
+          <div className="modal-panel" style={{ maxWidth: '380px' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: '15px', fontWeight: 700, marginBottom: '8px' }}>Confirm Sign Out</h3>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '14px' }}>
+              Your workspace preferences and journal remain saved cleanly. Sign out of this session?
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <button type="button" onClick={() => setLogoutConfirmOpen(false)} className="btn">Cancel</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setLogoutConfirmOpen(false);
+                  try { localStorage.setItem('sid_explicit_logout', '1'); } catch {}
+                  setExplicitSignedOut(true);
+                  await logoutOperator();
+                  navigate('/login', { replace: true });
+                }}
+                className="btn btn-primary"
+              >
+                Sign Out
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -14799,33 +15746,16 @@ export function App() {
       {/* Cross-Device Standalone App Install Guide Modal */}
       {installModalOpen && (
         <div className="modal-backdrop" onClick={() => setInstallModalOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '500px' }} onClick={e => e.stopPropagation()}>
+          <div className="modal-panel" style={{ maxWidth: '500px' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Download &amp; Install Sid Algo Terminal</h3>
+              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Install SID ALGO Standalone App</h3>
               <button onClick={() => setInstallModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Close</button>
             </div>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px' }}>
-              Sid Algo Terminal is an installable standalone Progressive Web App (PWA) supporting native desktop windows and mobile home screens with offline app shell caching.
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                <strong>Windows / macOS / Linux (Chrome or Edge)</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
-                  Click the <strong>Install icon</strong> in the browser address bar or Browser Menu → <em>Apps / Cast, save, and share → Install Sid Algo Terminal</em>.
-                </div>
-              </div>
-              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                <strong>Android (Chrome / Samsung Internet)</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
-                  Tap <strong>Menu (⋮) → Install app / Add to Home screen</strong> for a full-screen native launcher icon.
-                </div>
-              </div>
-              <div style={{ padding: '10px', background: 'var(--bg-card)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                <strong>iPhone / iPad (Safari)</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '3px' }}>
-                  Tap the <strong>Share button (↑)</strong> at the bottom/top toolbar, then select <strong>Add to Home Screen</strong>.
-                </div>
-              </div>
+            <img src="/guides/guide-pwa-install.svg" alt="SID ALGO Installation Guide" style={{ width: '100%', height: 'auto', borderRadius: '6px', marginBottom: '10px' }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: 'var(--accent-silver)' }}>
+              <div><strong>Desktop (Chrome / Edge):</strong> Click the Install icon in the browser address bar or Browser Menu → Install SID ALGO.</div>
+              <div><strong>Android (Chrome):</strong> Tap Menu (⋮) → Install app / Add to Home screen.</div>
+              <div><strong>iPhone / iPad (Safari):</strong> Tap Share (↑) → Add to Home Screen.</div>
             </div>
           </div>
         </div>
@@ -14834,10 +15764,10 @@ export function App() {
       {/* Toast Stack */}
       {toasts.length > 0 && (
         <div className="toast-stack" role="status" aria-live="polite">
-          {toasts.map(t => (
-            <div key={t.id} className="toast" style={{ borderColor: t.type === 'error' ? '#ef4444' : t.type === 'success' ? '#10b981' : 'var(--accent-cyan)' }}>
+          {toasts.map((t) => (
+            <div key={t.id} className="toast" style={{ borderColor: t.type === 'error' ? 'var(--accent-red)' : t.type === 'success' ? 'var(--accent-green)' : 'var(--accent-cyan)' }}>
               <span>{t.text}</span>
-              <button onClick={() => dismissToast(t.id)} aria-label="Dismiss notification" style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '14px' }}>×</button>
+              <button onClick={() => dismissToast(t.id)} aria-label="Dismiss notification" style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '14px' }}>×</button>
             </div>
           ))}
         </div>
@@ -15409,6 +16339,354 @@ export function AlertsLedgerView({ onNotice }) {
               </div>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Auth/AuthViews.jsx`
+```jsx
+import React, { useState } from 'react';
+
+function AuthBrandHeader({ title, subtitle, onNavigate }) {
+  return (
+    <div style={{ textAlign: 'center', marginBottom: '6px' }}>
+      <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+        <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '56px', width: 'auto', objectFit: 'contain' }} />
+      </button>
+      <h1 style={{ fontSize: '20px', fontWeight: 800, marginTop: '10px' }}>{title}</h1>
+      <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{subtitle}</p>
+    </div>
+  );
+}
+
+export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPath, authState }) {
+  const [mode, setMode] = useState('ACCOUNT'); // ACCOUNT | OPERATOR
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [opToken, setOpToken] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      if (mode === 'OPERATOR') {
+        await onLoginOperator(opToken);
+        onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
+      } else {
+        if (!email.trim() || !password) throw new Error('Enter both email and password.');
+        const user = await onLoginUser({ email, password });
+        if (user && !user.onboardingComplete) {
+          onNavigate('/onboarding', { replace: true });
+        } else {
+          onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
+        }
+      }
+    } catch (err) {
+      setError(err.message || 'Sign in failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="auth-card">
+        <AuthBrandHeader
+          title="Sign In to SID ALGO"
+          subtitle="Access your Quantitative Intelligence workstation"
+          onNavigate={onNavigate}
+        />
+
+        {authState?.authRequired && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', background: 'var(--bg-secondary)', padding: '4px', borderRadius: '6px' }}>
+            <button type="button" onClick={() => { setMode('ACCOUNT'); setError(''); }} className={mode === 'ACCOUNT' ? 'btn btn-primary' : 'btn'} style={{ border: 'none' }}>Account Login</button>
+            <button type="button" onClick={() => { setMode('OPERATOR'); setError(''); }} className={mode === 'OPERATOR' ? 'btn btn-primary' : 'btn'} style={{ border: 'none' }}>Operator Token</button>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {mode === 'ACCOUNT' ? (
+            <>
+              <div>
+                <label htmlFor="auth-email" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>EMAIL ADDRESS</label>
+                <input id="auth-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="trader@domain.com" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+              </div>
+              <div>
+                <label htmlFor="auth-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD</label>
+                <input id="auth-pass" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+              </div>
+            </>
+          ) : (
+            <div>
+              <label htmlFor="auth-op-token" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>OPERATOR API_AUTH_TOKEN</label>
+              <input id="auth-op-token" type="password" required value={opToken} onChange={(e) => setOpToken(e.target.value)} placeholder="Paste instance operator token..." style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+            </div>
+          )}
+
+          {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
+
+          <button type="submit" disabled={submitting} className="btn btn-primary" style={{ padding: '10px', fontSize: '13px' }}>
+            {submitting ? 'Authenticating...' : (mode === 'OPERATOR' ? 'Unlock Operator Session' : 'Sign In')}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+          <button type="button" onClick={() => onNavigate('/forgot-password')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>Forgot password?</button>
+          <button type="button" onClick={() => onNavigate('/register')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>Create account →</button>
+        </div>
+        <button type="button" onClick={() => onNavigate('/')} className="btn" style={{ width: '100%', fontSize: '12px' }}>← Back to Home</button>
+      </div>
+    </div>
+  );
+}
+
+export function RegisterView({ onRegisterUser, onNavigate }) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setError('');
+    if (name.trim().length < 2) return setError('Display name must be at least 2 characters.');
+    if (password.length < 8) return setError('Password must be at least 8 characters long.');
+    if (password !== confirmPass) return setError('Passwords do not match.');
+
+    setSubmitting(true);
+    try {
+      const data = await onRegisterUser({ name: name.trim(), email: email.trim(), password });
+      try {
+        sessionStorage.setItem('sid_pending_verification', JSON.stringify(data.verification || {}));
+      } catch {}
+      onNavigate('/verify-email', { replace: true });
+    } catch (err) {
+      setError(err.message || 'Registration failed');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="auth-card">
+        <AuthBrandHeader
+          title="Create Your SID ALGO Account"
+          subtitle="Your preferences, strategies, and paper journal persist cleanly across sessions"
+          onNavigate={onNavigate}
+        />
+
+        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
+          <div>
+            <label htmlFor="reg-name" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>FULL NAME / HANDLE</label>
+            <input id="reg-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Alex Mercer" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+          </div>
+          <div>
+            <label htmlFor="reg-email" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>EMAIL ADDRESS</label>
+            <input id="reg-email" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="trader@domain.com" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+          </div>
+          <div>
+            <label htmlFor="reg-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD (MIN 8 CHARS)</label>
+            <input id="reg-pass" type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+          </div>
+          <div>
+            <label htmlFor="reg-confirm" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>CONFIRM PASSWORD</label>
+            <input id="reg-confirm" type="password" required autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+          </div>
+
+          {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
+
+          <button type="submit" disabled={submitting} className="btn btn-primary" style={{ padding: '10px', fontSize: '13px' }}>
+            {submitting ? 'Creating Account...' : 'Create Account'}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
+          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>← Back</button>
+          <button type="button" onClick={() => onNavigate('/login')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>Already have an account? Login</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VerifyEmailView({ user, onVerifyEmail, onResendVerification, onNavigate }) {
+  const [pendingInfo, setPendingInfo] = useState(() => {
+    try { return JSON.parse(sessionStorage.getItem('sid_pending_verification') || '{}'); } catch { return {}; }
+  });
+  const [code, setCode] = useState(pendingInfo?.localVerificationCode || '');
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    setErr('');
+    setBusy(true);
+    try {
+      await onVerifyEmail(code);
+      try { sessionStorage.removeItem('sid_pending_verification'); } catch {}
+      onNavigate('/onboarding', { replace: true });
+    } catch (e2) {
+      setErr(e2.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setErr('');
+    try {
+      const info = await onResendVerification();
+      setPendingInfo(info);
+      if (info.localVerificationCode) setCode(info.localVerificationCode);
+      setMsg(info.notice || 'Verification code updated.');
+    } catch (e2) {
+      setErr(e2.message);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="auth-card">
+        <AuthBrandHeader
+          title="Verify Your Email"
+          subtitle={user?.email ? `Confirm address: ${user.email}` : 'Confirm your email address'}
+          onNavigate={onNavigate}
+        />
+
+        {pendingInfo?.notice && (
+          <div style={{ padding: '10px', background: 'rgba(32, 201, 166, 0.08)', border: '1px solid rgba(32, 201, 166, 0.3)', borderRadius: '6px', fontSize: '12px', color: 'var(--accent-silver)' }}>
+            {pendingInfo.notice}
+            {pendingInfo.localVerificationCode && (
+              <div style={{ marginTop: '6px', fontFamily: 'var(--font-mono)', color: 'var(--accent-gold)', fontWeight: 700 }}>
+                Code: {pendingInfo.localVerificationCode}
+              </div>
+            )}
+          </div>
+        )}
+
+        <form onSubmit={handleVerify} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <label htmlFor="ver-code" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>6-CHARACTER VERIFICATION CODE</label>
+          <input id="ver-code" required value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="AB12CD" style={{ width: '100%', padding: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontFamily: 'var(--font-mono)', letterSpacing: '2px', textAlign: 'center', fontSize: '15px' }} />
+          {err && <div style={{ color: 'var(--accent-red)', fontSize: '12px' }}>{err}</div>}
+          {msg && <div style={{ color: 'var(--accent-cyan)', fontSize: '12px' }}>{msg}</div>}
+          <button type="submit" disabled={busy} className="btn btn-primary" style={{ padding: '10px' }}>
+            {busy ? 'Verifying...' : 'Confirm Email & Continue'}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+          <button type="button" onClick={handleResend} className="btn" style={{ fontSize: '11px' }}>Resend Code</button>
+          <button type="button" onClick={() => onNavigate('/onboarding')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '12px' }}>Verify later →</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ForgotPasswordView({ onForgotPassword, onResetPassword, onNavigate }) {
+  const [step, setStep] = useState(1);
+  const [email, setEmail] = useState('');
+  const [token, setToken] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const handleRequest = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const res = await onForgotPassword(email);
+      setNotice(res.notice || 'Recovery details prepared.');
+      if (res.devResetToken) setToken(res.devResetToken);
+      setStep(2);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReset = async (e) => {
+    e.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      await onResetPassword({ email, token, newPassword });
+      onNavigate('/dashboard', { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="auth-card">
+        <AuthBrandHeader
+          title="Password Recovery"
+          subtitle={step === 1 ? 'Enter your account email to initiate recovery' : 'Enter recovery token & choose a new password'}
+          onNavigate={onNavigate}
+        />
+
+        {notice && <div style={{ padding: '9px', background: 'rgba(214, 180, 106, 0.1)', border: '1px solid rgba(214, 180, 106, 0.3)', borderRadius: '5px', fontSize: '12px', color: 'var(--accent-silver)' }}>{notice}</div>}
+        {error && <div style={{ padding: '8px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
+
+        {step === 1 ? (
+          <form onSubmit={handleRequest} style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
+            <label htmlFor="fp-email" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>ACCOUNT EMAIL</label>
+            <input id="fp-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="trader@domain.com" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px' }} />
+            <button type="submit" disabled={busy} className="btn btn-primary" style={{ padding: '10px' }}>Request Reset Token</button>
+          </form>
+        ) : (
+          <form onSubmit={handleReset} style={{ display: 'flex', flexDirection: 'column', gap: '11px' }}>
+            <div>
+              <label htmlFor="rp-token" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>RECOVERY TOKEN</label>
+              <input id="rp-token" required value={token} onChange={(e) => setToken(e.target.value)} placeholder="Paste recovery token..." style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontFamily: 'var(--font-mono)' }} />
+            </div>
+            <div>
+              <label htmlFor="rp-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>NEW PASSWORD (MIN 8 CHARS)</label>
+              <input id="rp-pass" type="password" required value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px' }} />
+            </div>
+            <button type="submit" disabled={busy} className="btn btn-primary" style={{ padding: '10px' }}>Reset Password &amp; Sign In</button>
+          </form>
+        )}
+
+        <button type="button" onClick={() => onNavigate('/login')} className="btn" style={{ fontSize: '12px' }}>← Back to Login</button>
+      </div>
+    </div>
+  );
+}
+
+export function UnauthorizedView({ intendedPath, onNavigate, onExplorePlatform }) {
+  return (
+    <div className="auth-shell">
+      <div className="auth-card" style={{ textAlign: 'center' }}>
+        <AuthBrandHeader
+          title="Authentication Required"
+          subtitle={`Sign in or unlock an operator session to access ${intendedPath || 'this workspace'}.`}
+          onNavigate={onNavigate}
+        />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <button type="button" onClick={() => onNavigate('/login')} className="btn btn-primary" style={{ padding: '10px' }}>Sign In</button>
+          <button type="button" onClick={() => onNavigate('/register')} className="btn" style={{ padding: '10px' }}>Create Free Account</button>
+          <button type="button" onClick={onExplorePlatform} className="btn btn-gold" style={{ padding: '10px' }}>Explore Read-Only Terminal</button>
+          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '12px', marginTop: '4px' }}>← Return to Home Page</button>
         </div>
       </div>
     </div>
@@ -16221,6 +17499,322 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 }
 ```
 
+## File: `frontend/src/components/Help/HelpCentreView.jsx`
+```jsx
+import React, { useState, useEffect } from 'react';
+
+const JOURNEY_STEPS = [
+  '1. Select Market',
+  '2. Select Instrument',
+  '3. Select Timeframe',
+  '4. View Live Chart',
+  '5. Run Analysis',
+  '6. Review AI Findings',
+  '7. Check Technicals',
+  '8. Inspect Structure',
+  '9. Evaluate Setup',
+  '10. Calculate Size',
+  '11. Check Risk/Reward',
+  '12. Backtest / Replay',
+  '13. Execution Settings',
+  '14. Confirm Action',
+  '15. Monitor Trades',
+  '16. Journal Results'
+];
+
+export function HelpCentreView({ onNavigate, initialTopicId = null, onReplayOnboarding }) {
+  const [topics, setTopics] = useState([]);
+  const [glossary, setGlossary] = useState([]);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeTopicId, setActiveTopicId] = useState(initialTopicId || 'navigation-command');
+  const [question, setQuestion] = useState('');
+  const [qaResult, setQaResult] = useState(null);
+  const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/help/overview')
+      .then((r) => r.json())
+      .then((j) => {
+        if (j.data?.topics) setTopics(j.data.topics);
+        if (j.data?.glossary) setGlossary(j.data.glossary);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (initialTopicId) setActiveTopicId(initialTopicId);
+  }, [initialTopicId]);
+
+  const submitQuestion = async (qText) => {
+    const clean = String(qText ?? question).trim();
+    if (!clean) return;
+    setQuestion(clean);
+    setAsking(true);
+    try {
+      const res = await fetch('/api/help/ask', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: clean })
+      });
+      const json = await res.json();
+      if (json.data) {
+        setQaResult(json.data);
+        if (json.data.topicId && topics.some((t) => t.id === json.data.topicId)) {
+          setActiveTopicId(json.data.topicId);
+        }
+      }
+    } catch {
+      setQaResult({
+        found: false,
+        answer: 'Unable to reach Help service right now. Browse the visual guides below.'
+      });
+    } finally {
+      setAsking(false);
+    }
+  };
+
+  const filteredTopics = topics.filter((t) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.title.toLowerCase().includes(q) ||
+      t.summary.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q) ||
+      (t.keywords || []).some((k) => k.includes(q))
+    );
+  });
+
+  const activeTopic = topics.find((t) => t.id === activeTopicId) || filteredTopics[0] || topics[0];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 20px', overflowY: 'auto', height: '100%' }}>
+      {/* Top Ask-a-Question Visual Help Assistant */}
+      <div className="card" style={{ borderColor: 'var(--accent-gold)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
+              SID ALGO Interactive Visual Help Assistant
+            </div>
+            <h2 style={{ fontSize: '16px', fontWeight: 800, marginTop: '2px' }}>
+              Ask Any Question About Using SID ALGO
+            </h2>
+          </div>
+          {onReplayOnboarding && (
+            <button type="button" onClick={onReplayOnboarding} className="btn btn-gold" style={{ fontSize: '11px' }}>
+              ↻ Replay Guided Onboarding Tour
+            </button>
+          )}
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submitQuestion(question);
+          }}
+          style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}
+        >
+          <input
+            aria-label="Ask a question about SID ALGO"
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder="Ask e.g.: How do I resize workspace panels? What is a Liquidity Sweep? How does Risk Firewall work? How to install PWA?"
+            style={{ flex: '1 1 280px', padding: '9px 12px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }}
+          />
+          <button type="submit" disabled={asking} className="btn btn-primary" style={{ padding: '9px 16px' }}>
+            {asking ? 'Searching Guide...' : 'Get Visual Answer'}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '11px' }}>
+          {[
+            'How do I resize panels in Trading Workspace?',
+            'How does the 13-Gate Risk Firewall work?',
+            'What is BOS, CHoCH, and FVG?',
+            'Why does it show STALE or CLOSED?',
+            'How do I install on Android or iPhone?'
+          ].map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => submitQuestion(preset)}
+              className="btn"
+              style={{ fontSize: '10px', padding: '3px 8px', color: 'var(--accent-silver)' }}
+            >
+              {preset}
+            </button>
+          ))}
+        </div>
+
+        {/* Visual Q&A Response */}
+        {qaResult && (
+          <div
+            style={{
+              padding: '14px',
+              background: 'var(--bg-secondary)',
+              borderRadius: '6px',
+              borderLeft: `4px solid ${qaResult.found ? 'var(--accent-cyan)' : 'var(--accent-red)'}`,
+              display: 'grid',
+              gridTemplateColumns: qaResult.imageUrl ? 'minmax(260px, 1.15fr) minmax(240px, 1fr)' : '1fr',
+              gap: '16px',
+              alignItems: 'start'
+            }}
+          >
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ fontSize: '14px', fontWeight: 800, color: qaResult.found ? 'var(--accent-cyan)' : 'var(--accent-red)' }}>
+                {qaResult.found ? qaResult.title : 'Answer Not Available in Guide'}
+              </div>
+              <p style={{ fontSize: '13px', lineHeight: 1.55, color: 'var(--text-main)' }}>
+                {qaResult.answer}
+              </p>
+              {qaResult.note && (
+                <p style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{qaResult.note}</p>
+              )}
+              {Array.isArray(qaResult.steps) && qaResult.steps.length > 0 && (
+                <ol style={{ paddingLeft: '18px', fontSize: '12px', lineHeight: 1.6, color: 'var(--accent-silver)' }}>
+                  {qaResult.steps.map((s, idx) => (
+                    <li key={idx}>{s}</li>
+                  ))}
+                </ol>
+              )}
+              {qaResult.limitations && (
+                <div style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>
+                  <strong>Note / Limitation:</strong> {qaResult.limitations}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                {qaResult.targetRoute && (
+                  <button type="button" onClick={() => onNavigate(qaResult.targetRoute)} className="btn btn-primary" style={{ fontSize: '11px' }}>
+                    Open Related Workspace →
+                  </button>
+                )}
+                {!qaResult.found && Array.isArray(qaResult.suggestions) && qaResult.suggestions.map((sg) => (
+                  <button key={sg.id} type="button" onClick={() => setActiveTopicId(sg.id)} className="btn" style={{ fontSize: '11px' }}>
+                    View: {sg.title}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {qaResult.imageUrl && (
+              <div style={{ background: '#101316', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '8px' }}>
+                <img src={qaResult.imageUrl} alt={qaResult.imageAlt || qaResult.title} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '4px' }} />
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* End-to-End 16-Step Trading Journey Map */}
+      <div className="card">
+        <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase', marginBottom: '8px' }}>
+          Complete Guided Trading Workflow (Analysis Signals ≠ Automatic Execution)
+        </div>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {JOURNEY_STEPS.map((st) => (
+            <span key={st} style={{ padding: '4px 8px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px', color: 'var(--accent-silver)' }}>
+              {st}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Visual Guides Library */}
+      <div className="responsive-2col" style={{ alignItems: 'start' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+              Visual User Guide Topics ({filteredTopics.length})
+            </h3>
+            <input
+              aria-label="Filter user guide topics"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter topics..."
+              style={{ width: '150px', padding: '4px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}
+            />
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            {filteredTopics.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTopicId(t.id)}
+                style={{
+                  textAlign: 'left',
+                  padding: '10px 12px',
+                  borderRadius: '5px',
+                  border: `1px solid ${activeTopic?.id === t.id ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                  background: activeTopic?.id === t.id ? 'rgba(32, 201, 166, 0.08)' : 'var(--bg-secondary)',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700 }}>{t.category}</div>
+                <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text-main)', marginTop: '2px' }}>{t.title}</div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{t.summary}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeTopic && (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <h3 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--accent-cyan)' }}>{activeTopic.title}</h3>
+              <button type="button" onClick={() => onNavigate(activeTopic.targetRoute)} className="btn btn-primary" style={{ fontSize: '11px' }}>
+                Go to Feature →
+              </button>
+            </div>
+            <div style={{ background: '#101316', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '8px' }}>
+              <img src={activeTopic.imageUrl} alt={activeTopic.imageAlt} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '4px' }} />
+            </div>
+            <div style={{ fontSize: '12px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>
+              <strong>What it does:</strong> {activeTopic.whatItDoes}
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '11px' }}>
+              <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+                <strong style={{ color: 'var(--accent-cyan)', display: 'block', marginBottom: '2px' }}>Inputs Required</strong>
+                {activeTopic.inputsRequired}
+              </div>
+              <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+                <strong style={{ color: 'var(--accent-green)', display: 'block', marginBottom: '2px' }}>Expected Output</strong>
+                {activeTopic.expectedOutput}
+              </div>
+            </div>
+            <ol style={{ paddingLeft: '18px', fontSize: '12px', lineHeight: 1.65, color: 'var(--text-main)' }}>
+              {activeTopic.steps.map((st, idx) => <li key={idx}>{st}</li>)}
+            </ol>
+            <div style={{ fontSize: '11px', color: 'var(--accent-gold)', background: 'rgba(214, 180, 106, 0.08)', padding: '8px 10px', borderRadius: '5px' }}>
+              <strong>Limitations &amp; Safety:</strong> {activeTopic.limitations}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Trading & Quantitative Glossary */}
+      <div className="card">
+        <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)', marginBottom: '10px' }}>
+          Trading &amp; Quantitative Glossary ({glossary.length} Terms)
+        </h3>
+        <div className="responsive-3col">
+          {glossary.map((g) => (
+            <div key={g.term} style={{ padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '12px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ color: 'var(--accent-cyan)' }}>{g.term}</strong>
+                <button type="button" onClick={() => submitQuestion(`What is ${g.term}?`)} style={{ background: 'none', border: 'none', color: 'var(--accent-gold)', fontSize: '10px', cursor: 'pointer' }}>
+                  Visual Guide →
+                </button>
+              </div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 600 }}>{g.fullName}</div>
+              <p style={{ fontSize: '11px', color: 'var(--accent-silver)', marginTop: '4px', lineHeight: 1.45 }}>{g.summary}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/components/Journal/JournalView.jsx`
 ```jsx
 import React, { useState, useEffect } from 'react';
@@ -16751,6 +18345,233 @@ export function JournalView({ onNotice }) {
 }
 ```
 
+## File: `frontend/src/components/Landing/LandingPage.jsx`
+```jsx
+import React, { useState } from 'react';
+
+const FAQS = [
+  {
+    q: 'Does SID ALGO execute real-money trades automatically?',
+    a: 'No. SID ALGO defaults to ANALYSIS ONLY / PAPER simulation with live external broker execution locked. Automated paper execution and external live routing require explicit operator authorization and server-side broker credentials.'
+  },
+  {
+    q: 'How does SID ALGO ensure live market prices are authentic?',
+    a: 'Every symbol tracks source, quote timestamp, gap continuity, outlier filters, and market session state (`LIVE`, `DELAYED`, `STALE`, `CLOSED`, or `OFFLINE`). Closed or stale feeds automatically block automated execution rather than fabricating prices.'
+  },
+  {
+    q: 'Can I install SID ALGO on Windows, macOS, Android, or iPhone?',
+    a: 'Yes. SID ALGO is engineered as a standalone Progressive Web App (PWA) with an offline shell, adaptive desktop/tablet/mobile layouts, and safe update prompts.'
+  },
+  {
+    q: 'How is AI analysis kept transparent and verifiable?',
+    a: 'Every analysis output reports exact supporting evidence, opposing contradictions, missing factors, invalidation rules, and data timestamps/sources, allowing NO_TRADE conclusions whenever structure or data quality is insufficient.'
+  }
+];
+
+export function LandingPage({
+  theme,
+  onToggleTheme,
+  authenticated,
+  user,
+  onNavigate,
+  onExplorePlatform,
+  onInstallApp,
+  canInstallPwa
+}) {
+  const [openFaq, setOpenFaq] = useState(0);
+
+  return (
+    <div className="landing-shell">
+      {/* Top Navigation */}
+      <header style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(16, 19, 22, 0.9)', backdropFilter: 'blur(10px)', position: 'sticky', top: 0, zIndex: 40 }}>
+        <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '64px', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '38px', width: 'auto', objectFit: 'contain' }} />
+          </div>
+
+          <nav aria-label="Landing sections" className="nav-scroll-desktop" style={{ display: 'flex', gap: '20px', fontSize: '13px', color: 'var(--accent-silver)' }}>
+            <a href="#capabilities" style={{ color: 'inherit', textDecoration: 'none' }}>Capabilities</a>
+            <a href="#architecture" style={{ color: 'inherit', textDecoration: 'none' }}>Data &amp; Risk</a>
+            <a href="#security" style={{ color: 'inherit', textDecoration: 'none' }}>Security</a>
+            <button type="button" onClick={() => onNavigate('/help')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '13px' }}>Help Guide</button>
+          </nav>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button type="button" onClick={onToggleTheme} className="btn" style={{ padding: '6px 10px', fontSize: '11px' }}>
+              {theme === 'dark' ? 'Light' : 'Dark'}
+            </button>
+            {canInstallPwa && (
+              <button type="button" onClick={onInstallApp} className="btn btn-gold" style={{ fontSize: '11px' }}>
+                Install App
+              </button>
+            )}
+            {authenticated && user ? (
+              <button type="button" onClick={() => onNavigate('/dashboard')} className="btn btn-primary">
+                Open Control Centre →
+              </button>
+            ) : (
+              <>
+                <button type="button" onClick={() => onNavigate('/login')} className="btn">Login</button>
+                <button type="button" onClick={() => onNavigate('/register')} className="btn btn-primary">Get Started</button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Hero Section */}
+      <section className="landing-container" style={{ paddingTop: '56px', paddingBottom: '52px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: '36px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', alignSelf: 'flex-start', padding: '5px 11px', borderRadius: '4px', background: 'rgba(214, 180, 106, 0.1)', border: '1px solid rgba(214, 180, 106, 0.3)', color: 'var(--accent-gold)', fontSize: '11px', fontWeight: 700, letterSpacing: '1px', textTransform: 'uppercase' }}>
+            SID ALGO · Quantitative Intelligence
+          </div>
+          <h1 style={{ fontSize: 'clamp(30px, 4.5vw, 48px)', lineHeight: 1.1, fontWeight: 800, letterSpacing: '-0.02em' }}>
+            Trade with Intelligence.{' '}
+            <span style={{ color: 'var(--accent-cyan)' }}>Execute with Precision.</span>
+          </h1>
+          <p style={{ fontSize: '16px', lineHeight: 1.6, color: 'var(--accent-silver)', maxWidth: '580px' }}>
+            A unified quantitative workstation combining real-time multi-asset market streams, Smart Money &amp; technical structure analysis, point-in-time backtesting, and a 13-gate Risk Firewall—with zero fabricated market prices.
+          </p>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', paddingTop: '6px' }}>
+            <button type="button" onClick={() => onNavigate(authenticated && user ? '/dashboard' : '/register')} className="btn btn-primary" style={{ padding: '11px 20px', fontSize: '13px' }}>
+              {authenticated && user ? 'Enter Workstation' : 'Get Started Free'}
+            </button>
+            <button type="button" onClick={() => onNavigate('/login')} className="btn" style={{ padding: '11px 18px', fontSize: '13px' }}>
+              Sign In
+            </button>
+            <button type="button" onClick={onExplorePlatform} className="btn btn-gold" style={{ padding: '11px 18px', fontSize: '13px' }}>
+              Explore Live Platform
+            </button>
+          </div>
+          <div style={{ display: 'flex', gap: '20px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid var(--border-color)', fontSize: '12px', color: 'var(--text-muted)' }}>
+            <span>• Real-Time Crypto, FX, Metals &amp; Equities</span>
+            <span>• Explicit NO_TRADE Restraint</span>
+            <span>• Paper Sandbox Default</span>
+          </div>
+        </div>
+
+        {/* Institutional Brand & Architecture Card */}
+        <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'linear-gradient(160deg, var(--bg-card), var(--bg-secondary))' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
+            <img src="/logo-sid-algo.webp" alt="SID ALGO Emblem" style={{ height: '62px', width: 'auto', objectFit: 'contain' }} />
+            <span className="badge badge-live">LIVE ARCHITECTURE</span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>
+            <div style={{ padding: '12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700 }}>MARKET DECISION ENGINE</div>
+              <div style={{ marginTop: '4px', color: 'var(--text-main)', fontWeight: 600 }}>BOS · CHoCH · OB · FVG · MTF</div>
+              <div style={{ marginTop: '3px', fontSize: '11px', color: 'var(--text-muted)' }}>Transparent supporting vs contradicting factors.</div>
+            </div>
+            <div style={{ padding: '12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--accent-cyan)', fontWeight: 700 }}>RISK FIREWALL</div>
+              <div style={{ marginTop: '4px', color: 'var(--text-main)', fontWeight: 600 }}>13-Gate Pre-Trade Control</div>
+              <div style={{ marginTop: '3px', fontSize: '11px', color: 'var(--text-muted)' }}>Enforces SL, R:R floor, FX sizing &amp; Kill Switch.</div>
+            </div>
+            <div style={{ padding: '12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--accent-silver)', fontWeight: 700 }}>BACKTEST &amp; REPLAY</div>
+              <div style={{ marginTop: '4px', color: 'var(--text-main)', fontWeight: 600 }}>Zero Lookahead PIT</div>
+              <div style={{ marginTop: '3px', fontSize: '11px', color: 'var(--text-muted)' }}>70/30 OOS walk-forward, spread &amp; slippage.</div>
+            </div>
+            <div style={{ padding: '12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+              <div style={{ fontSize: '10px', color: 'var(--accent-green)', fontWeight: 700 }}>DATA TRANSPARENCY</div>
+              <div style={{ marginTop: '4px', color: 'var(--text-main)', fontWeight: 600 }}>Strict Feed Verification</div>
+              <div style={{ marginTop: '3px', fontSize: '11px', color: 'var(--text-muted)' }}>Labels LIVE, DELAYED, STALE &amp; CLOSED accurately.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Capabilities Grid */}
+      <section id="capabilities" className="landing-container" style={{ paddingTop: '32px', paddingBottom: '44px' }}>
+        <div style={{ marginBottom: '20px' }}>
+          <div style={{ fontSize: '11px', color: 'var(--accent-gold)', fontWeight: 700, letterSpacing: '1px', textTransform: 'uppercase' }}>Platform Capabilities</div>
+          <h2 style={{ fontSize: '26px', fontWeight: 800, marginTop: '4px' }}>Institutional Workflow, End to End</h2>
+        </div>
+        <div className="responsive-3col">
+          {[
+            { title: 'AI Intelligence Workspace', desc: 'Regime classification, liquidity sweeps, OB/FVG mapping, MTF alignment, entry/SL/TP reasoning, invalidation rules & no-trade restraint.' },
+            { title: '3-Panel Trading Workstation', desc: 'Resizable and collapsible Watchlist, Advanced Canvas Chart with drawing tools, and AI Decision Panel plus a live Positions Drawer below.' },
+            { title: 'Algorithmic Strategy Lab', desc: 'Configure entry/stop/take-profit rules, validate logic, execute 70/30 Walk-Forward tests, Monte Carlo risk & CUSUM alpha drift monitoring.' },
+            { title: '13-Gate Risk Management', desc: 'Server-side USD position sizing, max loss per trade, daily loss budget, blackout embargoes, and one-click Emergency Kill Switch.' },
+            { title: 'Macro & News Impact Engine', desc: 'Live FRED real yields (DFII10), DXY, CFTC gold positioning, SEC filings, and historical +15m/+30m/+60m economic surprise impact.' },
+            { title: 'Cross-Device Installable PWA', desc: 'Adaptive workspaces tuned separately for Desktop terminals, Tablet split views, and Mobile monitoring with bottom navigation.' }
+          ].map((c) => (
+            <div key={c.title} className="card" style={{ padding: '18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '15px', fontWeight: 700, color: 'var(--accent-cyan)' }}>{c.title}</h3>
+              <p style={{ fontSize: '13px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>{c.desc}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Supported Markets & Data Architecture */}
+      <section id="architecture" className="landing-container" style={{ paddingTop: '20px', paddingBottom: '44px' }}>
+        <div className="responsive-2col">
+          <div className="card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ fontSize: '11px', color: 'var(--accent-gold)', fontWeight: 700, textTransform: 'uppercase' }}>Supported Market Categories</div>
+            <h3 style={{ fontSize: '18px', fontWeight: 700 }}>Multi-Asset Precision Math</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><strong>Crypto</strong><div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT + L2 depth</div></div>
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><strong>Forex</strong><div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>EURUSD, GBPUSD, USDJPY, AUDUSD + quote-to-USD FX conversion</div></div>
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><strong>Commodities</strong><div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>XAUUSD, XAGUSD (100 oz/lot math &amp; explicit COMEX proxy labels)</div></div>
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><strong>Equities &amp; Indices</strong><div style={{ color: 'var(--text-muted)', marginTop: '2px' }}>SPY, QQQ, NVDA, TSLA, AAPL, MSFT, AMD + SEC filings</div></div>
+            </div>
+          </div>
+
+          <div id="security" className="card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontWeight: 700, textTransform: 'uppercase' }}>Security &amp; Transparency</div>
+            <h3 style={{ fontSize: '18px', fontWeight: 700 }}>Zero-Fake Law &amp; Server Isolation</h3>
+            <ul style={{ fontSize: '13px', lineHeight: 1.7, color: 'var(--accent-silver)', paddingLeft: '18px' }}>
+              <li>Salted <code>scrypt</code> password hashes + constant-time verification and <code>HttpOnly</code> cookies.</li>
+              <li>Exchange API secrets encrypted at rest with <strong>AES-256-GCM</strong>—never stored in browser localStorage.</li>
+              <li>Server-authoritative bid/ask execution fills reject client-manipulated fill prices.</li>
+              <li>Cryptographic SHA-256 signal transition ledger and full audit logs for incident reconstruction.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* FAQ */}
+      <section className="landing-container" style={{ paddingTop: '12px', paddingBottom: '54px' }}>
+        <h2 style={{ fontSize: '22px', fontWeight: 800, marginBottom: '14px' }}>Frequently Asked Questions</h2>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          {FAQS.map((item, idx) => (
+            <div key={item.q} className="card" style={{ padding: '14px 16px' }}>
+              <button
+                type="button"
+                onClick={() => setOpenFaq(openFaq === idx ? -1 : idx)}
+                style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none', color: 'var(--text-main)', fontSize: '14px', fontWeight: 700, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              >
+                <span>{item.q}</span>
+                <span style={{ color: 'var(--accent-cyan)' }}>{openFaq === idx ? '−' : '+'}</span>
+              </button>
+              {openFaq === idx && (
+                <p style={{ marginTop: '8px', fontSize: '13px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>{item.a}</p>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Footer */}
+      <footer style={{ borderTop: '1px solid var(--border-color)', background: 'var(--bg-secondary)', padding: '24px 0', fontSize: '12px', color: 'var(--text-muted)' }}>
+        <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <img src="/icon-192.png" alt="SID ALGO" style={{ height: '26px', width: '26px', borderRadius: '4px' }} />
+            <span><strong>SID ALGO</strong> · Quantitative Intelligence · Trade with Intelligence. Execute with Precision.</span>
+          </div>
+          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => onNavigate('/help')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px' }}>User Guide &amp; Q&amp;A</button>
+            <button type="button" onClick={() => onNavigate('/login')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '12px' }}>Sign In</button>
+            <button type="button" onClick={() => onNavigate('/register')} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: '12px' }}>Create Account</button>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/components/Macro/MacroView.jsx`
 ```jsx
 import React, { useState, useEffect, useRef } from 'react';
@@ -17217,6 +19038,228 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
 }
 ```
 
+## File: `frontend/src/components/Onboarding/OnboardingWizard.jsx`
+```jsx
+import React, { useState } from 'react';
+
+const STEPS = [
+  { key: 'welcome', title: 'Welcome to SID ALGO', badge: 'Step 1 of 8' },
+  { key: 'areas', title: 'Platform Architecture Overview', badge: 'Step 2 of 8' },
+  { key: 'market', title: 'Select Preferred Market', badge: 'Step 3 of 8' },
+  { key: 'experience', title: 'Select Experience Level', badge: 'Step 4 of 8' },
+  { key: 'style', title: 'Select Trading Approach', badge: 'Step 5 of 8' },
+  { key: 'risk', title: 'Workspaces & Risk Controls', badge: 'Step 6 of 8' },
+  { key: 'feeds', title: 'Live Data & Connection Transparency', badge: 'Step 7 of 8' },
+  { key: 'ready', title: 'Ready to Enter SID ALGO', badge: 'Step 8 of 8' }
+];
+
+export function OnboardingWizard({ user, userPrefs, onComplete, onSkip, onNavigate }) {
+  const [stepIdx, setStepIdx] = useState(0);
+  const [preferredMarket, setPreferredMarket] = useState(userPrefs?.preferredMarket || 'CRYPTO');
+  const [experienceLevel, setExperienceLevel] = useState(userPrefs?.experienceLevel || 'INTERMEDIATE');
+  const [tradingStyle, setTradingStyle] = useState(userPrefs?.tradingStyle || 'INTRADAY');
+  const [chartLayout, setChartLayout] = useState(userPrefs?.chartLayout || 'ADVANCED');
+  const [saving, setSaving] = useState(false);
+
+  const current = STEPS[stepIdx];
+
+  const handleFinish = async (skipped = false) => {
+    setSaving(true);
+    await onComplete({
+      preferredMarket,
+      experienceLevel,
+      tradingStyle,
+      chartLayout: experienceLevel === 'BEGINNER' ? 'SIMPLE' : chartLayout,
+      skipped
+    });
+    setSaving(false);
+    onNavigate('/dashboard', { replace: true });
+  };
+
+  return (
+    <div className="auth-shell">
+      <div className="card" style={{ width: '100%', maxWidth: '640px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <img src="/icon-192.png" alt="SID ALGO" style={{ width: '32px', height: '32px', borderRadius: '6px' }} />
+            <div>
+              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700, textTransform: 'uppercase' }}>{current.badge}</div>
+              <h1 style={{ fontSize: '18px', fontWeight: 800 }}>{current.title}</h1>
+            </div>
+          </div>
+          <button type="button" onClick={() => handleFinish(true)} className="btn" style={{ fontSize: '11px' }}>
+            Skip Setup →
+          </button>
+        </div>
+
+        {/* Step Progress Strip */}
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${STEPS.length}, 1fr)`, gap: '4px' }}>
+          {STEPS.map((s, idx) => (
+            <div key={s.key} style={{ height: '4px', borderRadius: '2px', background: idx <= stepIdx ? 'var(--accent-cyan)' : 'var(--border-color)' }} />
+          ))}
+        </div>
+
+        {/* Step Body */}
+        {stepIdx === 0 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '14px', lineHeight: 1.6, color: 'var(--accent-silver)' }}>
+            <p>Welcome{user?.name ? `, ${user.name}` : ''}. SID ALGO is an institutional quantitative intelligence workstation built for structured market research, strategy validation, and risk-controlled execution.</p>
+            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '12px' }}>
+              <strong style={{ color: 'var(--accent-cyan)' }}>Important Safeguard:</strong> Preferences configured here adapt your layout and default filters only—they never enable automated trading or unlock real-money orders.
+            </div>
+          </div>
+        )}
+
+        {stepIdx === 1 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>
+            {[
+              { name: 'Control Centre', desc: 'SID Intelligence Centre, data status & next-step guidance.' },
+              { name: 'Trading Workspace', desc: '3 resizable panels: Watchlist, Chart, AI Structure & Orders.' },
+              { name: 'Risk & Paper Desk', desc: '13-Gate Risk Firewall, position sizer & kill switch.' },
+              { name: 'Backtesting & Replay', desc: 'PIT historical simulations, 70/30 OOS & candle replay.' }
+            ].map((a) => (
+              <div key={a.name} style={{ padding: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
+                <strong style={{ color: 'var(--accent-cyan)' }}>{a.name}</strong>
+                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>{a.desc}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {stepIdx === 2 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {[
+              { id: 'CRYPTO', label: 'Cryptocurrency', sub: 'BTCUSDT, ETHUSDT, SOLUSDT + L2 Depth' },
+              { id: 'FOREX', label: 'Foreign Exchange', sub: 'EURUSD, GBPUSD, USDJPY, AUDUSD' },
+              { id: 'COMMODITY_METALS', label: 'Commodities & Metals', sub: 'XAUUSD (Gold), XAGUSD (Silver)' },
+              { id: 'EQUITY', label: 'Indices & US Equities', sub: 'SPY, QQQ, NVDA, TSLA, AAPL' }
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setPreferredMarket(m.id)}
+                className="card"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  borderColor: preferredMarket === m.id ? 'var(--accent-cyan)' : 'var(--border-color)',
+                  background: preferredMarket === m.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-main)' }}>{m.label}</div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{m.sub}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {stepIdx === 3 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {[
+              { id: 'BEGINNER', label: 'Beginner Workspace', sub: 'Simplified chart overlays, inline tooltips & guided prompts' },
+              { id: 'INTERMEDIATE', label: 'Intermediate', sub: 'Standard technical + SMC structure & Risk Checklist' },
+              { id: 'ADVANCED', label: 'Advanced Workstation', sub: 'Full MTF matrix, L2 liquidity walls & custom backtests' },
+              { id: 'PROFESSIONAL', label: 'Professional Desk', sub: 'Maximum density, CUSUM drift, PIT Replay & Vault tools' }
+            ].map((lvl) => (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => setExperienceLevel(lvl.id)}
+                className="card"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  borderColor: experienceLevel === lvl.id ? 'var(--accent-cyan)' : 'var(--border-color)',
+                  background: experienceLevel === lvl.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-main)' }}>{lvl.label}</div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{lvl.sub}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {stepIdx === 4 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {[
+              { id: 'SCALPING', label: 'Scalping (1m–5m)', sub: 'Short intraday horizon, rapid L2/ORB focus' },
+              { id: 'INTRADAY', label: 'Intraday (5m–15m)', sub: 'Session liquidity sweeps, ORB & R:R structures' },
+              { id: 'SWING', label: 'Swing Trading (1H–4H)', sub: 'Multi-day order blocks, FVGs & macro yields' },
+              { id: 'POSITION', label: 'Position Trading (1D)', sub: 'High-timeframe regime, CFTC & DXY positioning' }
+            ].map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setTradingStyle(st.id)}
+                className="card"
+                style={{
+                  textAlign: 'left',
+                  cursor: 'pointer',
+                  borderColor: tradingStyle === st.id ? 'var(--accent-cyan)' : 'var(--border-color)',
+                  background: tradingStyle === st.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-main)' }}>{st.label}</div>
+                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{st.sub}</div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {stepIdx === 5 && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px', color: 'var(--accent-silver)' }}>
+            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+              <strong style={{ color: 'var(--accent-gold)' }}>Manual Approval by Default:</strong> Signals in AI Intelligence do not automatically open trades. Every order passes through Position Sizing and the 13-Gate Risk Firewall.
+            </div>
+            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px' }}>Chart Layout Mode:</span>
+              <button type="button" onClick={() => setChartLayout('SIMPLE')} className={chartLayout === 'SIMPLE' ? 'btn btn-primary' : 'btn'}>Simple Chart</button>
+              <button type="button" onClick={() => setChartLayout('ADVANCED')} className={chartLayout === 'ADVANCED' ? 'btn btn-primary' : 'btn'}>Advanced Multi-Overlay</button>
+            </div>
+          </div>
+        )}
+
+        {stepIdx === 6 && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-live">LIVE</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Fresh real-time tick stream passing health &gt;= 60.</div></div>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-synthetic">DELAYED</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Exchange-delayed quotes (flagged explicitly).</div></div>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-synthetic">STALE / CLOSED</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Market closed or quiet feed; automation gated.</div></div>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-health-warn">OFFLINE</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Disconnected; execution safely disabled.</div></div>
+          </div>
+        )}
+
+        {stepIdx === 7 && (
+          <div style={{ padding: '14px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '13px', lineHeight: 1.6 }}>
+            <div><strong>Selected Profile Summary:</strong></div>
+            <div style={{ marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--accent-cyan)' }}>
+              Market: {preferredMarket} · Tier: {experienceLevel} · Style: {tradingStyle} · Layout: {chartLayout}
+            </div>
+            <div style={{ marginTop: '8px', color: 'var(--text-muted)', fontSize: '12px' }}>
+              You can change these settings anytime in Account Preferences or replay this tour from the User Menu.
+            </div>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '14px' }}>
+          <button type="button" disabled={stepIdx === 0} onClick={() => setStepIdx((i) => Math.max(0, i - 1))} className="btn">
+            ← Previous
+          </button>
+          {stepIdx < STEPS.length - 1 ? (
+            <button type="button" onClick={() => setStepIdx((i) => Math.min(STEPS.length - 1, i + 1))} className="btn btn-primary">
+              Next Step →
+            </button>
+          ) : (
+            <button type="button" disabled={saving} onClick={() => handleFinish(false)} className="btn btn-primary">
+              {saving ? 'Saving Preferences...' : 'Enter Control Centre →'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/components/Overview/OverviewView.jsx`
 ```jsx
 import React, { useState, useMemo } from 'react';
@@ -17227,6 +19270,9 @@ export function OverviewView({
   analysis,
   paperPortfolio,
   executionState,
+  autoTraderStatus,
+  wsStatus = 'connected',
+  dataHealth = 0,
   userPrefs,
   onSelectInstrument,
   onNavigate
@@ -17253,17 +19299,48 @@ export function OverviewView({
       .slice(0, 6);
   }, [filteredMarkets]);
 
+  // Real state-driven Next Action Guidance (never manufactures fake trade prompts)
+  const nextActions = useMemo(() => {
+    const list = [];
+    if (watchlist.length === 0) {
+      list.push({ title: 'Build Your Watchlist', reason: 'No instruments are currently tracked.', cta: 'Open Scanner', path: '/scanner', tone: 'gold' });
+    }
+    if (wsStatus !== 'connected') {
+      list.push({ title: 'WebSocket Reconnecting', reason: 'Real-time tick transport is reconnecting. Wait before placing orders.', cta: 'Check System Health', path: '/alerts', tone: 'red' });
+    } else if (dataHealth < 60 || (analysis?.dataMode && analysis.dataMode !== 'LIVE')) {
+      list.push({ title: `${selectedSymbol} Feed is ${analysis?.dataMode || 'DEGRADED'}`, reason: `Data quality score is ${dataHealth}/100. Inspect provider telemetry or switch to a live symbol.`, cta: 'View Workspace', path: '/workspace', tone: 'gold' });
+    }
+    if (!analysis) {
+      list.push({ title: `Run Analysis on ${selectedSymbol}`, reason: 'Market structure and multi-timeframe telemetry are warming up.', cta: 'Open Workspace', path: '/workspace', tone: 'cyan' });
+    } else if (analysis.signal?.state === 'NO_TRADE') {
+      list.push({ title: `No Qualified Setup on ${selectedSymbol}`, reason: analysis.signal.risks?.[0] || 'Current structure favors restraint (NO_TRADE). Review higher timeframes or wait for cleaner alignment.', cta: 'Inspect AI Reasoning', path: '/ai', tone: 'silver' });
+    } else {
+      list.push({ title: `Review ${analysis.signal?.state} Setup on ${selectedSymbol}`, reason: `Score ${analysis.signal?.score}/100. Verify entry/SL/TP and run Position Sizing before action.`, cta: 'Review Risk & Size', path: '/paper', tone: 'cyan' });
+    }
+    if (executionState?.operatingMode === 'ANALYSIS_ONLY') {
+      list.push({ title: 'Review Risk & Backtesting Before Paper Execution', reason: 'Terminal is in safe ANALYSIS_ONLY mode. Test rules or backtest strategies before enabling Manual Paper Desk.', cta: 'Open Backtesting', path: '/backtesting', tone: 'silver' });
+    }
+    if (paperPortfolio?.killSwitchActive) {
+      list.push({ title: 'Kill Switch Active', reason: 'Emergency Kill Switch is engaged; all new order entry is halted.', cta: 'Manage Kill Switch', path: '/paper', tone: 'red' });
+    }
+    return list.slice(0, 4);
+  }, [watchlist.length, wsStatus, dataHealth, analysis, selectedSymbol, executionState?.operatingMode, paperPortfolio?.killSwitchActive]);
+
+  const activeTickItem = watchlist.find(w => w.symbol === selectedSymbol);
+  const tsRaw = analysis?.timestamp || analysis?.generatedAt || activeTickItem?.timestamp || (watchlist[0]?.timestamp);
+  const analysisTs = tsRaw ? new Date(tsRaw).toLocaleTimeString() : new Date().toLocaleTimeString();
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px 22px', overflowY: 'auto', height: '100%' }}>
-      {/* Top 4 KPI Summary Cards */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 20px', overflowY: 'auto', height: '100%' }}>
+      {/* Top 4 KPI Control Summary Cards */}
       <div className="responsive-4col">
         <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Active Instrument ({selectedSymbol})</div>
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Selected Instrument ({selectedSymbol})</div>
           <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
-            {analysis?.currentPrice ?? watchlist.find(w => w.symbol === selectedSymbol)?.price ?? '--'}
+            {analysis?.currentPrice ?? activeTickItem?.price ?? '--'}
           </div>
           <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginTop: '2px' }}>
-            {analysis?.structure?.trend || 'WAITING'} • {userPrefs?.tradingStyle || 'INTRADAY'}
+            {analysis?.structure?.trend || 'WAITING'} · {userPrefs?.tradingStyle || 'INTRADAY'}
           </div>
         </div>
 
@@ -17272,48 +19349,102 @@ export function OverviewView({
           <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
             ${(paperPortfolio?.equity ?? 25000).toLocaleString()}
           </div>
-          <div style={{ fontSize: '11px', color: (paperPortfolio?.dailyRealizedPnl || 0) >= 0 ? '#10b981' : '#ef4444', marginTop: '2px' }}>
-            Realized: ${(paperPortfolio?.dailyRealizedPnl ?? 0).toFixed(2)} • Open: {paperPortfolio?.positions?.length ?? 0}
+          <div style={{ fontSize: '11px', color: (paperPortfolio?.dailyRealizedPnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', marginTop: '2px' }}>
+            Realized: ${(paperPortfolio?.dailyRealizedPnl ?? 0).toFixed(2)} · Open: {paperPortfolio?.positions?.length ?? 0}
           </div>
         </div>
 
         <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Execution Environment</div>
-          <div style={{ fontSize: '16px', fontWeight: 800, marginTop: '6px', color: executionState?.environment === 'LIVE' ? '#ef4444' : '#22d3ee' }}>
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Execution &amp; Data State</div>
+          <div style={{ fontSize: '15px', fontWeight: 800, marginTop: '6px', color: executionState?.environment === 'LIVE' ? 'var(--accent-red)' : 'var(--accent-cyan)' }}>
             {executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER SIMULATION'}
           </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Mode: <strong>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</strong> • {executionState?.environment === 'LIVE' ? 'Live Broker Authorized' : 'Live Orders Locked'}
+            Mode: <strong>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</strong> · WS: <strong>{wsStatus.toUpperCase()}</strong>
           </div>
         </div>
 
         <div className="card">
           <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Quick Workspaces</div>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
-            <button onClick={() => onNavigate('TERMINAL')} className="btn btn-primary" style={{ fontSize: '11px', padding: '4px 8px' }}>Chart</button>
-            <button onClick={() => onNavigate('PAPER')} className="btn" style={{ fontSize: '11px', padding: '4px 8px' }}>Paper Desk</button>
-            <button onClick={() => onNavigate('NEWS')} className="btn" style={{ fontSize: '11px', padding: '4px 8px' }}>News Intel</button>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
+            <button onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ fontSize: '11px', padding: '4px 9px' }}>Trading Desk</button>
+            <button onClick={() => onNavigate('/ai')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>AI Intel</button>
+            <button onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>Risk &amp; Paper</button>
+            <button onClick={() => onNavigate('/help')} className="btn btn-gold" style={{ fontSize: '11px', padding: '4px 9px' }}>Guide</button>
           </div>
         </div>
       </div>
 
-      {/* Unified Reusable Opportunity Filter & Multi-Asset Grid */}
+      {/* SID INTELLIGENCE CENTRE (5-Pillars with Real Timestamp & Source) + NEXT ACTION PANEL */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-gold)' }}>
+              SID Intelligence Centre
+            </h2>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+              Updated: {analysisTs} · {analysis?.dataSource || activeTickItem?.feed || 'Live Pipeline'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '12px' }}>
+            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
+              <strong>1. Market Intelligence:</strong> {selectedSymbol} is <strong>{analysis?.structure?.trend || 'ANALYZING'}</strong> ({analysis?.dataMode || activeTickItem?.dataMode || 'OFFLINE'}). HTF bias: <strong>{analysis?.htfBias?.bias || 'Neutral'}</strong>.
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-gold)' }}>
+              <strong>2. Opportunity Intelligence:</strong> Signal state is <strong>{analysis?.signal?.state || 'PENDING'}</strong> ({analysis?.signal?.score ?? 0}/100) — {analysis?.signal?.state === 'NO_TRADE' ? 'Conditions favor patience / restraint.' : 'Setup satisfies technical checklist; confirm risk before action.'}
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${paperPortfolio?.killSwitchActive ? 'var(--accent-red)' : 'var(--accent-green)'}` }}>
+              <strong>3. Risk Intelligence:</strong> Kill Switch <strong>{paperPortfolio?.killSwitchActive ? 'ACTIVE (HALTED)' : 'Armed'}</strong> · Open Positions <strong>{paperPortfolio?.positions?.length ?? 0}</strong> · Trades Today <strong>{paperPortfolio?.tradesToday ?? 0}</strong>.
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-silver)' }}>
+              <strong>4. Strategy Intelligence:</strong> Auto-Algo Bot is <strong>{autoTraderStatus?.config?.enabled ? 'ACTIVE (Paper)' : 'PAUSED'}</strong> · Evaluated {autoTraderStatus?.stats?.evaluatedSignals ?? 0} signals · Executed {autoTraderStatus?.stats?.executedOrders ?? 0}.
+            </div>
+            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${wsStatus === 'connected' ? 'var(--accent-green)' : 'var(--accent-red)'}` }}>
+              <strong>5. System Intelligence:</strong> WebSocket <strong>{wsStatus.toUpperCase()}</strong> · Quote Health <strong>{dataHealth}/100</strong> · Tracked Symbols <strong>{watchlist.length}</strong>.
+            </div>
+          </div>
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-cyan)' }}>
+              Recommended Next Actions
+            </h2>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>State-driven guidance</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            {nextActions.map((act) => (
+              <div key={act.title} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', border: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                <div>
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: act.tone === 'red' ? 'var(--accent-red)' : act.tone === 'gold' ? 'var(--accent-gold)' : 'var(--text-main)' }}>{act.title}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{act.reason}</div>
+                </div>
+                <button type="button" onClick={() => onNavigate(act.path)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
+                  {act.cta} →
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Multi-Asset Opportunity & Coverage Radar */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Multi-Asset Opportunity &amp; Coverage Radar ({filteredMarkets.length} Instruments)
+            Multi-Asset Coverage Radar ({filteredMarkets.length} Instruments)
           </h3>
           <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
             <select aria-label="Filter asset class" value={assetFilter} onChange={(e) => setAssetFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value="ALL">All Asset Classes</option>
-              <option value="CRYPTO">Crypto (BTC/ETH/SOL/XRP)</option>
-              <option value="METALS_FX">Gold / Silver / FX</option>
-              <option value="EQUITY">US Equities &amp; ETFs</option>
+              <option value="ALL">All Markets</option>
+              <option value="CRYPTO">Crypto</option>
+              <option value="METALS_FX">Commodities &amp; Forex</option>
+              <option value="EQUITY">Indices &amp; Equities</option>
             </select>
             <select aria-label="Filter direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value="BOTH">Both Directions</option>
-              <option value="BUY">Bullish Only</option>
-              <option value="SELL">Bearish Only</option>
+              <option value="BUY">Bullish Bias</option>
+              <option value="SELL">Bearish Bias</option>
             </select>
             <select aria-label="Filter minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value={0}>Score &ge; 0</option>
@@ -17338,7 +19469,7 @@ export function OverviewView({
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
                 <span>{item.price != null ? item.price.toFixed(item.pricePrecision ?? 2) : '--'}</span>
-                <span style={{ color: (item.changePct || 0) >= 0 ? '#10b981' : '#ef4444' }}>
+                <span style={{ color: (item.changePct || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
                   {item.changePct != null ? `${item.changePct >= 0 ? '+' : ''}${item.changePct}%` : '--'}
                 </span>
               </div>
@@ -19339,10 +21470,10 @@ export function SettingsView({
   };
 
   const accentChoices = [
+    { name: 'SID Teal', value: '#20C9A6' },
+    { name: 'Gold', value: '#D6B46A' },
     { name: 'Cyan', value: '#06b6d4' },
-    { name: 'Emerald', value: '#10b981' },
-    { name: 'Amber', value: '#f59e0b' },
-    { name: 'Violet', value: '#8b5cf6' }
+    { name: 'Emerald', value: '#20C997' }
   ];
 
   return (
@@ -19367,7 +21498,7 @@ export function SettingsView({
           </h3>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Interface Theme</span>
-            <button onClick={onToggleTheme} className="btn">{theme === 'dark' ? 'Dark Mode' : 'Light Mode'} (Switch)</button>
+            <button onClick={onToggleTheme} className="btn">Active: {theme === 'dark' ? 'Dark' : 'Light'} (Switch)</button>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Accent Color</span>
@@ -19427,6 +21558,32 @@ export function SettingsView({
           <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
             Analysis Profile &amp; Execution Environment
           </h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Experience Tier</span>
+            <select
+              aria-label="Experience Tier"
+              value={userPrefs.experienceLevel || 'INTERMEDIATE'}
+              onChange={(e) => onUpdatePrefs({ experienceLevel: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="BEGINNER">Beginner</option>
+              <option value="INTERMEDIATE">Intermediate</option>
+              <option value="ADVANCED">Advanced</option>
+              <option value="PROFESSIONAL">Professional</option>
+            </select>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px' }}>Chart Layout</span>
+            <select
+              aria-label="Chart Layout"
+              value={userPrefs.chartLayout || 'ADVANCED'}
+              onChange={(e) => onUpdatePrefs({ chartLayout: e.target.value })}
+              style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            >
+              <option value="SIMPLE">Simple</option>
+              <option value="ADVANCED">Advanced</option>
+            </select>
+          </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Trading Style</span>
             <select
@@ -19579,6 +21736,363 @@ export function SettingsView({
         )}
       </div>
     </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Shell/CommandPalette.jsx`
+```jsx
+import React, { useMemo } from 'react';
+
+const QUICK_WORKSPACES = [
+  { path: '/dashboard', label: 'Control Centre (Home)', desc: 'SID Intelligence Centre & Next Action telemetry' },
+  { path: '/workspace', label: 'Trading Workspace (Chart & AI)', desc: '3-panel resizable chart, indicators & setup reasoning' },
+  { path: '/ai', label: 'AI Intelligence Officer', desc: 'Structure verification, adversarial challenger & Q&A' },
+  { path: '/scanner', label: 'Multi-Asset Scanner', desc: 'Screen all watchlist assets by score & HTF alignment' },
+  { path: '/paper', label: 'Strategies, Risk & Paper Desk', desc: '13-Gate Risk Firewall, position sizing & Strategy Registry' },
+  { path: '/backtesting', label: 'Backtesting & Time Machine', desc: 'PIT historical backtests, 70/30 OOS & CUSUM drift' },
+  { path: '/replay', label: 'Market Replay Studio', desc: 'Step-by-step historical PIT bar replay' },
+  { path: '/journal', label: 'Trade Journal & Analytics', desc: 'R-multiple log, CSV import/export & post-mortems' },
+  { path: '/news', label: 'News & Economic Events', desc: 'Breaking headlines, surprise impact & SEC filings' },
+  { path: '/macro', label: 'Macro Dashboard', desc: 'FRED real yields, DXY, CFTC gold COT & sentiment' },
+  { path: '/alerts', label: 'System Health, Alerts & Ledger', desc: 'Provider status, webhook rules & cryptographic ledger' },
+  { path: '/settings', label: 'Account & Preferences', desc: 'Theme, complexity tier, operating mode & broker vault' },
+  { path: '/help', label: 'Help Centre & User Guide', desc: 'Visual guides, glossary & Q&A assistant' }
+];
+
+export function CommandPalette({
+  open,
+  onClose,
+  query,
+  onQueryChange,
+  watchlist = [],
+  favoriteSymbols = [],
+  onSelectSymbol,
+  onAddSymbol,
+  onNavigate
+}) {
+  const q = query.trim().toUpperCase();
+
+  const matchedWorkspaces = useMemo(() => {
+    const low = query.trim().toLowerCase();
+    return QUICK_WORKSPACES.filter((w) =>
+      !low || w.label.toLowerCase().includes(low) || w.desc.toLowerCase().includes(low)
+    ).slice(0, 6);
+  }, [query]);
+
+  const matchedInstruments = useMemo(() => {
+    return watchlist.filter((w) =>
+      !q || w.symbol.includes(q) || (w.name || '').toUpperCase().includes(q) || (w.assetClass || '').toUpperCase().includes(q)
+    );
+  }, [watchlist, q]);
+
+  if (!open) return null;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-panel" style={{ maxWidth: '620px' }} onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span className="badge" style={{ background: 'rgba(214, 180, 106, 0.14)', color: 'var(--accent-gold)' }}>Ctrl+K</span>
+            <h3 style={{ fontSize: '14px', fontWeight: 800 }}>Command Centre &amp; Global Search</h3>
+          </div>
+          <button type="button" onClick={onClose} className="btn" style={{ padding: '2px 8px', fontSize: '11px' }}>Esc</button>
+        </div>
+
+        {favoriteSymbols.length > 0 && (
+          <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '8px' }}>
+            {favoriteSymbols.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => {
+                  onSelectSymbol(f);
+                  onNavigate('/workspace');
+                  onClose();
+                }}
+                className="btn"
+                style={{ fontSize: '10px', padding: '3px 8px', color: 'var(--accent-gold)' }}
+              >
+                ★ {f}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          onKeyDown={async (e) => {
+            if (e.key === 'Enter' && query.trim()) {
+              const clean = query.trim().toUpperCase();
+              if (/^[A-Z0-9.=^_-]{2,14}$/.test(clean) && !watchlist.some((w) => w.symbol === clean)) {
+                await onAddSymbol?.(clean);
+                onSelectSymbol(clean);
+                onNavigate('/workspace');
+                onQueryChange('');
+                onClose();
+              } else if (matchedInstruments.length > 0) {
+                onSelectSymbol(matchedInstruments[0].symbol);
+                onNavigate('/workspace');
+                onQueryChange('');
+                onClose();
+              } else if (matchedWorkspaces.length > 0) {
+                onNavigate(matchedWorkspaces[0].path);
+                onQueryChange('');
+                onClose();
+              }
+            }
+          }}
+          placeholder="Search symbols (BTCUSDT, XAUUSD, EURUSD) or jump to AI, Risk, Backtest, Help..."
+          style={{ width: '100%', padding: '10px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '5px', marginBottom: '12px', fontSize: '13px' }}
+        />
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', maxHeight: '340px', overflowY: 'auto' }}>
+          <div>
+            <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
+              Workspaces &amp; Quick Actions
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              {matchedWorkspaces.map((w) => (
+                <button
+                  key={w.path}
+                  type="button"
+                  onClick={() => {
+                    onNavigate(w.path);
+                    onQueryChange('');
+                    onClose();
+                  }}
+                  style={{ padding: '8px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', cursor: 'pointer', textAlign: 'left' }}
+                >
+                  <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--accent-cyan)' }}>{w.label}</div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{w.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '6px' }}>
+              Instruments ({matchedInstruments.length})
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+              {matchedInstruments.slice(0, 8).map((w) => (
+                <button
+                  key={w.symbol}
+                  type="button"
+                  onClick={() => {
+                    onSelectSymbol(w.symbol);
+                    onNavigate('/workspace');
+                    onQueryChange('');
+                    onClose();
+                  }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', cursor: 'pointer', fontSize: '12px' }}
+                >
+                  <span><strong>{w.symbol}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>({w.assetClass})</span></span>
+                  <span style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
+                </button>
+              ))}
+              {q && matchedInstruments.length === 0 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onAddSymbol?.(q);
+                    onSelectSymbol(q);
+                    onNavigate('/workspace');
+                    onQueryChange('');
+                    onClose();
+                  }}
+                  className="btn btn-primary"
+                  style={{ textAlign: 'left', fontSize: '11px' }}
+                >
+                  + Add &amp; Open Symbol "{q}"
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Shell/PageHeader.jsx`
+```jsx
+import React from 'react';
+
+export function PageHeader({
+  title,
+  section,
+  description,
+  canGoBack,
+  onGoBack,
+  onNavigate,
+  helpTopicId,
+  onOpenHelp,
+  rightSlot = null
+}) {
+  return (
+    <div className="page-header">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
+        <div className="breadcrumbs" aria-label="Breadcrumb">
+          {canGoBack && (
+            <button type="button" onClick={onGoBack} style={{ color: 'var(--accent-cyan)', fontWeight: 700, marginRight: '4px' }}>
+              ← Back
+            </button>
+          )}
+          <button type="button" onClick={() => onNavigate('/dashboard')}>Home</button>
+          {section && (
+            <>
+              <span>/</span>
+              <span>{section}</span>
+            </>
+          )}
+          <span>/</span>
+          <strong style={{ color: 'var(--text-main)' }}>{title}</strong>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <h1 style={{ fontSize: '16px', fontWeight: 800, letterSpacing: '-0.01em' }}>{title}</h1>
+          {helpTopicId && (
+            <button
+              type="button"
+              onClick={() => onOpenHelp(helpTopicId)}
+              title="Open contextual visual user guide for this workspace"
+              aria-label={`Help guide for ${title}`}
+              style={{
+                width: '20px',
+                height: '20px',
+                borderRadius: '50%',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-card)',
+                color: 'var(--accent-gold)',
+                fontSize: '11px',
+                fontWeight: 800,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}
+            >
+              ?
+            </button>
+          )}
+        </div>
+        {description && (
+          <p style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{description}</p>
+        )}
+      </div>
+      {rightSlot && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {rightSlot}
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Shell/Sidebar.jsx`
+```jsx
+import React from 'react';
+
+export const SIDEBAR_SECTIONS = [
+  {
+    group: 'OVERVIEW',
+    items: [
+      { path: '/dashboard', label: 'Control Centre', icon: '◈' }
+    ]
+  },
+  {
+    group: 'MARKET INTELLIGENCE',
+    items: [
+      { path: '/workspace', label: 'Trading Workspace', icon: '▦' },
+      { path: '/ai', label: 'AI Intelligence', icon: '✦' },
+      { path: '/scanner', label: 'Market Scanner', icon: '⌖' },
+      { path: '/news', label: 'News & Events', icon: '▤' },
+      { path: '/macro', label: 'Macro Context', icon: '◎' }
+    ]
+  },
+  {
+    group: 'ALGORITHMIC & RISK',
+    items: [
+      { path: '/paper', label: 'Strategies, Risk & Desk', icon: '⚖' }
+    ]
+  },
+  {
+    group: 'ANALYTICS',
+    items: [
+      { path: '/backtesting', label: 'Backtesting', icon: '⏱' },
+      { path: '/replay', label: 'Market Replay', icon: '▶' },
+      { path: '/journal', label: 'Trade Journal', icon: '▤' }
+    ]
+  },
+  {
+    group: 'SYSTEM & ACCOUNT',
+    items: [
+      { path: '/alerts', label: 'Health, Alerts & Ledger', icon: '⛨' },
+      { path: '/settings', label: 'Account & Settings', icon: '⚙' }
+    ]
+  },
+  {
+    group: 'HELP',
+    items: [
+      { path: '/help', label: 'User Guide & Q&A', icon: '?' }
+    ]
+  }
+];
+
+export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, unreadAlerts = 0 }) {
+  return (
+    <aside className={`sid-sidebar ${collapsed ? 'collapsed' : ''}`} aria-label="Primary Sidebar Navigation">
+      <div style={{ display: 'flex', justifyContent: collapsed ? 'center' : 'space-between', alignItems: 'center', padding: '2px 4px 6px', borderBottom: '1px solid var(--border-color)' }}>
+        {!collapsed && (
+          <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', letterSpacing: '1px' }}>
+            WORKSPACES
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className="btn"
+          style={{ padding: '2px 7px', fontSize: '11px' }}
+          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+        >
+          {collapsed ? '»' : '«'}
+        </button>
+      </div>
+
+      {SIDEBAR_SECTIONS.map((sec) => (
+        <div key={sec.group} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+          <div className="sid-nav-group-label">{sec.group}</div>
+          {sec.items.map((item) => {
+            const active = currentPath === item.path;
+            const badgeText = item.path === '/alerts' && unreadAlerts > 0 ? unreadAlerts : null;
+            return (
+              <button
+                key={item.path}
+                type="button"
+                onClick={() => onNavigate(item.path)}
+                title={item.label}
+                className={`sid-nav-item ${active ? 'active' : ''}`}
+              >
+                <span style={{ width: '18px', textAlign: 'center', flexShrink: 0, fontSize: '13px' }}>{item.icon}</span>
+                <span className="sid-nav-label" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {item.label}
+                </span>
+                {!collapsed && badgeText !== null && (
+                  <span style={{ background: 'var(--accent-red)', color: '#101316', fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '10px' }}>
+                    {badgeText}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </aside>
   );
 }
 ```
@@ -19779,6 +22293,700 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
 }
 ```
 
+## File: `frontend/src/components/Workspace/TradingWorkspace.jsx`
+```jsx
+import React, { useState, useRef, useEffect } from 'react';
+import { Watchlist } from '../Watchlist/Watchlist.jsx';
+import { Chart } from '../Chart/Chart.jsx';
+
+const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
+
+const MARKET_CATEGORIES = [
+  { id: 'ALL', label: 'All Markets', match: () => true },
+  { id: 'CRYPTO', label: 'Crypto', match: (w) => w.assetClass === 'CRYPTO' },
+  { id: 'FOREX', label: 'Forex', match: (w) => w.assetClass === 'FOREX' },
+  { id: 'COMMODITIES', label: 'Commodities', match: (w) => w.assetClass === 'COMMODITY_METALS' },
+  { id: 'INDICES', label: 'Indices & Equities', match: (w) => w.assetClass === 'EQUITY' || w.assetClass === 'ETF' }
+];
+
+export function TradingWorkspace({
+  selectedSymbol,
+  setSelectedSymbol,
+  selectedTimeframe,
+  setSelectedTimeframe,
+  watchlist,
+  candles,
+  analysis,
+  dataMode,
+  dataHealth,
+  userPrefs,
+  updateUserPrefs,
+  toggleFavoriteSymbol,
+  addSymbol,
+  removeSymbol,
+  overlays,
+  toggleOverlay,
+  paperPortfolio,
+  loadAnalysis,
+  microstructure,
+  mtfMatrix,
+  liquidityWalls,
+  tradeMarkers,
+  onNavigate,
+  onOpenTimeMachineWithPlan,
+  onCopyAiBrief,
+  copiedBrief,
+  canGoBack,
+  onGoBack,
+  onOpenHelp,
+  onNotice
+}) {
+  const [mobilePane, setMobilePane] = useState('CHART'); // MARKETS | CHART | SIGNAL | POSITIONS
+  const [leftWidth, setLeftWidth] = useState(255);
+  const [rightWidth, setRightWidth] = useState(355);
+  const [drawerHeight, setDrawerHeight] = useState(190);
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState('POSITIONS');
+  const [swappedSides, setSwappedSides] = useState(false);
+  const [splitChartMode, setSplitChartMode] = useState(false);
+  const [secondarySymbol, setSecondarySymbol] = useState('XAUUSD');
+  const [secondaryCandles, setSecondaryCandles] = useState([]);
+  const [indicatorMenuOpen, setIndicatorMenuOpen] = useState(false);
+  const [indicatorFilter, setIndicatorFilter] = useState('');
+  const [marketCat, setMarketCat] = useState('ALL');
+  const [stratPerf, setStratPerf] = useState([]);
+
+  const containerRef = useRef(null);
+
+  useEffect(() => {
+    if (!splitChartMode) return;
+    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}/${selectedTimeframe}?limit=200`)
+      .then((r) => r.json())
+      .then((j) => { if (j.data) setSecondaryCandles(j.data); })
+      .catch(() => {});
+  }, [splitChartMode, secondarySymbol, selectedTimeframe]);
+
+  useEffect(() => {
+    if (!drawerOpen || drawerTab !== 'PERFORMANCE') return;
+    fetch('/api/strategies/performance', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j?.data) setStratPerf(j.data); })
+      .catch(() => {});
+  }, [drawerOpen, drawerTab]);
+
+  const startColResize = (side) => (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const initW = side === 'LEFT' ? leftWidth : rightWidth;
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      if (side === 'LEFT') {
+        const next = swappedSides ? initW - dx : initW + dx;
+        setLeftWidth(Math.min(380, Math.max(190, next)));
+      } else {
+        const next = swappedSides ? initW + dx : initW - dx;
+        setRightWidth(Math.min(480, Math.max(280, next)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startDrawerResize = (e) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const initH = drawerHeight;
+    const onMove = (ev) => {
+      const dy = startY - ev.clientY;
+      setDrawerHeight(Math.min(360, Math.max(120, initH + dy)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const filteredWatchlist = watchlist.filter((w) => {
+    const cat = MARKET_CATEGORIES.find((c) => c.id === marketCat);
+    return cat ? cat.match(w) : true;
+  });
+
+  const activeItem = watchlist.find((w) => w.symbol === selectedSymbol);
+  const sig = analysis?.signal;
+  const plan = sig?.tradePlan;
+  const ind = analysis?.indicators;
+  const smc = analysis?.smc;
+  const orb = analysis?.dayTrader?.orb;
+  const prec = analysis?.precision || 2;
+  const isSimpleLayout = userPrefs?.chartLayout === 'SIMPLE';
+  const isBeginner = userPrefs?.experienceLevel === 'BEGINNER';
+
+  const effectiveOverlays = isSimpleLayout
+    ? { ema: true, sr: true, plan: true, bollinger: false, rsi: false, smc: false, orb: false }
+    : overlays;
+
+  const sigStateColor = sig?.state === 'CONFIRMED'
+    ? (sig.direction === 'bear' ? 'var(--accent-red)' : 'var(--accent-green)')
+    : sig?.state === 'POTENTIAL' ? 'var(--accent-cyan)'
+    : 'var(--accent-gold)';
+
+  const indicatorRows = ind ? [
+    { key: 'RSI (14)', val: ind.rsi14 ?? '--', color: ind.rsi14 > 70 ? 'var(--accent-red)' : ind.rsi14 < 30 ? 'var(--accent-green)' : 'var(--text-main)' },
+    { key: 'Support / Res', val: `${analysis?.structure?.nearestSupport?.level?.toFixed(prec) ?? '--'} / ${analysis?.structure?.nearestResistance?.level?.toFixed(prec) ?? '--'}` },
+    { key: 'RVOL / ADX', val: `${ind.rvol ?? '--'}x / ${ind.adx14 ?? '--'}` },
+    { key: 'EMA (20)', val: ind.ema20?.toFixed(prec) ?? '--' },
+    { key: 'VWAP', val: ind.vwap?.toFixed(prec) ?? '--' },
+    { key: 'Supertrend', val: ind.supertrendDir ? `${ind.supertrendDir.toUpperCase()} (${ind.supertrendLevel ?? '--'})` : '--', color: ind.supertrendDir === 'bull' ? 'var(--accent-green)' : 'var(--accent-red)' },
+    { key: 'MFI / CCI', val: `${ind.mfi14 ?? '--'} / ${ind.cci20 ?? '--'}` },
+    { key: 'HMA (16) / CMF', val: `${ind.hma16 ?? '--'} / ${ind.cmf20 ?? '--'}` },
+    { key: 'SAR / Pivot PP', val: `${ind.parabolicSarDir?.toUpperCase() || '--'} / ${analysis?.structure?.pivots?.pp ?? '--'}` },
+    { key: 'PDH / PDL', val: `${analysis?.structure?.sessionLevels?.pdh?.toFixed(prec) ?? '--'} / ${analysis?.structure?.sessionLevels?.pdl?.toFixed(prec) ?? '--'}` }
+  ].filter((r) => !indicatorFilter.trim() || r.key.toLowerCase().includes(indicatorFilter.toLowerCase())) : [];
+
+  const leftPanelEl = !leftCollapsed && (
+    <aside
+      className={`pane ${mobilePane !== 'MARKETS' ? 'pane-mobile-hidden' : ''}`}
+      style={{ width: `${leftWidth}px`, flexShrink: 0, borderRight: swappedSides ? 'none' : '1px solid var(--border-color)', borderLeft: swappedSides ? '1px solid var(--border-color)' : 'none', display: 'flex', flexDirection: 'column' }}
+    >
+      <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px', background: 'var(--bg-secondary)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
+            {activeItem?.assetClass || 'MARKET'} / {selectedSymbol}
+          </span>
+          <button type="button" onClick={() => setLeftCollapsed(true)} className="btn" style={{ padding: '1px 6px', fontSize: '10px' }} title="Collapse Watchlist Panel">
+            ✕
+          </button>
+        </div>
+        <select
+          aria-label="Workspace market category"
+          value={marketCat}
+          onChange={(e) => {
+            setMarketCat(e.target.value);
+            const firstMatch = watchlist.find((w) => MARKET_CATEGORIES.find((c) => c.id === e.target.value)?.match(w));
+            if (firstMatch) setSelectedSymbol(firstMatch.symbol);
+          }}
+          style={{ width: '100%', padding: '4px 6px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}
+        >
+          {MARKET_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        </select>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        <Watchlist
+          watchlist={filteredWatchlist}
+          selectedSymbol={selectedSymbol}
+          favoriteSymbols={userPrefs?.favoriteSymbols || []}
+          onToggleFavorite={toggleFavoriteSymbol}
+          onSelectSymbol={(sym) => {
+            setSelectedSymbol(sym);
+            setMobilePane('CHART');
+          }}
+          onAddSymbol={addSymbol}
+          onRemoveSymbol={removeSymbol}
+        />
+      </div>
+    </aside>
+  );
+
+  const rightPanelEl = !rightCollapsed && (
+    <section
+      className={`pane ${mobilePane !== 'SIGNAL' ? 'pane-mobile-hidden' : ''}`}
+      style={{ width: `${rightWidth}px`, flexShrink: 0, padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', borderLeft: swappedSides ? 'none' : '1px solid var(--border-color)', borderRight: swappedSides ? '1px solid var(--border-color)' : 'none' }}
+    >
+      <div className="card">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
+            AI Intelligence ({selectedSymbol} · {selectedTimeframe})
+          </span>
+          <div style={{ display: 'flex', gap: '4px' }}>
+            <button onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }} title="Toggle favorite">
+              {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? '★' : '☆'}
+            </button>
+            <button aria-label="Copy AI Brief" onClick={onCopyAiBrief} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+              {copiedBrief ? '✓' : 'Brief'}
+            </button>
+            <button aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+              ↻
+            </button>
+            <button type="button" onClick={() => setRightCollapsed(true)} className="btn" style={{ padding: '2px 6px', fontSize: '10px' }} title="Collapse AI Panel">
+              ✕
+            </button>
+          </div>
+        </div>
+
+        {/* Headline Decision Card + Timestamp/Source */}
+        <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+            <div style={{ fontSize: '17px', fontWeight: 800, color: sigStateColor }}>
+              {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'ANALYZING...'}
+            </div>
+            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 700 }}>
+              {sig?.score ?? 0}/100
+            </div>
+          </div>
+          <div style={{ height: '4px', background: 'var(--bg-primary)', borderRadius: '3px', marginTop: '7px', overflow: 'hidden' }}>
+            <div style={{ width: `${sig?.score || 0}%`, height: '100%', background: sigStateColor, transition: 'width 0.3s ease' }} />
+          </div>
+          <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '6px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '4px' }}>
+            <span>Regime: <strong style={{ color: 'var(--text-main)' }}>{analysis?.structure?.trend || '--'}</strong></span>
+            <span>HTF: <strong style={{ color: 'var(--accent-cyan)' }}>{analysis?.htfBias?.bias?.toUpperCase() || 'N/A'}</strong></span>
+            <span>Agreement: <strong>{sig?.confidence ?? 0}%</strong></span>
+          </div>
+          <div style={{ fontSize: '9px', color: 'var(--text-muted)', marginTop: '4px', fontFamily: 'var(--font-mono)' }}>
+            Source: {analysis?.dataSource || activeItem?.feed || 'feed'} · {analysis?.timestamp ? new Date(analysis.timestamp).toLocaleTimeString() : '--'}
+          </div>
+        </div>
+
+        {/* Supporting & Contradictions */}
+        {(sig?.reasons?.length > 0 || sig?.risks?.length > 0 || sig?.contradictions?.length > 0) && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', marginBottom: '8px', fontSize: '11px' }}>
+            {sig?.reasons?.length > 0 && (
+              <div style={{ padding: '7px 10px', background: 'rgba(32, 201, 151, 0.08)', border: '1px solid rgba(32, 201, 151, 0.28)', borderRadius: '5px' }}>
+                <strong style={{ color: 'var(--accent-green)' }}>Supporting Evidence:</strong>
+                {sig.reasons.slice(0, 2).map((r, i) => <div key={`sp-${i}`}>• [{r.group}] {r.text}</div>)}
+              </div>
+            )}
+            {(sig?.risks?.length > 0 || sig?.contradictions?.length > 0) && (
+              <div style={{ padding: '7px 10px', background: 'rgba(214, 180, 106, 0.08)', border: '1px solid rgba(214, 180, 106, 0.3)', borderRadius: '5px' }}>
+                <strong style={{ color: 'var(--accent-gold)' }}>{sig?.state === 'NO_TRADE' ? 'Why No Trade:' : 'Risks & Contradictions:'}</strong>
+                {(sig?.risks || []).slice(0, 2).map((r, i) => <div key={`rk-${i}`}>• {r}</div>)}
+                {(sig?.contradictions || []).slice(0, 2).map((c, i) => <div key={`ct-${i}`}>• [{c.group}] {c.text}</div>)}
+              </div>
+            )}
+          </div>
+        )}
+
+        {plan && (
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', marginBottom: '8px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '6px' }}>
+              <strong>Setup Reasoning ({plan.side})</strong>
+              <span style={{ color: 'var(--accent-cyan)' }}>RRR {plan.targetR}R ({userPrefs.riskProfile})</span>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
+              <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>ENTRY</span>{plan.entry}</div>
+              <div><span style={{ fontSize: '9px', color: 'var(--accent-red)', display: 'block' }}>STOP LOSS</span>{plan.stopLoss}</div>
+              <div><span style={{ fontSize: '9px', color: 'var(--accent-green)', display: 'block' }}>TARGET</span>{plan.takeProfit}</div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <button onClick={() => onOpenTimeMachineWithPlan(selectedSymbol, plan)} className="btn" style={{ fontSize: '11px', padding: '5px' }}>Backtest / Replay</button>
+              <button onClick={() => onNavigate('/paper')} className="btn btn-primary" style={{ fontSize: '11px', padding: '5px' }}>Size &amp; Review →</button>
+            </div>
+          </div>
+        )}
+
+        <details style={{ marginTop: '6px' }}>
+          <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--accent-cyan)', padding: '5px 0' }}>
+            Technical Indicators ({indicatorRows.length})
+          </summary>
+          <input
+            aria-label="Search indicators"
+            value={indicatorFilter}
+            onChange={(e) => setIndicatorFilter(e.target.value)}
+            placeholder="Filter indicator..."
+            style={{ width: '100%', padding: '4px 7px', fontSize: '11px', marginBottom: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          />
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '11px' }}>
+            {indicatorRows.map((row) => (
+              <div key={row.key} style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                <span style={{ color: 'var(--text-muted)', fontSize: '9px', display: 'block' }}>{row.key}</span>
+                <strong style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: row.color || 'var(--text-main)' }}>{row.val}</strong>
+              </div>
+            ))}
+          </div>
+        </details>
+
+        {!isBeginner && (
+          <details style={{ marginTop: '6px' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--accent-gold)', padding: '5px 0' }}>
+              SMC &amp; Liquidity Structure ({smc?.orderBlocks?.length || 0} OB · {smc?.fvgs?.length || 0} FVG)
+            </summary>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+              <div>ORB: <strong style={{ color: 'var(--text-main)' }}>{orb?.status || '--'}</strong></div>
+              <div>Dealing Range: <strong style={{ color: 'var(--text-main)' }}>{smc?.dealingRange?.zone || '--'}</strong> (Eq: {smc?.dealingRange?.equilibrium ?? '--'})</div>
+              <div>Liquidity Pools: EQH {smc?.liquidityPools?.eqh?.length || 0} / EQL {smc?.liquidityPools?.eql?.length || 0}</div>
+            </div>
+          </details>
+        )}
+      </div>
+
+      {!isBeginner && microstructure?.available && (
+        <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)' }}>L2 Depth ({microstructure.source})</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: microstructure.imbalancePct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+              Imbal: {microstructure.imbalancePct}%
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
+            <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
+            <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SPREAD</span>{microstructure.spread}</div>
+            <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : (microstructure.spotVolume24h != null ? Math.round(microstructure.spotVolume24h).toLocaleString() : '--')}</div>
+          </div>
+        </div>
+      )}
+
+      {Array.isArray(mtfMatrix?.matrix) && mtfMatrix.matrix.length > 0 && (
+        <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>MTF Alignment</span>
+            <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+              {mtfMatrix.consensus || 'MIXED'}
+            </span>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+            {mtfMatrix.matrix.slice(0, 5).map((info) => {
+              const isBull = info.direction === 'bull' || info.trend === 'UPTREND';
+              const isBear = info.direction === 'bear' || info.trend === 'DOWNTREND';
+              return (
+                <div key={info.timeframe} style={{ padding: '4px', background: 'var(--bg-secondary)', borderRadius: '3px', textAlign: 'center' }} title={`${info.timeframe}: ${info.trend}`}>
+                  <div style={{ color: 'var(--text-muted)', fontSize: '9px' }}>{info.timeframe}</div>
+                  <div style={{ fontWeight: 700, color: isBull ? 'var(--accent-green)' : isBear ? 'var(--accent-red)' : 'var(--accent-gold)' }}>
+                    {info.score ?? '--'}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {!isBeginner && liquidityWalls?.available && ((liquidityWalls.bidWalls?.length || 0) > 0 || (liquidityWalls.askWalls?.length || 0) > 0) && (
+        <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+          <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase', marginBottom: '4px' }}>
+            Liquidity Walls ({liquidityWalls.source})
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+            <div>
+              <span style={{ color: 'var(--accent-green)', fontSize: '9px', display: 'block' }}>TOP BID WALL</span>
+              {liquidityWalls.bidWalls?.[0] ? `${liquidityWalls.bidWalls[0].price} ($${Number(liquidityWalls.bidWalls[0].notionalUsd).toLocaleString()})` : '--'}
+            </div>
+            <div>
+              <span style={{ color: 'var(--accent-red)', fontSize: '9px', display: 'block' }}>TOP ASK WALL</span>
+              {liquidityWalls.askWalls?.[0] ? `${liquidityWalls.askWalls[0].price} ($${Number(liquidityWalls.askWalls[0].notionalUsd).toLocaleString()})` : '--'}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+
+  const centerPanelEl = (
+    <section
+      className={`pane ${mobilePane !== 'CHART' ? 'pane-mobile-hidden' : ''}`}
+      style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+    >
+      {/* Chart & Workspace Adaptive Toolbar */}
+      <div style={{ padding: '6px 10px', borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '3px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {leftCollapsed && (
+            <button type="button" onClick={() => setLeftCollapsed(false)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>+ Watchlist</button>
+          )}
+          {TIMEFRAMES.map((tf) => (
+            <button
+              key={tf}
+              onClick={() => setSelectedTimeframe(tf)}
+              style={{
+                padding: '3px 7px',
+                borderRadius: '4px',
+                border: '1px solid var(--border-color)',
+                fontSize: '10px',
+                fontWeight: 700,
+                cursor: 'pointer',
+                background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                color: selectedTimeframe === tf ? '#101316' : 'var(--text-muted)'
+              }}
+            >
+              {tf}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: '5px', alignItems: 'center', position: 'relative', flexWrap: 'wrap' }}>
+          <select
+            aria-label="Workspace tier"
+            value={userPrefs.experienceLevel || 'INTERMEDIATE'}
+            onChange={(e) => updateUserPrefs({ experienceLevel: e.target.value })}
+            style={{ padding: '3px 6px', fontSize: '10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          >
+            <option value="BEGINNER">Beginner</option>
+            <option value="INTERMEDIATE">Intermediate</option>
+            <option value="ADVANCED">Advanced</option>
+            <option value="PROFESSIONAL">Professional</option>
+          </select>
+          <select
+            aria-label="Trading style"
+            value={userPrefs.tradingStyle || 'INTRADAY'}
+            onChange={(e) => updateUserPrefs({ tradingStyle: e.target.value })}
+            style={{ padding: '3px 6px', fontSize: '10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          >
+            <option value="SCALPING">Scalping</option>
+            <option value="INTRADAY">Intraday</option>
+            <option value="SWING">Swing</option>
+            <option value="POSITION">Position</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => updateUserPrefs({ chartLayout: isSimpleLayout ? 'ADVANCED' : 'SIMPLE' })}
+            className="btn"
+            style={{ padding: '3px 7px', fontSize: '10px' }}
+          >
+            {isSimpleLayout ? 'Simple Chart' : 'Adv Chart'}
+          </button>
+          {!isSimpleLayout && (
+            <>
+              <button onClick={() => setIndicatorMenuOpen(!indicatorMenuOpen)} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>
+                Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
+              </button>
+              <button onClick={() => setSplitChartMode(!splitChartMode)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}>
+                {splitChartMode ? '1x1' : '1x2 Split'}
+              </button>
+            </>
+          )}
+          <button type="button" onClick={() => setSwappedSides(!swappedSides)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }} title="Rearrange Left/Right Panels">
+            ⇄ Swap Panels
+          </button>
+          <button type="button" onClick={() => setDrawerOpen(!drawerOpen)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', borderColor: drawerOpen ? 'var(--accent-gold)' : undefined }}>
+            {drawerOpen ? 'Hide Positions ▾' : `Positions (${paperPortfolio?.positions?.length ?? 0}) ▴`}
+          </button>
+          {rightCollapsed && (
+            <button type="button" onClick={() => setRightCollapsed(false)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>+ AI Panel</button>
+          )}
+          {indicatorMenuOpen && !isSimpleLayout && (
+            <div style={{ position: 'absolute', right: 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '200px', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
+              {[
+                { key: 'ema', label: 'EMA (20/50)' },
+                { key: 'sr', label: 'Support / Resistance' },
+                { key: 'bollinger', label: 'Bollinger Bands' },
+                { key: 'rsi', label: 'RSI Pane' },
+                { key: 'smc', label: 'SMC / OrderBlocks' },
+                { key: 'orb', label: 'Opening Range (ORB)' },
+                { key: 'plan', label: 'Entry / SL / TP Plan' }
+              ].map((ov) => (
+                <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
+                  {ov.label}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main Chart Canvas */}
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: splitChartMode ? 'column' : 'row' }}>
+        <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
+          <Chart
+            symbol={selectedSymbol}
+            timeframe={selectedTimeframe}
+            candles={candles}
+            overlays={effectiveOverlays}
+            analysis={analysis}
+            dataMode={dataMode}
+            dataHealth={dataHealth}
+            chartPrefs={userPrefs}
+            activePositions={paperPortfolio?.positions || []}
+            pendingOrders={paperPortfolio?.pendingOrders || []}
+            tradeMarkers={tradeMarkers?.closed || []}
+          />
+        </div>
+        {splitChartMode && !isSimpleLayout && (
+          <div style={{ flex: 1, minHeight: 0, width: '100%', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column' }}>
+            <div style={{ padding: '4px 10px', background: 'var(--bg-secondary)', fontSize: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Compare Asset:</span>
+              <select aria-label="Compare secondary symbol" value={secondarySymbol} onChange={(e) => setSecondarySymbol(e.target.value)} style={{ background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+                {watchlist.map((w) => <option key={w.symbol} value={w.symbol}>{w.symbol}</option>)}
+              </select>
+            </div>
+            <div style={{ flex: 1, minHeight: 0 }}>
+              <Chart
+                symbol={secondarySymbol}
+                timeframe={selectedTimeframe}
+                candles={secondaryCandles}
+                overlays={{ ema: true, rsi: false }}
+                dataMode={watchlist.find((w) => w.symbol === secondarySymbol)?.dataMode || 'LIVE'}
+                chartPrefs={userPrefs}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  return (
+    <div ref={containerRef} className="workspace-split-shell">
+      {/* Compact Breadcrumb + Back Navigation Strip */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', fontSize: '11px', flexShrink: 0 }}>
+        <div className="breadcrumbs">
+          {canGoBack && (
+            <button type="button" onClick={onGoBack} style={{ color: 'var(--accent-cyan)', fontWeight: 700, marginRight: '4px' }}>
+              ← Back
+            </button>
+          )}
+          <button type="button" onClick={() => onNavigate('/dashboard')}>Home</button>
+          <span>/</span>
+          <span>Market Intelligence</span>
+          <span>/</span>
+          <strong style={{ color: 'var(--text-main)' }}>Trading Workspace ({selectedSymbol})</strong>
+        </div>
+        {onOpenHelp && (
+          <button type="button" onClick={() => onOpenHelp('trading-workspace')} style={{ background: 'none', border: 'none', color: 'var(--accent-gold)', cursor: 'pointer', fontSize: '11px', fontWeight: 700 }}>
+            ? Workspace Guide
+          </button>
+        )}
+      </div>
+
+      {/* Mobile Sub-Navigation */}
+      <div className="mobile-pane-tabs" role="tablist" aria-label="Mobile pane switcher">
+        {[
+          { id: 'MARKETS', label: `Markets (${selectedSymbol})` },
+          { id: 'CHART', label: `Chart (${selectedTimeframe})` },
+          { id: 'SIGNAL', label: `AI (${sig?.score ?? 0})` },
+          { id: 'POSITIONS', label: `Pos (${paperPortfolio?.positions?.length ?? 0})` }
+        ].map((p) => (
+          <button
+            key={p.id}
+            role="tab"
+            aria-selected={mobilePane === p.id}
+            onClick={() => {
+              setMobilePane(p.id);
+              if (p.id === 'POSITIONS') setDrawerOpen(true);
+            }}
+            className={`mobile-pane-btn ${mobilePane === p.id ? 'active' : ''}`}
+          >
+            {p.label}
+          </button>
+        ))}
+      </div>
+
+      {/* 3-Panel Resizable Columns */}
+      <div className="workspace-columns">
+        {swappedSides ? rightPanelEl : leftPanelEl}
+        {(swappedSides ? !rightCollapsed : !leftCollapsed) && (
+          <div className="resizer-col" onMouseDown={startColResize(swappedSides ? 'RIGHT' : 'LEFT')} title="Drag to resize panel" />
+        )}
+        {centerPanelEl}
+        {(swappedSides ? !leftCollapsed : !rightCollapsed) && (
+          <div className="resizer-col" onMouseDown={startColResize(swappedSides ? 'LEFT' : 'RIGHT')} title="Drag to resize panel" />
+        )}
+        {swappedSides ? leftPanelEl : rightPanelEl}
+      </div>
+
+      {/* Bottom Execution Drawer (Desktop Resizable / Mobile Tab) */}
+      {(drawerOpen || mobilePane === 'POSITIONS') && (
+        <>
+          <div className="resizer-row" onMouseDown={startDrawerResize} title="Drag to resize bottom drawer" />
+          <div style={{ height: mobilePane === 'POSITIONS' ? '260px' : `${drawerHeight}px`, background: 'var(--bg-secondary)', borderTop: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '5px 12px', borderBottom: '1px solid var(--border-color)', gap: '8px', overflowX: 'auto' }}>
+              <div style={{ display: 'flex', gap: '4px' }}>
+                {[
+                  { id: 'POSITIONS', label: `Open Positions (${paperPortfolio?.positions?.length ?? 0})` },
+                  { id: 'ORDERS', label: `Pending Orders (${paperPortfolio?.pendingOrders?.length ?? 0})` },
+                  { id: 'HISTORY', label: `Trade History` },
+                  { id: 'PERFORMANCE', label: `Strategy Perf` },
+                  { id: 'LOGS', label: `Execution Logs (${paperPortfolio?.recentOrders?.length ?? 0})` }
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDrawerTab(t.id)}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '4px',
+                      border: 'none',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      background: drawerTab === t.id ? 'var(--accent-cyan)' : 'transparent',
+                      color: drawerTab === t.id ? '#101316' : 'var(--text-muted)'
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ padding: '2px 8px', fontSize: '10px' }}>Full Paper Desk →</button>
+                <button type="button" onClick={() => { setDrawerOpen(false); if (mobilePane === 'POSITIONS') setMobilePane('CHART'); }} className="btn" style={{ padding: '2px 8px', fontSize: '10px' }}>✕</button>
+              </div>
+            </div>
+
+            <div style={{ flex: 1, overflowY: 'auto', padding: '8px 12px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+              {drawerTab === 'POSITIONS' && (
+                (paperPortfolio?.positions || []).length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    {paperPortfolio.positions.map((p) => (
+                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '4px' }}>
+                        <span><strong>{p.symbol}</strong> {p.side} {p.qty} @ {p.entryPrice} → {p.markPrice}</span>
+                        <span style={{ color: p.unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                          {p.unrealizedPnl >= 0 ? `+$${p.unrealizedPnl}` : `-$${Math.abs(p.unrealizedPnl)}`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : <div style={{ color: 'var(--text-muted)' }}>No active positions. Use Paper Desk after verifying risk checks.</div>
+              )}
+
+              {drawerTab === 'ORDERS' && (
+                (paperPortfolio?.pendingOrders || []).length > 0 ? (
+                  paperPortfolio.pendingOrders.map((o) => (
+                    <div key={o.id} style={{ padding: '5px 8px', borderBottom: '1px solid var(--border-color)' }}>
+                      {o.symbol} {o.orderType} {o.side} {o.qty} @ {o.triggerPrice} ({o.timeInForce})
+                    </div>
+                  ))
+                ) : <div style={{ color: 'var(--text-muted)' }}>No pending resting orders.</div>
+              )}
+
+              {drawerTab === 'HISTORY' && (
+                (tradeMarkers?.closed || []).length > 0 ? (
+                  tradeMarkers.closed.map((t) => (
+                    <div key={t.id} style={{ padding: '5px 8px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>#{t.id} {t.side} {t.entryPrice} → {t.exitPrice}</span>
+                      <span style={{ color: (t.pnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${t.pnl}</span>
+                    </div>
+                  ))
+                ) : <div style={{ color: 'var(--text-muted)' }}>No closed trades on {selectedSymbol} yet. Open Trade Journal for full ledger.</div>
+              )}
+
+              {drawerTab === 'PERFORMANCE' && (
+                stratPerf.length > 0 ? (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+                    {stratPerf.map((s) => (
+                      <div key={s.strategyId || s.name} style={{ padding: '7px 9px', background: 'var(--bg-card)', borderRadius: '4px' }}>
+                        <strong>{s.name}</strong>: {s.trades} trades · Win {s.winRate}% · ${(s.totalPnl || 0).toFixed(2)}
+                      </div>
+                    ))}
+                  </div>
+                ) : <div style={{ color: 'var(--text-muted)' }}>No strategy attribution metrics recorded yet.</div>
+              )}
+
+              {drawerTab === 'LOGS' && (
+                (paperPortfolio?.recentOrders || []).length > 0 ? (
+                  paperPortfolio.recentOrders.slice(0, 15).map((o) => (
+                    <div key={o.id} style={{ padding: '4px 8px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between' }}>
+                      <span>{o.symbol} {o.side} {o.qty} @ {o.entryPrice} [{o.status}]</span>
+                      <span style={{ color: 'var(--text-muted)' }}>{o.source}</span>
+                    </div>
+                  ))
+                ) : <div style={{ color: 'var(--text-muted)' }}>No execution logs recorded in this session yet.</div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/main.jsx`
 ```jsx
 import React from 'react';
@@ -19787,7 +22995,20 @@ import App from './App.jsx';
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      if (reg.waiting) {
+        window.dispatchEvent(new CustomEvent('sid:sw-update', { detail: { registration: reg } }));
+      }
+      reg.addEventListener('updatefound', () => {
+        const nextWorker = reg.installing;
+        if (!nextWorker) return;
+        nextWorker.addEventListener('statechange', () => {
+          if (nextWorker.state === 'installed' && navigator.serviceWorker.controller) {
+            window.dispatchEvent(new CustomEvent('sid:sw-update', { detail: { registration: reg } }));
+          }
+        });
+      });
+    }).catch(() => {});
   });
 }
 
@@ -19796,6 +23017,281 @@ ReactDOM.createRoot(document.getElementById('root')).render(
     <App />
   </React.StrictMode>
 );
+
+const bootSplash = document.getElementById('sid-boot-splash');
+if (bootSplash) bootSplash.remove();
+```
+
+## File: `frontend/src/router/routes.js`
+```javascript
+import { useState, useEffect, useCallback } from 'react';
+
+export const ROUTE_TABLE = {
+  '/': {
+    path: '/',
+    view: 'LANDING',
+    title: 'SID ALGO',
+    section: 'Public',
+    description: 'Quantitative Intelligence & Institutional Trading Platform',
+    parentPath: null,
+    protected: false,
+    helpTopicId: 'navigation-command'
+  },
+  '/login': {
+    path: '/login',
+    view: 'AUTH_LOGIN',
+    title: 'Sign In',
+    section: 'Account',
+    description: 'Sign in to your SID ALGO workstation',
+    parentPath: '/',
+    protected: false,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/register': {
+    path: '/register',
+    view: 'AUTH_REGISTER',
+    title: 'Create Account',
+    section: 'Account',
+    description: 'Register a new SID ALGO account',
+    parentPath: '/',
+    protected: false,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/forgot-password': {
+    path: '/forgot-password',
+    view: 'AUTH_FORGOT',
+    title: 'Password Recovery',
+    section: 'Account',
+    description: 'Recover or reset account password',
+    parentPath: '/login',
+    protected: false,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/verify-email': {
+    path: '/verify-email',
+    view: 'AUTH_VERIFY',
+    title: 'Verify Email',
+    section: 'Account',
+    description: 'Confirm your registered email address',
+    parentPath: '/login',
+    protected: true,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/onboarding': {
+    path: '/onboarding',
+    view: 'ONBOARDING',
+    title: 'Workspace Setup',
+    section: 'Getting Started',
+    description: 'Configure your market preferences, experience level, and trading style',
+    parentPath: '/dashboard',
+    protected: false,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/dashboard': {
+    path: '/dashboard',
+    view: 'OVERVIEW',
+    title: 'Control Centre',
+    section: 'Overview',
+    description: 'SID Intelligence Centre, market status, monitored assets, and contextual next steps',
+    parentPath: '/',
+    protected: true,
+    helpTopicId: 'navigation-command'
+  },
+  '/workspace': {
+    path: '/workspace',
+    view: 'TERMINAL',
+    title: 'Trading Workspace',
+    section: 'Market Intelligence',
+    description: '3-panel resizable watchlist, advanced chart, AI structure intelligence & live positions drawer',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'trading-workspace'
+  },
+  '/scanner': {
+    path: '/scanner',
+    view: 'SCANNER',
+    title: 'Market Scanner',
+    section: 'Market Intelligence',
+    description: 'Multi-asset trend, HTF alignment, confluence score & setup screener',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'trading-workspace'
+  },
+  '/ai': {
+    path: '/ai',
+    view: 'AI_OFFICER',
+    title: 'AI Intelligence',
+    section: 'Market Intelligence',
+    description: 'Regime detection, BOS/CHoCH/FVG structure reasoning, adversarial setup challenge & verification',
+    parentPath: '/workspace',
+    protected: true,
+    helpTopicId: 'ai-smc-intelligence'
+  },
+  '/news': {
+    path: '/news',
+    view: 'NEWS',
+    title: 'News & Economic Events',
+    section: 'Market Intelligence',
+    description: 'Breaking headlines, FRED/calendar surprise releases, +15m/+30m/+60m market impact & SEC filings',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'data-health-feeds'
+  },
+  '/macro': {
+    path: '/macro',
+    view: 'MACRO',
+    title: 'Macro Context',
+    section: 'Market Intelligence',
+    description: 'Real yields (DFII10), Dollar Index (DTWEXBGS), CFTC gold positioning & Fear/Greed telemetry',
+    parentPath: '/news',
+    protected: true,
+    helpTopicId: 'data-health-feeds'
+  },
+  '/paper': {
+    path: '/paper',
+    view: 'PAPER',
+    title: 'Strategies, Portfolio & Risk',
+    section: 'Algorithmic Trading',
+    description: 'Strategy Registry, Autonomous Paper Bot, 13-Gate Risk Firewall & Execution Desk',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'risk-paper-execution'
+  },
+  '/backtesting': {
+    path: '/backtesting',
+    view: 'RESEARCH',
+    title: 'Backtesting & Time Machine',
+    section: 'Analytics',
+    description: 'Point-in-time historical BacktestEngine, 70/30 Walk-Forward OOS, Concept Edge Lab & CUSUM Drift',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'backtesting-replay'
+  },
+  '/replay': {
+    path: '/replay',
+    view: 'REPLAY',
+    title: 'Market Replay Studio',
+    section: 'Analytics',
+    description: 'Step-by-step historical candle replay with strict PIT isolation',
+    parentPath: '/backtesting',
+    protected: true,
+    helpTopicId: 'backtesting-replay'
+  },
+  '/journal': {
+    path: '/journal',
+    view: 'JOURNAL',
+    title: 'Trade Journal & Performance',
+    section: 'Analytics',
+    description: 'Closed trade audit log, R-multiple analytics, CSV import/export & AI post-mortem interviews',
+    parentPath: '/paper',
+    protected: true,
+    helpTopicId: 'backtesting-replay'
+  },
+  '/alerts': {
+    path: '/alerts',
+    view: 'ALERTS',
+    title: 'System Health, Alerts & Ledger',
+    section: 'Risk Management',
+    description: 'Alert rules, webhook delivery logs, provider health diagnostics & cryptographic signal ledger',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'data-health-feeds'
+  },
+  '/settings': {
+    path: '/settings',
+    view: 'SETTINGS',
+    title: 'Account & Preferences',
+    section: 'Account',
+    description: 'Profile, workspace complexity, theme, operating mode & AES-256-GCM broker vault',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'onboarding-account-security'
+  },
+  '/help': {
+    path: '/help',
+    view: 'HELP',
+    title: 'Help Centre & User Guide',
+    section: 'Help',
+    description: 'Interactive documentation, visual step-by-step guides, glossary & grounded Q&A',
+    parentPath: '/dashboard',
+    protected: false,
+    helpTopicId: 'navigation-command'
+  }
+};
+
+export const PATH_ALIASES = {
+  '/overview': '/dashboard',
+  '/terminal': '/workspace',
+  '/analysis': '/workspace',
+  '/strategies': '/paper',
+  '/portfolio': '/paper',
+  '/risk': '/paper',
+  '/account': '/settings',
+  '/guide': '/help'
+};
+
+export function resolveRoute(rawPath) {
+  const clean = String(rawPath || '/').split('?')[0].replace(/\/+$/, '') || '/';
+  const aliased = PATH_ALIASES[clean] || clean;
+  return ROUTE_TABLE[aliased] || ROUTE_TABLE['/dashboard'];
+}
+
+export function useAppRouter() {
+  const [pathname, setPathname] = useState(() => resolveRoute(window.location.pathname).path);
+  const [historyStack, setHistoryStack] = useState([resolveRoute(window.location.pathname).path]);
+  const [intendedPath, setIntendedPath] = useState(null);
+
+  useEffect(() => {
+    const onPop = () => {
+      const next = resolveRoute(window.location.pathname).path;
+      setPathname(next);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const navigate = useCallback((targetPath, { replace = false } = {}) => {
+    const resolved = resolveRoute(targetPath).path;
+    if (resolved !== window.location.pathname) {
+      if (replace) {
+        window.history.replaceState({}, '', resolved);
+      } else {
+        window.history.pushState({}, '', resolved);
+      }
+    }
+    setPathname(resolved);
+    setHistoryStack((prev) => {
+      if (replace) return [...prev.slice(0, -1), resolved];
+      if (prev[prev.length - 1] === resolved) return prev;
+      return [...prev.slice(-19), resolved];
+    });
+  }, []);
+
+  const goBack = useCallback(() => {
+    const route = resolveRoute(pathname);
+    if (historyStack.length > 1) {
+      window.history.back();
+      return;
+    }
+    if (route.parentPath) {
+      navigate(route.parentPath);
+    } else {
+      navigate('/');
+    }
+  }, [pathname, historyStack.length, navigate]);
+
+  const currentRoute = resolveRoute(pathname);
+
+  return {
+    pathname,
+    currentRoute,
+    navigate,
+    goBack,
+    canGoBack: historyStack.length > 1 || Boolean(currentRoute.parentPath),
+    intendedPath,
+    setIntendedPath
+  };
+}
 ```
 
 ## File: `frontend/src/stores/marketStore.js`
@@ -19810,15 +23306,20 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
 const DEFAULT_USER_PREFS = {
+  preferredMarket: 'ALL',
+  experienceLevel: 'INTERMEDIATE',
   tradingStyle: 'INTRADAY',
+  chartLayout: 'ADVANCED',
+  executionPreference: 'MANUAL_ONLY',
   riskProfile: 'MODERATE',
   signalPreference: 'BOTH',
-  accentColor: '#06b6d4',
+  accentColor: '#20C9A6',
   density: 'COMFORTABLE',
-  bullColor: '#10b981',
-  bearColor: '#ef4444',
+  bullColor: '#20C997',
+  bearColor: '#F06464',
   showGrid: true,
   showVolume: true,
+  sidebarCollapsed: false,
   favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD'],
   recentSymbols: ['BTCUSDT']
 };
@@ -19843,7 +23344,14 @@ export function useMarketStore() {
   const [paperPortfolio, setPaperPortfolio] = useState(null);
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
   const [executionState, setExecutionState] = useState(null);
-  const [authState, setAuthState] = useState({ authRequired: false, authenticated: true });
+  const [authState, setAuthState] = useState({
+    authRequired: false,
+    authenticated: true,
+    operatorUnlocked: false,
+    user: null,
+    sessionLoaded: false,
+    guestExplore: typeof sessionStorage !== 'undefined' && sessionStorage.getItem('sid_guest_explore') === '1'
+  });
   const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
@@ -19864,7 +23372,7 @@ export function useMarketStore() {
   }, [theme]);
 
   useEffect(() => {
-    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#06b6d4');
+    document.documentElement.style.setProperty('--accent-cyan', userPrefs.accentColor || '#20C9A6');
     document.documentElement.dataset.density = userPrefs.density || 'COMFORTABLE';
     try {
       localStorage.setItem('sid_algo_prefs_v1', JSON.stringify(userPrefs));
@@ -19872,7 +23380,16 @@ export function useMarketStore() {
   }, [userPrefs]);
 
   const updateUserPrefs = useCallback((patch) => {
-    setUserPrefs((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
+    setUserPrefs((prev) => {
+      const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) };
+      fetch('/api/account/preferences', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next)
+      }).catch(() => {});
+      return next;
+    });
   }, []);
 
   const selectInstrument = useCallback((sym) => {
@@ -20040,9 +23557,17 @@ export function useMarketStore() {
       if (!res.ok) return null;
       const json = await res.json();
       if (json.data) {
+        const nextUser = json.data.user || null;
+        if (nextUser?.preferences) {
+          setUserPrefs((prev) => ({ ...prev, ...nextUser.preferences }));
+        }
         const next = {
           authRequired: Boolean(json.data.authRequired),
-          authenticated: Boolean(json.data.authenticated)
+          authenticated: Boolean(json.data.authenticated),
+          operatorUnlocked: Boolean(json.data.operatorUnlocked),
+          user: nextUser,
+          sessionLoaded: true,
+          guestExplore: typeof sessionStorage !== 'undefined' && sessionStorage.getItem('sid_guest_explore') === '1'
         };
         setAuthState(next);
         return next;
@@ -20075,6 +23600,138 @@ export function useMarketStore() {
     }
   }, []);
 
+  const registerUser = useCallback(async ({ email, name, password }) => {
+    const res = await fetch('/api/auth/register', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, name, password })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Registration failed');
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    const u = json.data?.user || null;
+    if (u?.preferences) setUserPrefs((prev) => ({ ...prev, ...u.preferences }));
+    setAuthState((prev) => ({
+      ...prev,
+      authenticated: true,
+      user: u,
+      sessionLoaded: true,
+      guestExplore: false
+    }));
+    setWsNonce((n) => n + 1);
+    refreshPortfolio();
+    refreshAutoTrader();
+    refreshExecutionState();
+    pushToast(`Welcome to SID ALGO, ${u?.name || 'Trader'}`, 'success');
+    return json.data;
+  }, [refreshPortfolio, refreshAutoTrader, refreshExecutionState, pushToast]);
+
+  const loginUser = useCallback(async ({ email, password }) => {
+    const res = await fetch('/api/auth/user-login', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Login failed');
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    const u = json.data?.user || null;
+    if (u?.preferences) setUserPrefs((prev) => ({ ...prev, ...u.preferences }));
+    setAuthState((prev) => ({
+      ...prev,
+      authenticated: true,
+      user: u,
+      sessionLoaded: true,
+      guestExplore: false
+    }));
+    setWsNonce((n) => n + 1);
+    refreshPortfolio();
+    refreshAutoTrader();
+    refreshExecutionState();
+    pushToast(`Signed in as ${u?.name || u?.email}`, 'success');
+    return u;
+  }, [refreshPortfolio, refreshAutoTrader, refreshExecutionState, pushToast]);
+
+  const verifyEmail = useCallback(async (code) => {
+    const res = await fetch('/api/auth/verify-email', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Verification failed');
+    const u = json.data?.user || null;
+    setAuthState((prev) => ({ ...prev, user: u }));
+    pushToast('Email verified successfully', 'success');
+    return u;
+  }, [pushToast]);
+
+  const resendVerification = useCallback(async () => {
+    const res = await fetch('/api/auth/resend-verification', { method: 'POST', credentials: 'include' });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Could not reissue verification code');
+    return json.data;
+  }, []);
+
+  const forgotPassword = useCallback(async (email) => {
+    const res = await fetch('/api/auth/forgot-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Password recovery request failed');
+    return json.data;
+  }, []);
+
+  const resetPassword = useCallback(async ({ email, token, newPassword }) => {
+    const res = await fetch('/api/auth/reset-password', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, token, newPassword })
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.error?.message || 'Password reset failed');
+    const u = json.data?.user || null;
+    setAuthState((prev) => ({ ...prev, authenticated: true, user: u, guestExplore: false }));
+    pushToast('Password reset and session unlocked', 'success');
+    return u;
+  }, [pushToast]);
+
+  const completeOnboarding = useCallback(async (payload = {}) => {
+    updateUserPrefs(payload);
+    if (payload.tradingStyle) {
+      if (payload.tradingStyle === 'SCALPING') setSelectedTimeframe('1m');
+      else if (payload.tradingStyle === 'INTRADAY') setSelectedTimeframe('5m');
+      else if (payload.tradingStyle === 'SWING') setSelectedTimeframe('1H');
+      else if (payload.tradingStyle === 'POSITION') setSelectedTimeframe('1D');
+    }
+    try {
+      const res = await fetch('/api/account/onboarding', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json.data?.user) {
+          setAuthState((prev) => ({ ...prev, user: json.data.user }));
+        }
+      }
+    } catch {}
+    try { localStorage.setItem('sid_algo_onboarded', '1'); } catch {}
+  }, [updateUserPrefs]);
+
+  const enterGuestExplorer = useCallback(() => {
+    try { sessionStorage.setItem('sid_guest_explore', '1'); localStorage.removeItem('sid_explicit_logout'); } catch {}
+    setAuthState((prev) => ({ ...prev, guestExplore: true }));
+  }, []);
+
   const loginOperator = useCallback(async (token) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
@@ -20086,10 +23743,15 @@ export function useMarketStore() {
     if (!res.ok) {
       throw new Error(json.error?.message || 'Authentication failed');
     }
-    setAuthState({
+    try { sessionStorage.removeItem('sid_guest_explore'); } catch {}
+    setAuthState((prev) => ({
+      ...prev,
       authRequired: Boolean(json.data?.authRequired),
-      authenticated: Boolean(json.data?.authenticated)
-    });
+      authenticated: Boolean(json.data?.authenticated),
+      operatorUnlocked: true,
+      user: json.data?.user ?? prev.user,
+      guestExplore: false
+    }));
     setWsNonce(n => n + 1);
     refreshPortfolio();
     refreshAutoTrader();
@@ -20100,9 +23762,10 @@ export function useMarketStore() {
 
   const logoutOperator = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired }));
+    try { sessionStorage.removeItem('sid_guest_explore'); localStorage.setItem('sid_explicit_logout', '1'); } catch {}
+    setAuthState(prev => ({ ...prev, authenticated: !prev.authRequired, operatorUnlocked: false, user: null, guestExplore: false }));
     setPaperPortfolio(null);
-    pushToast('Operator session locked', 'info');
+    pushToast('Session signed out', 'info');
   }, [pushToast]);
 
   const setOperatingMode = useCallback(async (operatingMode) => {
@@ -20428,6 +24091,14 @@ export function useMarketStore() {
     refreshExecutionState,
     setOperatingMode,
     authState,
+    registerUser,
+    loginUser,
+    verifyEmail,
+    resendVerification,
+    forgotPassword,
+    resetPassword,
+    completeOnboarding,
+    enterGuestExplorer,
     loginOperator,
     logoutOperator,
     unreadAlerts,
@@ -20451,31 +24122,39 @@ export function useMarketStore() {
 ## File: `frontend/src/styles/terminal.css`
 ```css
 :root {
-  --bg-primary: #070a10;
-  --bg-secondary: #0f141f;
-  --bg-card: #151b2b;
-  --bg-hover: #1c2438;
-  --border-color: #222b42;
-  --text-main: #f1f5f9;
-  --text-muted: #94a3b8;
-  --accent-cyan: #06b6d4;
-  --accent-green: #10b981;
-  --accent-red: #ef4444;
-  --accent-amber: #f59e0b;
-  --accent-purple: #8b5cf6;
-  --font-mono: 'JetBrains Mono', 'Consolas', monospace;
-  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  /* SID ALGO Institutional Dark Luxury Palette */
+  --bg-primary: #101316;
+  --bg-secondary: #171B20;
+  --bg-card: #1D232A;
+  --bg-hover: #242C35;
+  --border-color: #303840;
+  --text-main: #F3F5F7;
+  --text-muted: #9AA5B1;
+  --accent-silver: #B9C3CC;
+  --accent-gold: #D6B46A;
+  --accent-cyan: #20C9A6;
+  --accent-green: #20C997;
+  --accent-red: #F06464;
+  --accent-amber: #D6B46A;
+  --accent-purple: #8B9DC3;
+  --font-mono: 'IBM Plex Mono', 'JetBrains Mono', 'Consolas', monospace;
+  --font-sans: 'Inter', 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
 html[data-theme="light"] {
-  --bg-primary: #f8fafc;
-  --bg-secondary: #f1f5f9;
-  --bg-card: #ffffff;
-  --bg-hover: #e2e8f0;
-  --border-color: #cbd5e1;
-  --text-main: #0f172a;
-  --text-muted: #475569;
-  --accent-cyan: #0284c7;
+  --bg-primary: #F2F5F8;
+  --bg-secondary: #E8EDF2;
+  --bg-card: #FFFFFF;
+  --bg-hover: #DCE3EB;
+  --border-color: #CBD3DC;
+  --text-main: #101316;
+  --text-muted: #4A5563;
+  --accent-silver: #475569;
+  --accent-gold: #9A7832;
+  --accent-cyan: #0F9D82;
+  --accent-green: #0E8F6B;
+  --accent-red: #D64545;
+  --accent-amber: #A67B28;
 }
 
 html[data-theme="light"] input,
@@ -20483,10 +24162,23 @@ html[data-theme="light"] select,
 html[data-theme="light"] textarea {
   color: var(--text-main) !important;
   background-color: var(--bg-secondary) !important;
+  border-color: var(--border-color) !important;
 }
 
-html[data-theme="light"] .terminal-header {
-  background: rgba(248, 250, 252, 0.96);
+html[data-theme="light"] .terminal-header,
+html[data-theme="light"] .sid-sidebar,
+html[data-theme="light"] .mobile-bottom-nav {
+  background: rgba(255, 255, 255, 0.96);
+}
+
+html[data-theme="light"] .skeleton {
+  background: linear-gradient(90deg, #E2E8F0 25%, #F1F5F9 50%, #E2E8F0 75%);
+  background-size: 200% 100%;
+}
+
+html[data-theme="light"] .toast {
+  background: #FFFFFF;
+  box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14);
 }
 
 * {
@@ -20517,13 +24209,14 @@ html, body, #root {
   background: var(--bg-primary);
 }
 ::-webkit-scrollbar-thumb {
-  background: #283350;
+  background: #303840;
   border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #38466e;
+  background: #47525E;
 }
 
+/* Application Shell */
 .app-shell {
   display: flex;
   flex-direction: column;
@@ -20538,30 +24231,132 @@ html, body, #root {
 }
 
 .terminal-header {
-  background: rgba(15, 20, 31, 0.96);
-  backdrop-filter: blur(12px);
+  background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-color);
   padding: 8px 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  min-height: 52px;
+  gap: 8px;
+  min-height: 54px;
   flex-wrap: wrap;
+  flex-shrink: 0;
+  z-index: 40;
 }
 
-.nav-scroll {
+.sid-body-frame {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  max-width: 100%;
-  padding-bottom: 2px;
-  flex: 1 1 auto;
-  min-width: 0;
-  scrollbar-width: thin;
+  width: 100%;
+  overflow: hidden;
 }
-.nav-scroll::-webkit-scrollbar {
-  height: 3px;
+
+/* Left Sidebar */
+.sid-sidebar {
+  width: 228px;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  transition: width 0.16s ease;
+  padding: 10px 8px;
+  gap: 10px;
+}
+.sid-sidebar.collapsed {
+  width: 58px;
+  padding: 10px 6px;
+}
+.sid-nav-group-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+  padding: 4px 8px 2px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.sid-sidebar.collapsed .sid-nav-group-label {
+  display: none;
+}
+.sid-nav-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  white-space: nowrap;
+}
+.sid-nav-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+.sid-nav-item.active {
+  background: rgba(32, 201, 166, 0.12);
+  color: var(--accent-cyan);
+  border-color: rgba(32, 201, 166, 0.32);
+}
+.sid-sidebar.collapsed .sid-nav-item {
+  justify-content: center;
+  padding: 8px 4px;
+}
+.sid-sidebar.collapsed .sid-nav-label {
+  display: none;
+}
+
+.sid-main-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+/* Standardized Page Header + Breadcrumbs */
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 18px;
+  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+.breadcrumbs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-wrap: wrap;
+}
+.breadcrumbs button {
+  background: none;
+  border: none;
+  color: var(--accent-silver);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+.breadcrumbs button:hover {
+  color: var(--accent-cyan);
+  text-decoration: underline;
 }
 
 .mobile-pane-tabs {
@@ -20574,7 +24369,7 @@ html, body, #root {
 .mobile-pane-btn {
   flex: 1;
   padding: 7px 6px;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1px solid var(--border-color);
   font-size: 11px;
   font-weight: 700;
@@ -20585,7 +24380,7 @@ html, body, #root {
 .mobile-pane-btn.active {
   background: var(--accent-cyan);
   border-color: var(--accent-cyan);
-  color: #030712;
+  color: #101316;
 }
 
 .badge {
@@ -20593,46 +24388,43 @@ html, body, #root {
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  border-radius: 4px;
-  font-size: 11px;
+  border-radius: 5px;
+  font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.4px;
+  letter-spacing: 0.45px;
   text-transform: uppercase;
   white-space: nowrap;
 }
 
 .badge-live {
-  background: rgba(16, 185, 129, 0.14);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(32, 201, 151, 0.14);
+  color: var(--accent-green);
+  border: 1px solid rgba(32, 201, 151, 0.35);
 }
-
 .badge-synthetic {
-  background: rgba(245, 158, 11, 0.14);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(214, 180, 106, 0.14);
+  color: var(--accent-gold);
+  border: 1px solid rgba(214, 180, 106, 0.35);
 }
-
 .badge-health-high {
-  background: rgba(6, 182, 212, 0.14);
-  color: #22d3ee;
-  border: 1px solid rgba(6, 182, 212, 0.35);
+  background: rgba(32, 201, 166, 0.14);
+  color: var(--accent-cyan);
+  border: 1px solid rgba(32, 201, 166, 0.35);
 }
-
 .badge-health-warn {
-  background: rgba(239, 68, 68, 0.14);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.35);
+  background: rgba(240, 100, 100, 0.14);
+  color: var(--accent-red);
+  border: 1px solid rgba(240, 100, 100, 0.35);
 }
 
 .pulse-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 8px currentColor;
 }
 
+/* Resizable Trading Workspace */
 .terminal-layout {
   display: grid;
   grid-template-columns: 265px 1fr 365px;
@@ -20640,6 +24432,40 @@ html, body, #root {
   min-height: 0;
   gap: 1px;
   background: var(--border-color);
+}
+.workspace-split-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.workspace-columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-primary);
+}
+.resizer-col {
+  width: 5px;
+  cursor: col-resize;
+  background: var(--border-color);
+  flex-shrink: 0;
+  transition: background 0.12s ease;
+}
+.resizer-col:hover {
+  background: var(--accent-cyan);
+}
+.resizer-row {
+  height: 5px;
+  cursor: row-resize;
+  background: var(--border-color);
+  flex-shrink: 0;
+  transition: background 0.12s ease;
+}
+.resizer-row:hover {
+  background: var(--accent-cyan);
 }
 
 .replay-layout {
@@ -20665,58 +24491,85 @@ html, body, #root {
 
 .btn {
   padding: 6px 12px;
-  border-radius: 4px;
+  border-radius: 5px;
   border: 1px solid var(--border-color);
   background: var(--bg-secondary);
   color: var(--text-main);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   white-space: nowrap;
 }
-.btn:hover {
+.btn:hover:not(:disabled) {
   background: var(--bg-hover);
-  border-color: var(--accent-cyan);
+  border-color: var(--accent-silver);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .btn-primary {
   background: var(--accent-cyan);
-  color: #030712;
+  color: #101316;
   border-color: var(--accent-cyan);
+  font-weight: 700;
 }
-.btn-primary:hover {
-  background: #22d3ee;
+.btn-primary:hover:not(:disabled) {
+  background: #27DFB9;
+  border-color: #27DFB9;
+}
+.btn-gold {
+  background: rgba(214, 180, 106, 0.14);
+  color: var(--accent-gold);
+  border-color: rgba(214, 180, 106, 0.45);
 }
 
-.responsive-2col {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
+.responsive-2col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.responsive-3col { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.responsive-4col { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.responsive-5col { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+.responsive-6col { display: grid; grid-template-columns: repeat(6, 1fr); gap: 10px; }
+
+/* Landing Page & Auth Shell */
+.landing-shell {
+  min-height: 100dvh;
+  background: radial-gradient(circle at 20% 0%, rgba(32, 201, 166, 0.08), transparent 40%),
+              radial-gradient(circle at 80% 10%, rgba(214, 180, 106, 0.07), transparent 40%),
+              var(--bg-primary);
+  color: var(--text-main);
+  overflow-y: auto;
 }
-.responsive-3col {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
+.landing-container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 22px;
+}
+.auth-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: radial-gradient(circle at 50% 15%, rgba(214, 180, 106, 0.07), transparent 45%), var(--bg-primary);
+  overflow-y: auto;
+}
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  padding: 26px;
+  display: flex;
+  flex-direction: column;
   gap: 14px;
-}
-.responsive-4col {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-}
-.responsive-5col {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 12px;
-}
-.responsive-6col {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 10px;
 }
 
 /* Loading Skeletons & Toast Alerts */
 .skeleton {
-  background: linear-gradient(90deg, #121826 25%, #1e283d 50%, #121826 75%);
+  background: linear-gradient(90deg, #171B20 25%, #242C35 50%, #171B20 75%);
   background-size: 200% 100%;
   animation: shimmer 1.4s infinite linear;
   border-radius: 4px;
@@ -20739,11 +24592,11 @@ html, body, #root {
 .toast {
   padding: 10px 14px;
   border-radius: 6px;
-  background: #111827;
+  background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   font-size: 12px;
   color: var(--text-main);
-  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -20753,7 +24606,7 @@ html, body, #root {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(3, 7, 18, 0.78);
+  background: rgba(16, 19, 22, 0.8);
   backdrop-filter: blur(4px);
   z-index: 9000;
   display: flex;
@@ -20772,63 +24625,75 @@ html, body, #root {
   padding: 18px;
 }
 
-html[data-density="COMPACT"] .card {
-  padding: 8px 10px;
-}
-html[data-density="COMPACT"] .btn {
-  padding: 4px 9px;
-  font-size: 11px;
-}
+html[data-density="COMPACT"] .card { padding: 8px 10px; }
+html[data-density="COMPACT"] .btn { padding: 4px 9px; font-size: 11px; }
 
-.mobile-menu-btn {
-  display: none;
-}
-
-.header-actions-desktop {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
+.mobile-menu-btn { display: none; }
+.mobile-bottom-nav { display: none; }
+.header-actions-desktop { display: flex; align-items: center; gap: 8px; }
 
 /* Tablet Layout */
 @media (max-width: 1180px) {
-  .terminal-layout {
-    grid-template-columns: 220px 1fr 310px;
-  }
-  .responsive-5col, .responsive-6col {
-    grid-template-columns: repeat(3, 1fr);
-  }
+  .sid-sidebar { width: 58px; padding: 10px 6px; }
+  .sid-sidebar .sid-nav-group-label,
+  .sid-sidebar .sid-nav-label { display: none; }
+  .sid-sidebar .sid-nav-item { justify-content: center; padding: 8px 4px; }
+  .terminal-layout { grid-template-columns: 220px 1fr 310px; }
+  .responsive-5col, .responsive-6col { grid-template-columns: repeat(3, 1fr); }
+  .responsive-4col { grid-template-columns: repeat(2, 1fr); }
 }
 
 /* Mobile & Portrait Tablet Layout */
 @media (max-width: 900px) {
-  .mobile-menu-btn {
-    display: inline-flex;
+  .sid-sidebar { display: none; }
+  .mobile-menu-btn { display: inline-flex; }
+  .nav-scroll-desktop { display: none !important; }
+  .hide-on-mobile { display: none !important; }
+  .terminal-header {
+    padding: 6px 10px;
+    gap: 6px;
   }
-  .nav-scroll-desktop {
-    display: none !important;
+  .mobile-pane-tabs { display: flex; }
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    flex-shrink: 0;
+    padding: 4px 4px env(safe-area-inset-bottom);
+    z-index: 45;
   }
-  .mobile-pane-tabs {
+  .mobile-bottom-btn {
     display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 2px;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-size: 10px;
+    font-weight: 600;
+    cursor: pointer;
   }
-  .terminal-layout, .replay-layout {
+  .mobile-bottom-btn.active {
+    color: var(--accent-cyan);
+  }
+  .terminal-layout, .replay-layout, .workspace-columns {
     display: block;
     height: 100%;
     position: relative;
   }
-  .pane-mobile-hidden {
-    display: none !important;
-  }
-  .pane {
-    height: 100%;
-    width: 100%;
-  }
+  .resizer-col, .resizer-row { display: none; }
+  .pane-mobile-hidden { display: none !important; }
+  .pane { height: 100%; width: 100% !important; }
   .responsive-2col, .responsive-3col, .responsive-4col, .responsive-5col, .responsive-6col {
     grid-template-columns: 1fr !important;
   }
-  .terminal-header {
-    padding: 8px 10px;
-  }
+  .terminal-header { padding: 8px 10px; }
+  .page-header { padding: 8px 12px; }
+  .toast-stack { bottom: 64px; }
 }
 ```
 
@@ -49463,6 +53328,109 @@ test('Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commissio
     assert.equal(briefJson.data.portfolio ?? null, null);
   } finally {
     calendarService.events = prevCalEvents;
+    await srv.close();
+  }
+});
+
+test('Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout & Grounded Visual Help Q&A', async () => {
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+  db.users = [];
+  const srv = await startIsolatedTestServer({ authToken: 'op-secret-token-for-auth-suite!' });
+  try {
+    // REG-28: Grounded Help & Visual Q&A returns image guides and honest unavailable response
+    const helpRes = await fetch(`${srv.baseUrl}/api/help/overview`);
+    assert.equal(helpRes.status, 200);
+    const helpJson = await helpRes.json();
+    assert.ok(helpJson.data.topics.length >= 6);
+    assert.ok(helpJson.data.glossary.length >= 10);
+
+    const askKnown = await fetch(`${srv.baseUrl}/api/help/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'How does the 13-Gate Risk Firewall work?' })
+    });
+    const askKnownJson = await askKnown.json();
+    assert.equal(askKnownJson.data.found, true);
+    assert.ok(askKnownJson.data.imageUrl.startsWith('/guides/'));
+
+    const askUnknown = await fetch(`${srv.baseUrl}/api/help/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Predict price of BTC next Tuesday please' })
+    });
+    const askUnknownJson = await askUnknown.json();
+    assert.equal(askUnknownJson.data.found, false);
+    assert.ok(askUnknownJson.data.answer.includes('not available'));
+
+    // REG-29: Full User Registration, Email Verification, Onboarding & Preferences Persistence
+    const regRes = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', name: 'Sid Trader', password: 'StrongPassword123!' })
+    });
+    assert.equal(regRes.status, 201);
+    const regCookie = regRes.headers.get('set-cookie').split(';')[0];
+    const regJson = await regRes.json();
+    assert.equal(regJson.data.user.email, 'trader@sidalgo.test');
+    assert.equal(regJson.data.user.passwordHash, undefined);
+    const verifyCode = regJson.data.verification.localVerificationCode;
+    assert.ok(verifyCode);
+
+    const verRes = await fetch(`${srv.baseUrl}/api/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ code: verifyCode })
+    });
+    assert.equal(verRes.status, 200);
+    assert.equal((await verRes.json()).data.user.emailVerified, true);
+
+    const obRes = await fetch(`${srv.baseUrl}/api/account/onboarding`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ preferredMarket: 'COMMODITY_METALS', experienceLevel: 'ADVANCED', tradingStyle: 'SWING' })
+    });
+    assert.equal(obRes.status, 200);
+    const obJson = await obRes.json();
+    assert.equal(obJson.data.user.onboardingComplete, true);
+    assert.equal(obJson.data.user.preferences.tradingStyle, 'SWING');
+
+    // User session can read user-authenticated portfolio, but CANNOT unlock external LIVE without operator API_AUTH_TOKEN
+    const portUserRes = await fetch(`${srv.baseUrl}/api/paper/portfolio`, { headers: { Cookie: regCookie } });
+    assert.equal(portUserRes.status, 200);
+
+    const liveUnlockDenied = await fetch(`${srv.baseUrl}/api/execution/environment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ environment: 'LIVE', broker: 'OANDA', confirmLiveAuthorization: true })
+    });
+    assert.equal(liveUnlockDenied.status, 403);
+
+    // REG-30: Password Reset & Re-Login
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    const fpRes = await fetch(`${srv.baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test' })
+    });
+    const fpJson = await fpRes.json();
+    process.env.NODE_ENV = prevEnv;
+    assert.ok(fpJson.data.devResetToken);
+
+    const rpRes = await fetch(`${srv.baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', token: fpJson.data.devResetToken, newPassword: 'NewStrongPassword999!' })
+    });
+    assert.equal(rpRes.status, 200);
+
+    const loginRes = await fetch(`${srv.baseUrl}/api/auth/user-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', password: 'NewStrongPassword999!' })
+    });
+    assert.equal(loginRes.status, 200);
+  } finally {
     await srv.close();
   }
 });

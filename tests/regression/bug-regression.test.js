@@ -512,3 +512,106 @@ test('Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commissio
     await srv.close();
   }
 });
+
+test('Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout & Grounded Visual Help Q&A', async () => {
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+  db.users = [];
+  const srv = await startIsolatedTestServer({ authToken: 'op-secret-token-for-auth-suite!' });
+  try {
+    // REG-28: Grounded Help & Visual Q&A returns image guides and honest unavailable response
+    const helpRes = await fetch(`${srv.baseUrl}/api/help/overview`);
+    assert.equal(helpRes.status, 200);
+    const helpJson = await helpRes.json();
+    assert.ok(helpJson.data.topics.length >= 6);
+    assert.ok(helpJson.data.glossary.length >= 10);
+
+    const askKnown = await fetch(`${srv.baseUrl}/api/help/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'How does the 13-Gate Risk Firewall work?' })
+    });
+    const askKnownJson = await askKnown.json();
+    assert.equal(askKnownJson.data.found, true);
+    assert.ok(askKnownJson.data.imageUrl.startsWith('/guides/'));
+
+    const askUnknown = await fetch(`${srv.baseUrl}/api/help/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: 'Predict price of BTC next Tuesday please' })
+    });
+    const askUnknownJson = await askUnknown.json();
+    assert.equal(askUnknownJson.data.found, false);
+    assert.ok(askUnknownJson.data.answer.includes('not available'));
+
+    // REG-29: Full User Registration, Email Verification, Onboarding & Preferences Persistence
+    const regRes = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', name: 'Sid Trader', password: 'StrongPassword123!' })
+    });
+    assert.equal(regRes.status, 201);
+    const regCookie = regRes.headers.get('set-cookie').split(';')[0];
+    const regJson = await regRes.json();
+    assert.equal(regJson.data.user.email, 'trader@sidalgo.test');
+    assert.equal(regJson.data.user.passwordHash, undefined);
+    const verifyCode = regJson.data.verification.localVerificationCode;
+    assert.ok(verifyCode);
+
+    const verRes = await fetch(`${srv.baseUrl}/api/auth/verify-email`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ code: verifyCode })
+    });
+    assert.equal(verRes.status, 200);
+    assert.equal((await verRes.json()).data.user.emailVerified, true);
+
+    const obRes = await fetch(`${srv.baseUrl}/api/account/onboarding`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ preferredMarket: 'COMMODITY_METALS', experienceLevel: 'ADVANCED', tradingStyle: 'SWING' })
+    });
+    assert.equal(obRes.status, 200);
+    const obJson = await obRes.json();
+    assert.equal(obJson.data.user.onboardingComplete, true);
+    assert.equal(obJson.data.user.preferences.tradingStyle, 'SWING');
+
+    // User session can read user-authenticated portfolio, but CANNOT unlock external LIVE without operator API_AUTH_TOKEN
+    const portUserRes = await fetch(`${srv.baseUrl}/api/paper/portfolio`, { headers: { Cookie: regCookie } });
+    assert.equal(portUserRes.status, 200);
+
+    const liveUnlockDenied = await fetch(`${srv.baseUrl}/api/execution/environment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ environment: 'LIVE', broker: 'OANDA', confirmLiveAuthorization: true })
+    });
+    assert.equal(liveUnlockDenied.status, 403);
+
+    // REG-30: Password Reset & Re-Login
+    const prevEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'test';
+    const fpRes = await fetch(`${srv.baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test' })
+    });
+    const fpJson = await fpRes.json();
+    process.env.NODE_ENV = prevEnv;
+    assert.ok(fpJson.data.devResetToken);
+
+    const rpRes = await fetch(`${srv.baseUrl}/api/auth/reset-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', token: fpJson.data.devResetToken, newPassword: 'NewStrongPassword999!' })
+    });
+    assert.equal(rpRes.status, 200);
+
+    const loginRes = await fetch(`${srv.baseUrl}/api/auth/user-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test', password: 'NewStrongPassword999!' })
+    });
+    assert.equal(loginRes.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
