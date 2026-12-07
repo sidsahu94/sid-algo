@@ -13,13 +13,19 @@ const HOSTS = ['https://query2.finance.yahoo.com', 'https://query1.finance.yahoo
 const SYMBOL_MAP = {
   XAUUSD: 'GC=F',
   XAGUSD: 'SI=F',
+  USOIL: 'CL=F',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
   AUDUSD: 'AUDUSD=X',
   USDCAD: 'USDCAD=X',
+  USDINR: 'USDINR=X',
   SPX500: '^GSPC',
   NAS100: '^IXIC',
+  NIFTY50: '^NSEI',
+  BANKNIFTY: '^NSEBANK',
+  SENSEX: '^BSESN',
+  INDIAVIX: '^INDIAVIX',
   DXY: 'DX-Y.NYB',
   US10Y: '^TNX',
   VIX: '^VIX'
@@ -141,7 +147,7 @@ export class YahooProvider extends MarketDataProvider {
     }
 
     try {
-      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}`;
+      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}&includePrePost=true`;
       const json = await this._fetchJson(path);
       const res = json?.chart?.result?.[0];
       if (!res) return [];
@@ -192,7 +198,11 @@ export class YahooProvider extends MarketDataProvider {
         });
       }
 
-      const finalBars = timeframe === '4H' ? this._aggregate4H(rawBars, canon, now) : rawBars;
+      const gmtOffsetMs = Number.isFinite(Number(meta.gmtoffset)) ? Number(meta.gmtoffset) * 1000 : 0;
+      const isContinuous24h = ySym.endsWith('-USD') || ySym.includes('=X') || ySym.includes('=F');
+      const finalBars = timeframe === '4H'
+        ? this._aggregate4H(rawBars, canon, now, isContinuous24h ? 0 : gmtOffsetMs)
+        : rawBars;
 
       if (this.cache.size >= MAX_CACHE_ENTRIES) {
         const oldestKey = this.cache.keys().next().value;
@@ -206,12 +216,12 @@ export class YahooProvider extends MarketDataProvider {
     }
   }
 
-  _aggregate4H(bars1h, symbol, now = Date.now()) {
+  _aggregate4H(bars1h, symbol, now = Date.now(), sessionOffsetMs = 0) {
     const out = [];
     let bucket = null;
     const fourH = 14400000;
     for (const b of bars1h) {
-      const bucketTs = Math.floor(b.timestamp / fourH) * fourH;
+      const bucketTs = Math.floor((b.timestamp + sessionOffsetMs) / fourH) * fourH - sessionOffsetMs;
       if (!bucket || bucket.timestamp !== bucketTs) {
         if (bucket) {
           bucket.state = bucket.closeTime > now ? 'FORMING' : 'CLOSED';
@@ -254,19 +264,29 @@ export class YahooProvider extends MarketDataProvider {
           const meta = res?.meta;
           if (!meta) continue;
 
-          const price = Number(meta.regularMarketPrice);
+          const regularPrice = Number(meta.regularMarketPrice);
+          const prePrice = Number(meta.preMarketPrice);
+          const postPrice = Number(meta.postMarketPrice);
+          const mState = String(meta.marketState || '').toUpperCase();
+          const extendedPrice = mState === 'PRE' && Number.isFinite(prePrice) && prePrice > 0
+            ? prePrice
+            : (mState.startsWith('POST') && Number.isFinite(postPrice) && postPrice > 0 ? postPrice : null);
+          const price = extendedPrice || regularPrice;
           const prevClose = Number(meta.chartPreviousClose || meta.previousClose);
           const canon = batch.find(b => this.toYahooSymbol(b) === item.symbol) || this.toCanonicalSymbol(item.symbol);
           const changePct = prevClose > 0 ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : 0;
 
-          const marketTs = Number(meta.regularMarketTime) > 0
-            ? Number(meta.regularMarketTime) * 1000
-            : Date.now();
+          const extTs = mState === 'PRE' ? Number(meta.preMarketTime) : (mState.startsWith('POST') ? Number(meta.postMarketTime) : 0);
+          const marketTs = extTs > 0
+            ? extTs * 1000
+            : (Number(meta.regularMarketTime) > 0 ? Number(meta.regularMarketTime) * 1000 : Date.now());
 
           out[canon] = {
             symbol: canon,
             yahooSymbol: item.symbol,
             price,
+            regularPrice,
+            extendedPrice,
             prevClose,
             changePct,
             volume: Number(meta.regularMarketVolume || 0),
@@ -313,23 +333,30 @@ export class YahooProvider extends MarketDataProvider {
         for (const [sym, q] of Object.entries(quotes)) {
           if (!Number.isFinite(q.price) || q.price <= 0) continue;
 
-          // Do NOT fabricate flat weekend/closed-market ticks: emit only when quote timestamp or price changed
+          // Do NOT fabricate flat weekend/closed-market ticks: emit only when quote timestamp, price, or volume changed
           const prev = this.lastQuoteBySym.get(sym);
-          if (prev && prev.ts === q.timestamp && prev.price === q.price) {
+          if (prev && prev.ts === q.timestamp && prev.price === q.price && prev.cumVol === q.volume) {
             continue;
           }
-          this.lastQuoteBySym.set(sym, { ts: q.timestamp, price: q.price });
+          const deltaVol = prev && Number.isFinite(prev.cumVol) && q.volume >= prev.cumVol
+            ? q.volume - prev.cumVol
+            : 0;
+          this.lastQuoteBySym.set(sym, { ts: q.timestamp, price: q.price, cumVol: q.volume });
 
           const event = {
             type: 'tick',
             symbol: sym,
             price: q.price,
+            extendedPrice: q.extendedPrice || null,
+            marketState: q.marketState || null,
             bid: undefined,
             ask: undefined,
             prevClose: q.prevClose,
             changePct: q.changePct,
-            volume: q.volume,
-            timestamp: q.timestamp, // True exchange regularMarketTime
+            size: deltaVol,
+            volume: deltaVol,
+            cumulativeVolume: q.volume,
+            timestamp: q.timestamp, // True exchange regular/extended market time
             ingestedAt: Date.now(),
             feed: this.id,
             priceSide: 'last',

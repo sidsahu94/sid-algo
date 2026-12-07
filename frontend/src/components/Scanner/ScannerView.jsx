@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onNotice }) {
+export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDesk, onNotice }) {
   const [assetClass, setAssetClass] = useState('ALL');
   const [timeframe, setTimeframe] = useState('5m');
   const [scanData, setScanData] = useState(null);
@@ -140,9 +140,16 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onNotice }) {
                       Chart
                     </button>
                     {row.tradePlan && (
-                      <button onClick={() => onOpenTimeMachine(row.symbol, row.tradePlan)} className="btn btn-primary" style={{ padding: '4px 8px', fontSize: '11px' }}>
-                        10k Sim
-                      </button>
+                      <>
+                        {onSendToPaperDesk && (
+                          <button onClick={() => onSendToPaperDesk(row.symbol, row.tradePlan)} className="btn" style={{ padding: '4px 8px', fontSize: '11px', marginRight: '4px', borderColor: '#10b981', color: '#34d399' }}>
+                            Ticket
+                          </button>
+                        )}
+                        <button onClick={() => onOpenTimeMachine(row.symbol, row.tradePlan)} className="btn btn-primary" style={{ padding: '4px 8px', fontSize: '11px' }}>
+                          10k Sim
+                        </button>
+                      </>
                     )}
                   </td>
                 </tr>

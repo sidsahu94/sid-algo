@@ -37,6 +37,7 @@ export class OandaProvider extends MarketDataProvider {
     this.baseUrl = this.env === 'live'
       ? 'https://api-fxtrade.oanda.com/v3'
       : 'https://api-fxpractice.oanda.com/v3';
+    this.serverTimeOffsetMs = 0;
     this.subscribers = new Set();
     this.subscribedSymbols = new Set();
     this.pollTimer = null;
@@ -153,6 +154,11 @@ export class OandaProvider extends MarketDataProvider {
         const url = `${this.baseUrl}/accounts/${this.accountId}/pricing?instruments=${encodeURIComponent(list.join(','))}`;
         const res = await fetch(url, { headers: this._headers(), signal: AbortSignal.timeout(4000) });
         if (!res.ok) return;
+        const dateHdr = res.headers?.get?.('date');
+        if (dateHdr) {
+          const srvTs = Date.parse(dateHdr);
+          if (Number.isFinite(srvTs)) this.serverTimeOffsetMs = srvTs - Date.now();
+        }
         const json = await res.json();
         for (const p of (json?.prices || [])) {
           const canon = Object.keys(SYMBOL_MAP).find(k => SYMBOL_MAP[k] === p.instrument);

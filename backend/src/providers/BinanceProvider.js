@@ -24,6 +24,7 @@ export class BinanceProvider extends MarketDataProvider {
     this.ws = null;
     this.subscribedStreams = new Set();
     this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
     this.isClosing = false;
     this.subscribers = new Set();
   }
@@ -128,9 +129,15 @@ export class BinanceProvider extends MarketDataProvider {
 
     return () => {
       this.subscribers.delete(onData);
-      if (this.subscribers.size === 0 && this.ws) {
+      if (this.subscribers.size === 0) {
         this.isClosing = true;
-        this.ws.close();
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        if (this.ws) {
+          this.ws.close();
+        }
       }
     };
   }
@@ -167,10 +174,16 @@ export class BinanceProvider extends MarketDataProvider {
       });
 
       this.ws.on('close', () => {
-        if (!this.isClosing) {
+        this.ws = null;
+        if (!this.isClosing && this.subscribers.size > 0) {
           const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts++), 30000) + (Math.random() * 500);
           console.log(`[BinanceProvider] Disconnected. Reconnecting in ${Math.round(delay)}ms...`);
-          setTimeout(() => this._connectWs(streams, onError), delay);
+          if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this._connectWs(streams, onError);
+          }, delay);
+          this.reconnectTimer.unref?.();
         }
       });
     } catch (err) {

@@ -8,6 +8,7 @@ export class IngestionValidator {
   constructor(serverTimeToleranceMs = 60000) {
     this.toleranceMs = serverTimeToleranceMs;
     this.recentPrices = new Map(); // key: `${feed}:${symbol}:${timeframe}` -> Array<number>
+    this.lastTimestamps = new Map();
   }
 
   validateCandle(candle, serverTime = Date.now()) {
@@ -43,7 +44,7 @@ export class IngestionValidator {
 
     const streamKey = `${candle.feed || 'default'}:${candle.symbol}:${candle.timeframe || '1m'}`;
     const isSuspect = candle.state === 'CLOSED'
-      ? this._checkMADAnomaly(streamKey, candle.close)
+      ? this._checkMADAnomaly(streamKey, candle.close, candle.timestamp)
       : false;
 
     return {
@@ -78,7 +79,7 @@ export class IngestionValidator {
     }
 
     const streamKey = `${tick.feed || 'default'}:${tick.symbol}:tick`;
-    const isSuspect = this._checkMADAnomaly(streamKey, tick.price);
+    const isSuspect = this._checkMADAnomaly(streamKey, tick.price, tick.timestamp);
 
     return { valid: true, suspect: isSuspect };
   }
@@ -96,8 +97,14 @@ export class IngestionValidator {
    * Robust MAD anomaly check. Evaluates BEFORE appending outliers so corrupt spikes
    * do not poison future reference windows.
    */
-  _checkMADAnomaly(streamKey, price) {
+  _checkMADAnomaly(streamKey, price, timestamp = null) {
     if (!Number.isFinite(price) || price <= 0) return true;
+    const prevTs = this.lastTimestamps.get(streamKey);
+    if (Number.isFinite(timestamp) && Number.isFinite(prevTs) && (timestamp - prevTs) > 4 * 3600000) {
+      this.recentPrices.delete(streamKey);
+    }
+    if (Number.isFinite(timestamp)) this.lastTimestamps.set(streamKey, timestamp);
+
     if (!this.recentPrices.has(streamKey)) {
       this.recentPrices.set(streamKey, [price]);
       return false;

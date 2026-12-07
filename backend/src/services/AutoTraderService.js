@@ -8,11 +8,12 @@
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 
 export class AutoTraderService {
-  constructor({ db, riskFirewall, paperBroker, executionController = null, broadcast }) {
+  constructor({ db, riskFirewall, paperBroker, executionController = null, strategyService = null, broadcast }) {
     this.db = db;
     this.riskFirewall = riskFirewall;
     this.paperBroker = paperBroker;
     this.executionController = executionController;
+    this.strategyService = strategyService;
     this.broadcast = broadcast || (() => {});
 
     this.config = {
@@ -51,6 +52,12 @@ export class AutoTraderService {
   restoreFromDb() {
     if (this.db?.autoTraderConfig) {
       Object.assign(this.config, this.db.autoTraderConfig);
+    }
+    if (Array.isArray(this.db?.autoTraderDecisions)) {
+      this.decisions = this.db.autoTraderDecisions.slice(0, 100);
+    }
+    if (this.db?.autoTraderStats && typeof this.db.autoTraderStats === 'object') {
+      Object.assign(this.stats, this.db.autoTraderStats);
     }
   }
 
@@ -107,6 +114,11 @@ export class AutoTraderService {
     };
     this.decisions.unshift(entry);
     if (this.decisions.length > 100) this.decisions.pop();
+    if (this.db) {
+      this.db.autoTraderDecisions = this.decisions.slice(0, 100);
+      this.db.autoTraderStats = { ...this.stats };
+      this.db._scheduleSnapshotSave?.();
+    }
     this.broadcast({
       type: 'autotrader.decision',
       channel: 'autotrader',
@@ -142,6 +154,15 @@ export class AutoTraderService {
 
     if (!this.config.enabled) {
       return null;
+    }
+
+    if (this.riskFirewall?.getConfig?.()?.kill_switch_active) {
+      this.stats.skippedSignals += 1;
+      return this._recordDecision({
+        symbol, timeframe, action: 'SKIPPED_KILL_SWITCH',
+        reason: 'Global Emergency Kill Switch is active',
+        score: signal.score, state: signal.state
+      });
     }
 
     if (this.executionController) {
@@ -195,27 +216,54 @@ export class AutoTraderService {
       return null; // Natural abstention without noise
     }
 
-    if ((signal.score || 0) < this.config.minScore || (signal.confidence || 0) < this.config.minConfidence) {
+    // Apply StrategyService filters if configured for this symbol/timeframe
+    let matchedStrategy = null;
+    let requiredScore = this.config.minScore;
+    let requiredRRR = this.config.minRRR;
+    if (this.strategyService) {
+      const allStrats = this.strategyService.getStrategies() || [];
+      const symTfConfigured = allStrats.filter(s =>
+        Array.isArray(s.assets) && (s.assets.includes(symbol) || s.assets.includes('ANY')) &&
+        Array.isArray(s.timeframes) && s.timeframes.includes(timeframe)
+      );
+      if (symTfConfigured.length > 0) {
+        const enabledStrats = symTfConfigured.filter(s => s.enabled);
+        if (enabledStrats.length === 0) {
+          this.stats.skippedSignals += 1;
+          return this._recordDecision({
+            symbol, timeframe, action: 'SKIPPED_STRATEGY_DISABLED',
+            reason: `All strategies covering ${symbol} (${timeframe}) are paused`,
+            score: signal.score, state: signal.state
+          });
+        }
+        matchedStrategy = enabledStrats[0];
+        requiredScore = Math.min(...enabledStrats.map(s => Number(s.minConfluence) || this.config.minScore));
+        requiredRRR = Math.min(...enabledStrats.map(s => Number(s.minRRR) || this.config.minRRR));
+      }
+    }
+
+    if ((signal.score || 0) < requiredScore || (signal.confidence || 0) < this.config.minConfidence) {
       return null;
     }
 
-    if ((plan.sizing?.rrr || plan.targetR || 0) < this.config.minRRR) {
+    if ((plan.sizing?.rrr || plan.targetR || 0) < requiredRRR) {
       this.stats.skippedSignals += 1;
       return this._recordDecision({
         symbol, timeframe, action: 'SKIPPED',
-        reason: `RRR ${plan.sizing?.rrr || plan.targetR} below min ${this.config.minRRR}`,
+        reason: `RRR ${plan.sizing?.rrr || plan.targetR} below min ${requiredRRR}`,
         score: signal.score, state: signal.state
       });
     }
 
-    // 3. Portfolio Concurrency & Per-Symbol Cooldown Check
+    // 3. Portfolio Concurrency (AUTO_ALGO bot slots) & Per-Symbol Cooldown Check
     const portfolio = this.paperBroker.getPortfolio();
     const openPositions = portfolio.positions || [];
-    if (openPositions.length >= this.config.maxOpenBotPositions) {
+    const botPositions = openPositions.filter(p => p.source === 'AUTO_ALGO');
+    if (botPositions.length >= this.config.maxOpenBotPositions) {
       this.stats.skippedSignals += 1;
       return this._recordDecision({
         symbol, timeframe, action: 'SKIPPED',
-        reason: `Max open positions (${this.config.maxOpenBotPositions}) reached`,
+        reason: `Max open bot positions (${this.config.maxOpenBotPositions}) reached`,
         score: signal.score, state: signal.state
       });
     }
@@ -277,6 +325,7 @@ export class AutoTraderService {
         takeProfit: plan.takeProfit,
         confluenceScore: signal.score,
         signalHash: signal.eventHash,
+        strategyId: matchedStrategy?.id || null,
         setupContext: setupTags.join(' • '),
         source: 'AUTO_ALGO',
         environment: 'PAPER',
@@ -342,8 +391,17 @@ export class AutoTraderService {
 
     let moved = false;
     for (const pos of acct.positions) {
-      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO' || !pos.stopLoss) continue;
-      const initRisk = pos.initialRiskPerUnit || Math.abs(pos.entryPrice - pos.stopLoss);
+      if (pos.symbol !== sym || pos.source !== 'AUTO_ALGO') continue;
+      const activeStop = pos.stopLoss ?? pos.initialStopLoss;
+      if (!activeStop) {
+        if (!pos._missingStopAlerted) {
+          pos._missingStopAlerted = true;
+          this._recordAudit('RISK_ALERT_MISSING_STOP', { positionId: pos.id, symbol: sym });
+        }
+        continue;
+      }
+      if (!pos.stopLoss) pos.stopLoss = activeStop;
+      const initRisk = pos.initialRiskPerUnit || Math.abs(pos.entryPrice - activeStop);
       if (initRisk <= 0) continue;
 
       const isLong = pos.side === 'BUY';

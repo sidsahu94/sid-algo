@@ -105,6 +105,7 @@ export const autoTrader = new AutoTraderService({
   riskFirewall,
   paperBroker,
   executionController,
+  strategyService,
   broadcast: (evt) => broadcastFn(evt)
 });
 

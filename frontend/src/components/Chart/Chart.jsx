@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', chartPrefs = {} }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', chartPrefs = {}, activePositions = [], pendingOrders = [] }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
@@ -333,6 +333,48 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       drawLevelLine(ySL, '#ef4444', `SL ${plan.stopLoss.toFixed(precision)}`);
     }
 
+    // Active Live Paper Positions & Pending Orders Lines
+    const symPositions = (activePositions || []).filter(p => p.symbol === symbol);
+    for (const pos of symPositions) {
+      const drawPosLine = (price, color, label) => {
+        if (!Number.isFinite(Number(price))) return;
+        const y = priceToY(Number(price));
+        if (y < 0 || y > chartHeight) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
+        const ly = reserveLeftY(y - 3);
+        ctx.fillStyle = color;
+        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.fillText(label, 6, ly);
+      };
+      drawPosLine(pos.entryPrice, '#38bdf8', `POS ${pos.side} @ ${Number(pos.entryPrice).toFixed(precision)}`);
+      if (pos.stopLoss) drawPosLine(pos.stopLoss, '#f87171', `POS SL ${Number(pos.stopLoss).toFixed(precision)}`);
+      if (pos.takeProfit) drawPosLine(pos.takeProfit, '#34d399', `POS TP ${Number(pos.takeProfit).toFixed(precision)}`);
+    }
+
+    const symOrders = (pendingOrders || []).filter(o => o.symbol === symbol);
+    for (const ord of symOrders) {
+      const trig = Number(ord.triggerPrice || ord.limitPrice);
+      if (!Number.isFinite(trig)) continue;
+      const y = priceToY(trig);
+      if (y < 0 || y > chartHeight) continue;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(chartWidth, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const ly = reserveLeftY(y - 3);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 9px JetBrains Mono, monospace';
+      ctx.fillText(`${ord.orderType} ${ord.side} @ ${trig.toFixed(precision)}`, 6, ly);
+    }
+
     // Volume Bars
     if (showVolume && maxVol > 0) {
       const volMaxH = chartHeight * 0.16;
@@ -478,7 +520,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const clampedX = Math.max(4, Math.min(chartWidth - 36, x - 14));
       ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders]);
 
   // 2. Fast Overlay Crosshair Canvas (runs cleanly inside requestAnimationFrame without re-drawing candles)
   useEffect(() => {

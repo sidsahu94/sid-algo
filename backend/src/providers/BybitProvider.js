@@ -142,7 +142,7 @@ export class BybitProvider extends MarketDataProvider {
 
   _topicsForSymbol(symbol) {
     const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
-    return [`tickers.${sym}`, `kline.1.${sym}`, `kline.5.${sym}`];
+    return [`tickers.${sym}`, `kline.1.${sym}`];
   }
 
   subscribe({ symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], onData, onError }) {
@@ -283,6 +283,11 @@ export class BybitProvider extends MarketDataProvider {
   }
 
   _handleMessage(topic, data, serverTs) {
+    const numericServerTs = Number(serverTs);
+    if (Number.isFinite(numericServerTs) && numericServerTs > 0) {
+      this.serverTimeOffsetMs = numericServerTs - Date.now();
+    }
+
     if (topic.startsWith('tickers.')) {
       const symbol = data.symbol || topic.split('.')[1];
       const lastPrice = Number(data.lastPrice);

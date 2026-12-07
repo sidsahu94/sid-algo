@@ -6,7 +6,7 @@
  */
 
 import crypto from 'node:crypto';
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, getCommissionSchedule } from '@trading-platform/shared';
 
 const ALLOWED_CONFIG_SCHEMA = {
   budget: { type: 'number', min: 100, max: 100000000 },
@@ -16,6 +16,7 @@ const ALLOWED_CONFIG_SCHEMA = {
   min_order_usd: { type: 'number', min: 1, max: 10000 },
   max_loss_per_trade_usd: { type: 'number', min: 1, max: 100000 },
   max_daily_loss_usd: { type: 'number', min: 5, max: 500000 },
+  trailing_daily_drawdown_usd: { type: 'number', min: 0, max: 500000 },
   max_trades_per_day: { type: 'number', min: 1, max: 200 },
   max_orders_per_day: { type: 'number', min: 1, max: 500 },
   min_reward_risk: { type: 'number', min: 0.5, max: 20 },
@@ -285,7 +286,22 @@ export class RiskFirewallService {
       reasons.push('short: Short selling is disabled in risk config.');
     }
 
-    // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer
+    // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer / Reserved Pending Margin / Commission
+    const orderType = String(order.orderType || order.type || 'MARKET').toUpperCase();
+    if ((orderType === 'LIMIT' || orderType === 'STOP_MARKET') && latestTick?.price > 0 && Number.isFinite(entry) && entry > 0 && !order.allowWideLimit) {
+      const devPct = Math.abs(entry - latestTick.price) / latestTick.price;
+      if (devPct > 0.25) {
+        reasons.push(`price_collar: Order price ${entry} deviates ${(devPct * 100).toFixed(1)}% from live mark ${latestTick.price} (>25% limit collar).`);
+      }
+      if (orderType === 'STOP_MARKET' && Number.isFinite(takeProfit) && takeProfit > 0) {
+        if (side === 'BUY' && takeProfit <= latestTick.price) {
+          reasons.push(`target: STOP_MARKET BUY target (${takeProfit}) already below live mark (${latestTick.price}).`);
+        } else if (side === 'SELL' && takeProfit >= latestTick.price) {
+          reasons.push(`target: STOP_MARKET SELL target (${takeProfit}) already above live mark (${latestTick.price}).`);
+        }
+      }
+    }
+
     const usdPerQuoteRaw = getQuoteToUsdRate(spec, entry, this.db);
     if (!Number.isFinite(usdPerQuoteRaw) || usdPerQuoteRaw <= 0) {
       reasons.push(`fx_rate: Missing USD conversion rate for ${spec.quoteCurrency} quote pair (${sym}).`);
@@ -293,6 +309,11 @@ export class RiskFirewallService {
     const usdPerQuote = usdPerQuoteRaw || 0;
     const notional = Number.isFinite(qty * entry) ? qty * entry * spec.contractSize * usdPerQuote : 0;
     const marginNeeded = notional / spec.defaultLeverage;
+    const commSched = getCommissionSchedule(spec);
+    const estimatedCommission = commSched.mode === 'PER_UNIT'
+      ? Math.max(commSched.minUsd || 0, qty * (commSched.usdPerUnit || 0))
+      : Math.max(commSched.minUsd || 0, notional * ((commSched.rateBps || 0) / 10000));
+
     if (notional > 0 && notional < cfg.min_order_usd) {
       reasons.push(`size: Order notional $${notional.toFixed(2)} below minimum $${cfg.min_order_usd}.`);
     }
@@ -300,22 +321,30 @@ export class RiskFirewallService {
       reasons.push(`size: Capital deployed $${marginNeeded.toFixed(2)} exceeds max_order_usd ($${cfg.max_order_usd}).`);
     }
 
+    const reservedPendingMargin = (acct.pendingOrders || []).reduce((sum, p) => {
+      const pSpec = getSymbolSpec(p.symbol);
+      const pQuote = getQuoteToUsdRate(pSpec, p.triggerPrice, this.db) || 0;
+      const pNotional = (p.qty || 0) * (p.triggerPrice || 0) * pSpec.contractSize * pQuote;
+      return sum + (pNotional / pSpec.defaultLeverage);
+    }, 0);
+    const baseCash = Number.isFinite(Number(order._effectiveCash)) ? Number(order._effectiveCash) : acct.cash;
     const cashBuffer = cfg.budget * (cfg.cash_buffer_pct / 100);
-    if ((acct.cash - marginNeeded) < cashBuffer) {
-      reasons.push(`cash: Order leaves cash below ${cfg.cash_buffer_pct}% reserve buffer ($${cashBuffer.toFixed(0)}).`);
+    if ((baseCash - reservedPendingMargin - marginNeeded - estimatedCommission) < cashBuffer) {
+      reasons.push(`cash: Order leaves available cash below ${cfg.cash_buffer_pct}% reserve buffer ($${cashBuffer.toFixed(0)}, incl. pending margin & est. fees).`);
     }
     const maxPosAllowed = cfg.budget * (cfg.max_position_pct / 100);
     if (marginNeeded > maxPosAllowed) {
       reasons.push(`position: Deployed value $${marginNeeded.toFixed(2)} exceeds max_position_pct (${cfg.max_position_pct}%).`);
     }
 
-    // Gate 6: Duplicate Position Guard (same side) & Max Open Positions Guard
+    // Gate 6: Duplicate Position Guard (same side) & Max Open Positions Guard (netting flip frees a slot)
     const alreadyOpenSameSide = acct.positions.some(p => p.symbol === sym && p.side === side);
     if (alreadyOpenSameSide) {
       reasons.push(`duplicate: Open ${side} position already active on ${sym}.`);
     }
+    const flipSlotOffset = order._isOppositeFlip ? 1 : 0;
     const maxOpenPos = Number(cfg.max_open_positions) || 8;
-    if (!alreadyOpenSameSide && acct.positions.length >= maxOpenPos) {
+    if (!alreadyOpenSameSide && (acct.positions.length - flipSlotOffset) >= maxOpenPos) {
       reasons.push(`max_positions: Reached max_open_positions (${maxOpenPos}).`);
     }
 
@@ -346,7 +375,28 @@ export class RiskFirewallService {
       }
     }
 
-    // Gate 10: Max Loss Per Trade USD & Daily Loss Lockout
+    // Gate 10: Unconditional Daily Realized Loss Lockout + Max Loss Per Trade USD + Trailing Intraday Drawdown
+    const realizedLossToday = acct.dailyRealizedPnl < 0 ? Math.abs(acct.dailyRealizedPnl) : 0;
+    const openPotentialLosses = acct.positions.reduce((acc, p) => {
+      if (!p.stopLoss) return acc;
+      const pSpec = getSymbolSpec(p.symbol);
+      const pQuote = getQuoteToUsdRate(pSpec, p.entryPrice, this.db) || 0;
+      return acc + (Math.abs(p.entryPrice - p.stopLoss) * p.qty * pSpec.contractSize * pQuote);
+    }, 0);
+
+    if (realizedLossToday >= cfg.max_daily_loss_usd) {
+      reasons.push(`daily loss: Realized daily loss ($${realizedLossToday.toFixed(2)}) reached limit ($${cfg.max_daily_loss_usd}).`);
+    }
+    const trailDdCap = Number(cfg.trailing_daily_drawdown_usd) || 0;
+    if (trailDdCap > 0 && Number.isFinite(acct.intradayHighEquity)) {
+      const usedM = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
+      const currentApproxEq = acct.cash + usedM;
+      const pullback = Math.max(0, acct.intradayHighEquity - currentApproxEq);
+      if (pullback >= trailDdCap) {
+        reasons.push(`daily_trailing_dd: Intraday equity pullback ($${pullback.toFixed(2)}) reached trailing drawdown lock ($${trailDdCap}).`);
+      }
+    }
+
     let riskUsd = 0;
     if (Number.isFinite(stopLoss) && stopLoss > 0 && Number.isFinite(entry) && entry > 0 && Number.isFinite(qty)) {
       const stopDist = Math.abs(entry - stopLoss);
@@ -355,15 +405,7 @@ export class RiskFirewallService {
         reasons.push(`loss: Max stop loss $${riskUsd.toFixed(2)} exceeds max_loss_per_trade_usd ($${cfg.max_loss_per_trade_usd}).`);
       }
 
-      const openPotentialLosses = acct.positions.reduce((acc, p) => {
-        if (!p.stopLoss) return acc;
-        const pSpec = getSymbolSpec(p.symbol);
-        const pQuote = getQuoteToUsdRate(pSpec, p.entryPrice, this.db);
-        return acc + (Math.abs(p.entryPrice - p.stopLoss) * p.qty * pSpec.contractSize * pQuote);
-      }, 0);
-      const realizedLossToday = acct.dailyRealizedPnl < 0 ? Math.abs(acct.dailyRealizedPnl) : 0;
       const projectedWorstDailyLoss = realizedLossToday + openPotentialLosses + riskUsd;
-
       if (projectedWorstDailyLoss > cfg.max_daily_loss_usd) {
         reasons.push(`daily loss: Worst-case daily drawdown ($${projectedWorstDailyLoss.toFixed(2)}) exceeds limit ($${cfg.max_daily_loss_usd}).`);
       }

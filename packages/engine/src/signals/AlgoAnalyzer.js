@@ -28,7 +28,10 @@ import {
   calculateParabolicSAR,
   calculateClassicPivots,
   detectOpeningGaps,
-  extractSessionLevels
+  extractSessionLevels,
+  calculateAroon,
+  calculateTSI,
+  calculateAwesomeOscillator
 } from '../indicators/ExtendedIndicators.js';
 import { detectFractalSwings } from '../structure/Swings.js';
 import { analyzeStructure } from '../structure/Structure.js';
@@ -38,12 +41,13 @@ import { detectSupportResistance } from '../structure/SupportResistance.js';
 import { detectLiquidityPools } from '../liquidity/Liquidity.js';
 import { detectLiquiditySweeps } from '../liquidity/Sweeps.js';
 import { detectOrderBlocks } from '../smc/OrderBlocks.js';
-import { detectFVG } from '../smc/FVG.js';
+import { detectFVG, detectBPR } from '../smc/FVG.js';
+import { detectSMTDivergence } from '../smc/SMTDivergence.js';
 import { calculateDealingRange, classifyPriceZone } from '../smc/PremiumDiscount.js';
 import { getActiveKillzone } from '../smc/Killzones.js';
 import { detectCandlestickPatterns } from '../candles/CandlestickPatterns.js';
 import { detectChartPatterns } from '../classical/ChartPatterns.js';
-import { analyzeVolume } from '../volume/Volume.js';
+import { analyzeVolume, calculateVolumeProfile, calculateCVD } from '../volume/Volume.js';
 import { ORBScanner } from '../classical/ORBScanner.js';
 import { SignalEngine } from './SignalEngine.js';
 import { riskEngine } from '../risk/RiskEngine.js';
@@ -99,7 +103,9 @@ export class AlgoAnalyzer {
     vetoes = [],
     spreadPct = null,
     vetoOnHtfConflict = false,
-    signalEngine = null
+    signalEngine = null,
+    correlatedBars = null,
+    correlatedInverse = false
   }) {
     const spec = getSymbolSpec(symbol);
     const precision = spec.pricePrecision || 2;
@@ -172,6 +178,9 @@ export class AlgoAnalyzer {
     const rocArr = calculateROC(closes, 12);
     const cmfArr = calculateCMF(closedBars, 20);
     const sarArr = calculateParabolicSAR(closedBars);
+    const aroonArr = calculateAroon(closedBars, 25);
+    const tsiArr = calculateTSI(closes, 25, 13, 13);
+    const aoArr = calculateAwesomeOscillator(closedBars);
     const sessionLevels = extractSessionLevels(closedBars);
     const pivots = calculateClassicPivots(sessionLevels);
     const openingGaps = detectOpeningGaps(closedBars);
@@ -197,6 +206,9 @@ export class AlgoAnalyzer {
     const roc12 = rocArr[lastIdx] ?? null;
     const cmf20 = cmfArr[lastIdx] ?? null;
     const sar = sarArr[lastIdx] ?? null;
+    const aroon = aroonArr[lastIdx] ?? null;
+    const tsi = tsiArr[lastIdx] ?? null;
+    const ao = aoArr[lastIdx] ?? null;
 
     // 2. Market Structure, Swings & Support/Resistance
     const swings = detectFractalSwings(closedBars, 2, 2);
@@ -210,6 +222,20 @@ export class AlgoAnalyzer {
     const sweeps = detectLiquiditySweeps(closedBars, swings, 14);
     const orderBlocks = detectOrderBlocks(closedBars, bosEvents);
     const fvgs = detectFVG(closedBars, 0.2, 14);
+    const breakerBlocks = orderBlocks.filter(ob => ob.isBreaker).map(ob => ({
+      ...ob,
+      kind: 'BREAKER_BLOCK',
+      breakerDirection: ob.direction === 'bull' ? 'bear' : 'bull'
+    }));
+    const ifvgs = fvgs.filter(f => f.isInversion).map(f => ({
+      ...f,
+      kind: 'INVERSION_FVG',
+      inversionDirection: f.direction === 'bull' ? 'bear' : 'bull'
+    }));
+    const bprs = detectBPR(fvgs);
+    const smtDivergences = Array.isArray(correlatedBars) && correlatedBars.length >= 20
+      ? detectSMTDivergence(closedBars, correlatedBars.filter(b => b.state !== 'FORMING' && (b.closeTime || b.timestamp) <= effectiveAsOf), { lookback: 20, inverse: correlatedInverse })
+      : [];
 
     const swingHighs = swings.filter(s => s.kind === 'SWING_HIGH');
     const swingLows = swings.filter(s => s.kind === 'SWING_LOW');
@@ -225,6 +251,9 @@ export class AlgoAnalyzer {
     const chartPatterns = detectChartPatterns(closedBars.slice(-60), swings);
     const volumeSeries = analyzeVolume(closedBars, 20, spec.volumeType);
     const latestVol = volumeSeries[volumeSeries.length - 1] || { rvol: 1.0, vsaSignal: null };
+    const cvdSeries = calculateCVD(closedBars);
+    const latestCvd = cvdSeries[cvdSeries.length - 1] || null;
+    const vpProfile = calculateVolumeProfile(closedBars.slice(-100), 24, 0.70);
     const orb = ORBScanner.analyzeORB(closedBars, { symbol });
     const classicalSetups = ORBScanner.scanSetups(closedBars, { precision });
 
@@ -590,6 +619,12 @@ export class AlgoAnalyzer {
         cmf20,
         parabolicSar: sar?.sar ? Number(sar.sar.toFixed(precision)) : null,
         parabolicSarDir: sar?.direction || null,
+        aroonUp: aroon?.up ?? null,
+        aroonDown: aroon?.down ?? null,
+        tsi: tsi?.tsi ?? null,
+        tsiSignal: tsi?.signal ?? null,
+        awesomeOscillator: ao != null ? Number(ao.toFixed(precision)) : null,
+        cvd: latestCvd?.cvd ?? null,
         rvol: latestVol.rvol || 1.0,
         vsaSignal: latestVol.vsaSignal || 'NEUTRAL'
       },
@@ -601,6 +636,11 @@ export class AlgoAnalyzer {
         chochEvents: chochEvents.slice(-5),
         srLevels: srLevels.slice(-6),
         sessionLevels,
+        volumeProfile: {
+          poc: vpProfile.poc != null ? Number(vpProfile.poc.toFixed(precision)) : null,
+          vah: vpProfile.vah != null ? Number(vpProfile.vah.toFixed(precision)) : null,
+          val: vpProfile.val != null ? Number(vpProfile.val.toFixed(precision)) : null
+        },
         pivots: pivots ? {
           pp: Number(pivots.pp.toFixed(precision)),
           r1: Number(pivots.r1.toFixed(precision)),
@@ -612,6 +652,10 @@ export class AlgoAnalyzer {
       smc: {
         orderBlocks: freshOBs.slice(-6),
         fvgs: openFvgs.slice(-6),
+        breakerBlocks: breakerBlocks.slice(-4),
+        ifvgs: ifvgs.slice(-4),
+        bprs: bprs.slice(-4),
+        smtDivergences,
         liquidityPools: liquidityPools.slice(-6),
         sweeps: sweeps.slice(-4),
         openingGaps,

@@ -85,8 +85,9 @@ export class AiService {
   }
 
   verifyNumericGrounding(text, groundTruthNumbers = []) {
+    const cleanText = String(text || '').replace(/(\d),(\d{3}\b)/g, '$1$2');
     const regex = /\b\d+(?:\.\d+)?%?\b/g;
-    const matches = text.match(regex) || [];
+    const matches = cleanText.match(regex) || [];
     const ungrounded = [];
     const normalizedTruth = groundTruthNumbers
       .filter(n => n !== null && n !== undefined && Number.isFinite(Number(n)))

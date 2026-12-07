@@ -1,7 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatus, executionState, onToggleAutoTrader, onRefreshPortfolio, onNotice }) {
+export function PaperDesk({
+  selectedSymbol,
+  analysis,
+  portfolio,
+  autoTraderStatus,
+  executionState,
+  wsStatus = 'connected',
+  lastMessageTs = null,
+  prefillTicket = null,
+  onSetOperatingMode,
+  onToggleAutoTrader,
+  onRefreshPortfolio,
+  onNotice
+}) {
   const plan = analysis?.signal?.tradePlan;
   const specPrec = getSymbolSpec(selectedSymbol || 'BTCUSDT')?.pricePrecision ?? 2;
   const initEntry = plan?.entry || analysis?.currentPrice || 0;
@@ -13,6 +26,8 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
   const [entryPrice, setEntryPrice] = useState(initEntry);
   const [stopLoss, setStopLoss] = useState(plan?.stopLoss || (initEntry > 0 ? Number((initEntry - initAtr * 1.5).toFixed(specPrec)) : 0));
   const [takeProfit, setTakeProfit] = useState(plan?.takeProfit || (initEntry > 0 ? Number((initEntry + initAtr * 3.0).toFixed(specPrec)) : 0));
+  const [tp1, setTp1] = useState('');
+  const [tp2, setTp2] = useState('');
   const [sizedResult, setSizedResult] = useState(null);
   const [riskCheck, setRiskCheck] = useState(null);
   const [statusMsg, setStatusMsg] = useState(null);
@@ -48,6 +63,19 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
     setStatusMsg(null);
     setTicketDraftKey(`desk_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
   }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
+
+  useEffect(() => {
+    if (!prefillTicket) return;
+    if (prefillTicket.symbol) setSymbol(prefillTicket.symbol);
+    if (prefillTicket.side) setSide(prefillTicket.side);
+    if (prefillTicket.entry != null) setEntryPrice(prefillTicket.entry);
+    if (prefillTicket.stopLoss != null) setStopLoss(prefillTicket.stopLoss);
+    if (prefillTicket.takeProfit != null) setTakeProfit(prefillTicket.takeProfit);
+    setSizedResult(null);
+    setRiskCheck(null);
+  }, [prefillTicket]);
+
+  const wsHealthy = wsStatus === 'connected' && (!lastMessageTs || (Date.now() - lastMessageTs) < 45000);
 
   const handleSizeAndCheck = async () => {
     setStatusMsg(null);
@@ -110,6 +138,12 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
           stopLoss: sizedResult.stopLoss,
           takeProfit: sizedResult.takeProfit,
           trailingStop: trailOnSubmit ? { enabled: true, trailDistanceR: 0.75, activateAtR: 1.0 } : { enabled: false },
+          bracket: (Number(tp1) > 0 || Number(tp2) > 0)
+            ? {
+                ...(Number(tp1) > 0 ? { tp1: Number(tp1), tp1ClosePct: 0.5, moveSlToBeOnTp1: true } : {}),
+                ...(Number(tp2) > 0 ? { tp2: Number(tp2) } : {})
+              }
+            : undefined,
           confluenceScore: analysis?.signal?.score ?? null,
           fingerprint: riskCheck.fingerprint,
           idempotencyKey: ticketDraftKey,
@@ -425,8 +459,18 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
             Manual Risk-Checked Order Ticket
           </h3>
           {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
-            <div style={{ padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
-              Operating Mode is currently <strong>ANALYSIS_ONLY</strong> — manual &amp; automated order execution is disabled until switched to MANUAL or AUTOMATED.
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
+              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) to unlock execution.</span>
+              {onSetOperatingMode && (
+                <button
+                  type="button"
+                  onClick={() => onSetOperatingMode('MANUAL')}
+                  className="btn"
+                  style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
+                >
+                  Switch to MANUAL (PAPER)
+                </button>
+              )}
             </div>
           )}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -469,6 +513,14 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
               <label htmlFor="po-tp" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT TARGET</label>
               <input id="po-tp" type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
+            <div>
+              <label htmlFor="po-tp1" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OCO TP1 (50% + BE) OPT</label>
+              <input id="po-tp1" type="number" step="any" placeholder="Optional" value={tp1} onChange={e => setTp1(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            </div>
+            <div>
+              <label htmlFor="po-tp2" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OCO TP2 FINAL OPT</label>
+              <input id="po-tp2" type="number" step="any" placeholder="Optional" value={tp2} onChange={e => setTp2(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            </div>
             <div style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
               <input id="po-trail" type="checkbox" checked={trailOnSubmit} onChange={e => setTrailOnSubmit(e.target.checked)} />
               <label htmlFor="po-trail">Enable Automated Monotonic SL Trailing (activates @ 1.0R, trails 0.75R)</label>
@@ -503,9 +555,20 @@ export function PaperDesk({ selectedSymbol, analysis, portfolio, autoTraderStatu
                 </div>
               )}
               {riskCheck.passed && (
-                <button onClick={handleExecutePaper} style={{ marginTop: '6px', padding: '10px', background: '#10b981', color: '#030712', border: 'none', borderRadius: '4px', fontWeight: 800, cursor: 'pointer' }}>
-                  2. SUBMIT VERIFIED PAPER ORDER
-                </button>
+                <>
+                  {!wsHealthy && (
+                    <div style={{ fontSize: '11px', color: '#f87171', marginTop: '4px' }}>
+                      Live WebSocket feed disconnected or stale (&gt;45s). Waiting for live reconnect before submitting.
+                    </div>
+                  )}
+                  <button
+                    onClick={handleExecutePaper}
+                    disabled={!wsHealthy}
+                    style={{ marginTop: '6px', padding: '10px', background: wsHealthy ? '#10b981' : '#334155', color: wsHealthy ? '#030712' : '#94a3b8', border: 'none', borderRadius: '4px', fontWeight: 800, cursor: wsHealthy ? 'pointer' : 'not-allowed' }}
+                  >
+                    {wsHealthy ? '2. SUBMIT VERIFIED PAPER ORDER' : '2. FEED RECONNECTING — SUBMISSION PAUSED'}
+                  </button>
+                </>
               )}
             </div>
           )}

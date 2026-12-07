@@ -67,6 +67,7 @@ export class NewsIntelService {
     this.newsCache = new Map();
     this.tickersCache = null;
     this.tickersFetchedAt = 0;
+    this._tickersPromise = null;
     this.factsCache = new Map();
   }
 
@@ -88,7 +89,8 @@ export class NewsIntelService {
     await Promise.all(symbols.slice(0, 8).map(async (sym) => {
       const yTicker = this._toNewsTicker(sym);
       const cached = this.newsCache.get(yTicker);
-      if (cached && Date.now() - cached.fetchedAt < 60000) {
+      const ttl = cached?.articles?.length ? 60000 : 10000;
+      if (cached && Date.now() - cached.fetchedAt < ttl) {
         items.push(...cached.articles);
         return;
       }
@@ -96,12 +98,16 @@ export class NewsIntelService {
       const url = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(yTicker)}&region=US&lang=en-US`;
       try {
         const res = await fetch(url, {
-          headers: { 'User-Agent': UA },
+          headers: { 'User-Agent': UA, 'Accept-Encoding': 'gzip, deflate' },
           signal: AbortSignal.timeout(5000)
         });
         if (!res.ok) return;
         const xml = await res.text();
         const parsed = this.parseRssXml(xml, sym);
+        if (this.newsCache.size >= 150) {
+          const oldest = this.newsCache.keys().next().value;
+          this.newsCache.delete(oldest);
+        }
         this.newsCache.set(yTicker, { fetchedAt: Date.now(), articles: parsed });
         items.push(...parsed);
       } catch {
@@ -187,18 +193,26 @@ export class NewsIntelService {
       return cached.data;
     }
 
-    // SEC EDGAR accepts an identifiable User-Agent header
-    const ua = process.env.SEC_USER_AGENT || 'SidAlgoTerminal research@sid-algo.local';
+    // SEC EDGAR requires identifiable AppName/Version (contact@domain) User-Agent header
+    const ua = process.env.SEC_USER_AGENT || 'SidAlgoTerminal/2.2 (contact@sid-algo-terminal.org)';
 
     try {
       if (!this.tickersCache || Date.now() - this.tickersFetchedAt > 24 * 3600000) {
-        const listRes = await fetch('https://www.sec.gov/files/company_tickers.json', {
-          headers: { 'User-Agent': ua },
-          signal: AbortSignal.timeout(5000)
-        });
-        if (!listRes.ok) throw new Error(`SEC tickers HTTP ${listRes.status}`);
-        this.tickersCache = await listRes.json();
-        this.tickersFetchedAt = Date.now();
+        if (!this._tickersPromise) {
+          this._tickersPromise = (async () => {
+            const listRes = await fetch('https://www.sec.gov/files/company_tickers.json', {
+              headers: { 'User-Agent': ua, 'Accept-Encoding': 'gzip, deflate' },
+              signal: AbortSignal.timeout(6000)
+            });
+            if (!listRes.ok) throw new Error(`SEC tickers HTTP ${listRes.status}`);
+            this.tickersCache = await listRes.json();
+            this.tickersFetchedAt = Date.now();
+            return this.tickersCache;
+          })().finally(() => {
+            this._tickersPromise = null;
+          });
+        }
+        await this._tickersPromise;
       }
 
       const target = sym.replace('.', '-');
@@ -209,7 +223,7 @@ export class NewsIntelService {
 
       const cik = String(found.cik_str).padStart(10, '0');
       const factsRes = await fetch(`https://data.sec.gov/api/xbrl/companyfacts/CIK${cik}.json`, {
-        headers: { 'User-Agent': ua },
+        headers: { 'User-Agent': ua, 'Accept-Encoding': 'gzip, deflate' },
         signal: AbortSignal.timeout(8000)
       });
       if (!factsRes.ok) throw new Error(`SEC companyfacts HTTP ${factsRes.status}`);
@@ -232,6 +246,10 @@ export class NewsIntelService {
         taxonomies: Object.keys(cf.facts || {}),
         metrics
       };
+      if (this.factsCache.size >= 150) {
+        const oldest = this.factsCache.keys().next().value;
+        this.factsCache.delete(oldest);
+      }
       this.factsCache.set(sym, { fetchedAt: Date.now(), data: result });
       return result;
     } catch (err) {

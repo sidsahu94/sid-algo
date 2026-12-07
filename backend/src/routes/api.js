@@ -19,7 +19,10 @@ import {
   verifySignalChain,
   BacktestEngine,
   calculateEMA,
-  calculateATR
+  calculateATR,
+  detectLiquidityPools,
+  detectFractalSwings,
+  calculateVolumeProfile
 } from '@trading-platform/engine';
 import {
   runtimeState,
@@ -43,12 +46,16 @@ export const apiRouter = Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.md');
+const attachmentsDir = path.resolve(__dirname, '..', '..', 'database', 'attachments');
 
 const VALID_TIMEFRAMES = new Set(Object.keys(TIMEFRAME_MS));
 const VALID_SYMBOL_RE = /^[A-Z0-9.=^_-]{1,20}$/;
 const SESSION_COOKIE_NAME = 'sid_op_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const refreshCooldowns = new Map();
+const loginAttempts = new Map();
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -136,10 +143,33 @@ apiRouter.post('/auth/login', (req, res) => {
   if (!secret) {
     return res.json({ data: { authRequired: false, authenticated: true } });
   }
+  const ipKey = String(req.ip || 'local');
+  const now = Date.now();
+  const attemptState = loginAttempts.get(ipKey);
+  if (attemptState && attemptState.lockedUntil && attemptState.lockedUntil > now) {
+    const retryAfterSec = Math.ceil((attemptState.lockedUntil - now) / 1000);
+    res.setHeader('Retry-After', String(retryAfterSec));
+    return res.status(429).json({
+      error: { code: 'AUTH_LOCKED', message: `Too many failed login attempts. Retry in ${retryAfterSec}s.` }
+    });
+  }
+
   const provided = String(req.body?.token || '').trim();
   if (!provided || !safeEqual(provided, secret)) {
+    const nextCount = (attemptState && now - attemptState.firstFailAt < LOGIN_LOCKOUT_MS)
+      ? attemptState.count + 1
+      : 1;
+    const lockedUntil = nextCount >= MAX_LOGIN_FAILURES ? now + LOGIN_LOCKOUT_MS : null;
+    loginAttempts.set(ipKey, {
+      count: nextCount,
+      firstFailAt: attemptState?.firstFailAt && now - attemptState.firstFailAt < LOGIN_LOCKOUT_MS ? attemptState.firstFailAt : now,
+      lockedUntil
+    });
+    if (loginAttempts.size > 2000) loginAttempts.clear();
     return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid operator token.' } });
   }
+
+  loginAttempts.delete(ipKey);
   const sessionVal = createSessionToken(secret);
   const cookieAttrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(sessionVal)}`,
@@ -271,8 +301,38 @@ apiRouter.get('/market/:symbol/microstructure', asyncHandler(async (req, res) =>
   res.json({ data: telemetry });
 }));
 
+apiRouter.get('/market/:symbol/liquidity-walls', asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.params.symbol);
+  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const bybit = providerRegistry.get('bybit-spot');
+  const book = bybit?.getDerivativesTelemetry ? await bybit.getDerivativesTelemetry(sym).catch(() => null) : null;
+  const candles = db.getCandles(sym, '5m', 120).filter(b => b.state !== 'FORMING');
+  const swings = candles.length >= 10 ? detectFractalSwings(candles, 2, 2) : [];
+  const pools = candles.length >= 10 ? detectLiquidityPools(candles, swings, 0.25) : [];
+  const vp = candles.length >= 5 ? calculateVolumeProfile(candles, 24, 0.70) : { poc: null, vah: null, val: null };
+
+  const obWalls = [];
+  for (const b of (book?.orderbook?.bids || []).slice(0, 15)) {
+    obWalls.push({ side: 'BID', price: Number(b[0]), size: Number(b[1]), source: 'L2_ORDERBOOK' });
+  }
+  for (const a of (book?.orderbook?.asks || []).slice(0, 15)) {
+    obWalls.push({ side: 'ASK', price: Number(a[0]), size: Number(a[1]), source: 'L2_ORDERBOOK' });
+  }
+  obWalls.sort((x, y) => y.size - x.size);
+
+  res.json({
+    data: {
+      symbol: sym,
+      orderbookWalls: obWalls.slice(0, 10),
+      structuralPools: pools.slice(-8),
+      volumeProfile: { poc: vp.poc, vah: vp.vah, val: vp.val },
+      timestamp: Date.now()
+    }
+  });
+}));
+
 // OpenAPI 3.0.3 Specification Endpoint
-apiRouter.get('/docs', (req, res) => {
+apiRouter.get('/docs', requireOperatorAuth, (req, res) => {
   res.json({
     openapi: '3.0.3',
     info: {
@@ -383,6 +443,18 @@ apiRouter.delete('/watchlist/:symbol', requireOperatorAuth, (req, res) => {
   const symbol = validateSymbolParam(req.params.symbol);
   if (!symbol) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
 
+  const acct = paperBroker.getAccountSnapshot();
+  const hasOpenPos = (acct.positions || []).some(p => p.symbol === symbol);
+  const hasPending = (acct.pendingOrders || []).some(o => o.symbol === symbol);
+  if (hasOpenPos || hasPending) {
+    return res.status(409).json({
+      error: {
+        code: 'SYMBOL_IN_USE',
+        message: `Cannot remove ${symbol} while open positions or pending orders exist.`
+      }
+    });
+  }
+
   const next = db.getWatchlist().filter(s => s !== symbol);
   db.setWatchlist(next);
   providerRegistry.syncWatchlistSubscription(symbol, 'remove');
@@ -403,6 +475,35 @@ apiRouter.get('/analysis/:symbol', asyncHandler(async (req, res) => {
   }
   const analysis = await liveAnalyst.analyzeSymbol(sym, timeframe, { refresh, readOnly: true });
   res.json({ data: analysis });
+}));
+
+apiRouter.get('/analysis/:symbol/mtf-matrix', asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.params.symbol);
+  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const tfs = ['5m', '15m', '1H', '4H', '1D'];
+  const matrix = await Promise.all(tfs.map(async (tf) => {
+    try {
+      const a = await liveAnalyst.analyzeSymbol(sym, tf, { readOnly: true, skipFetch: db.getCandles(sym, tf, 30).length >= 30 });
+      return {
+        timeframe: tf,
+        trend: a.structure?.trend || 'RANGING',
+        direction: a.signal?.direction || 'neutral',
+        score: a.signal?.score || 0,
+        confidence: a.signal?.confidence || 0,
+        signalState: a.signal?.state || 'NO_TRADE',
+        rsi14: a.indicators?.rsi14 ?? null,
+        ema20: a.indicators?.ema20 ?? null,
+        ema50: a.indicators?.ema50 ?? null,
+        dataMode: a.dataMode || 'OFFLINE'
+      };
+    } catch {
+      return { timeframe: tf, trend: 'UNKNOWN', direction: 'neutral', score: 0, signalState: 'NO_TRADE', dataMode: 'OFFLINE' };
+    }
+  }));
+  const bulls = matrix.filter(m => m.direction === 'bull' || m.trend === 'UPTREND').length;
+  const bears = matrix.filter(m => m.direction === 'bear' || m.trend === 'DOWNTREND').length;
+  const consensus = bulls > bears ? 'BULLISH' : (bears > bulls ? 'BEARISH' : 'MIXED');
+  res.json({ data: { symbol: sym, consensus, matrix, timestamp: Date.now() } });
 }));
 
 apiRouter.get('/analysis/:symbol/ai-brief', asyncHandler(async (req, res) => {
@@ -621,11 +722,20 @@ function pickAllowedOrderFields(body = {}) {
     'symbol', 'side', 'orderType', 'timeInForce', 'qty',
     'limitPrice', 'stopLoss', 'takeProfit', 'trailingStop',
     'confirmed', 'environment', 'fingerprint', 'idempotencyKey',
-    'source', 'setupContext', 'signalHash', 'confluenceScore'
+    'source', 'setupContext', 'signalHash', 'confluenceScore',
+    'strategyId', 'bracket'
   ];
   const out = {};
   for (const key of allowed) {
     if (body[key] !== undefined) out[key] = body[key];
+  }
+  if (out.bracket && typeof out.bracket === 'object' && !Array.isArray(out.bracket)) {
+    out.bracket = {
+      ...(out.bracket.tp1 !== undefined ? { tp1: out.bracket.tp1 } : {}),
+      ...(out.bracket.tp2 !== undefined ? { tp2: out.bracket.tp2 } : {}),
+      ...(out.bracket.tp1ClosePct !== undefined ? { tp1ClosePct: out.bracket.tp1ClosePct } : {}),
+      ...(out.bracket.moveSlToBeOnTp1 !== undefined ? { moveSlToBeOnTp1: Boolean(out.bracket.moveSlToBeOnTp1) } : {})
+    };
   }
   return out;
 }
@@ -705,13 +815,50 @@ apiRouter.post('/paper/reconcile', requireOperatorAuth, (req, res) => {
   res.json({ data: report });
 });
 
+apiRouter.post('/paper/reset', requireOperatorAuth, (req, res) => {
+  const initialCash = req.body?.initialCash !== undefined ? Number(req.body.initialCash) : undefined;
+  const portfolio = paperBroker.resetAccount({ initialCash });
+  res.json({ data: portfolio });
+});
+
+apiRouter.get('/portfolio/exposure', requireOperatorAuth, (req, res) => {
+  const portfolio = paperBroker.getPortfolio();
+  const positions = portfolio.positions || [];
+  let grossNotional = 0;
+  let netLongNotional = 0;
+  let netShortNotional = 0;
+  const byAssetClass = {};
+  for (const p of positions) {
+    const mark = Number(p.markPrice || p.entryPrice || 0);
+    const notional = Math.abs(Number(p.qty || 0) * mark);
+    grossNotional += notional;
+    if (p.side === 'BUY') netLongNotional += notional;
+    else netShortNotional += notional;
+    const cls = p.assetClass || getSymbolSpec(p.symbol).assetClass || 'OTHER';
+    byAssetClass[cls] = Number(((byAssetClass[cls] || 0) + notional).toFixed(2));
+  }
+  const equity = Math.max(1, Number(portfolio.equity || 25000));
+  res.json({
+    data: {
+      equity: portfolio.equity,
+      cash: portfolio.cash,
+      marginUsed: Number(positions.reduce((s, p) => s + Number(p.marginUsed || 0), 0).toFixed(2)),
+      grossNotional: Number(grossNotional.toFixed(2)),
+      netExposure: Number((netLongNotional - netShortNotional).toFixed(2)),
+      leverageRatio: Number((grossNotional / equity).toFixed(3)),
+      byAssetClass,
+      positionCount: positions.length
+    }
+  });
+});
+
 apiRouter.get('/audit-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   res.json({ data: (db.auditLog || []).slice(0, limit) });
 });
 
 // Institutional Blueprint Readiness Audit (Computed dynamically from live runtime state)
-apiRouter.get('/system/checklist', (req, res) => {
+apiRouter.get('/system/checklist', requireOperatorAuth, (req, res) => {
   const macroLive = macroService.seriesSource.DFII10 !== 'BOOTSTRAP' || Boolean(macroService.cotData['088691']?.isLive);
   const calLive = calendarService.source === 'LIVE_CALENDAR';
   const ledgerOk = verifySignalChain(db.getSignalEvents(), db.signalCheckpoints || {}).verified;
@@ -729,7 +876,7 @@ apiRouter.get('/system/checklist', (req, res) => {
         { label: 'Bid/Ask spread verification', ready: watchlistHasData },
         { label: 'Live L2 OrderBook depth & Funding', ready: Boolean(providerRegistry.get('bybit-spot')) },
         { label: 'Validation, Outlier & Gap controls', ready: true },
-        { label: 'Feed health scoring (0-100)', ready: dataHealthTracker.getLatencyPercentiles().count >= 0 }
+        { label: 'Feed health scoring (0-100)', ready: dataHealthTracker.getLatencyPercentiles().samples >= 0 }
       ]
     },
     {
@@ -831,6 +978,34 @@ apiRouter.get('/strategies', (req, res) => {
   res.json({ data: strategyService.getStrategies() });
 });
 
+apiRouter.get('/strategies/performance', requireOperatorAuth, (req, res) => {
+  const strategies = strategyService.getStrategies();
+  const trades = db.getTrades().filter(t => !t.deletedAt);
+  const buckets = new Map();
+  for (const s of strategies) {
+    buckets.set(s.id, { id: s.id, name: s.name, trades: 0, wins: 0, netPnl: 0, totalR: 0 });
+  }
+  for (const t of trades) {
+    const key = t.strategyId || t.source || 'MANUAL';
+    if (!buckets.has(key)) {
+      buckets.set(key, { id: key, name: key, trades: 0, wins: 0, netPnl: 0, totalR: 0 });
+    }
+    const row = buckets.get(key);
+    row.trades += 1;
+    const pnl = Number(t.pnl || 0);
+    if (pnl > 0) row.wins += 1;
+    row.netPnl += pnl;
+    row.totalR += Number(t.rMultiple || 0);
+  }
+  const summary = Array.from(buckets.values()).map(b => ({
+    ...b,
+    winRate: b.trades > 0 ? Number(((b.wins / b.trades) * 100).toFixed(1)) : 0,
+    netPnl: Number(b.netPnl.toFixed(2)),
+    avgR: b.trades > 0 ? Number((b.totalR / b.trades).toFixed(2)) : 0
+  }));
+  res.json({ data: summary });
+});
+
 apiRouter.post('/strategies', requireOperatorAuth, (req, res) => {
   try {
     const created = strategyService.createStrategy(req.body || {});
@@ -871,38 +1046,59 @@ apiRouter.get('/analyst/facts/:symbol', asyncHandler(async (req, res) => {
 }));
 
 // 5. Trade Journal & Behavioral Analytics
+function filterTradesByQuery(allTrades = [], query = {}) {
+  let trades = allTrades.filter(t => !t.deletedAt);
+  const { symbol, quadrant, mistake, source } = query;
+  if (source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
+  else if (source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
+  if (symbol) trades = trades.filter(t => t.symbol === String(symbol).toUpperCase());
+  if (quadrant) trades = trades.filter(t => t.quality?.quadrant === quadrant);
+  if (mistake) trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(mistake));
+  return trades;
+}
+
 function sanitizeTradeInput(body = {}) {
   const out = {};
   const allowed = [
     'symbol', 'side', 'entryPrice', 'exitPrice', 'stopLoss', 'takeProfit', 'lots',
     'pnl', 'rMultiple', 'mistakes', 'planFollowed', 'slMoved', 'widenedStop',
-    'slRemoved', 'confluenceScore', 'notes', 'source', 'setupContext', 'closedAt', 'timestamp'
+    'slRemoved', 'confluenceScore', 'notes', 'source', 'setupContext', 'closedAt', 'timestamp', 'strategyId'
   ];
   for (const k of allowed) {
     if (body[k] !== undefined) out[k] = body[k];
   }
   if (out.symbol) out.symbol = String(out.symbol).toUpperCase().trim();
   if (out.side) out.side = String(out.side).toUpperCase().trim();
+  if (out.mistakes !== undefined) {
+    out.mistakes = Array.isArray(out.mistakes)
+      ? out.mistakes.map(m => String(m).trim()).filter(Boolean)
+      : String(out.mistakes).split(',').map(m => m.trim()).filter(Boolean);
+  }
   return out;
 }
 
 apiRouter.get('/trades', requireOperatorAuth, (req, res) => {
-  let trades = db.getTrades();
-  const { symbol, quadrant, mistake, source, limit } = req.query;
+  const filtered = filterTradesByQuery(db.getTrades(), req.query);
+  const total = filtered.length;
+  const limit = req.query.limit ? Math.min(500, Math.max(1, Number(req.query.limit) || 100)) : null;
+  const offset = req.query.offset ? Math.max(0, Number(req.query.offset) || 0) : 0;
 
-  if (source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
-  else if (source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
-  if (symbol) trades = trades.filter(t => t.symbol === String(symbol).toUpperCase());
-  if (quadrant) trades = trades.filter(t => t.quality?.quadrant === quadrant);
-  if (mistake) trades = trades.filter(t => Array.isArray(t.mistakes) && t.mistakes.includes(mistake));
-  if (limit) trades = trades.slice(-Math.min(500, Number(limit) || 100));
+  let pageData = filtered;
+  if (req.query.offset !== undefined && limit !== null) {
+    pageData = filtered.slice(offset, offset + limit);
+  } else if (limit !== null) {
+    pageData = filtered.slice(-limit);
+  }
 
-  res.json({ data: trades });
+  res.json({
+    data: pageData,
+    pagination: { total, limit: limit || total, offset }
+  });
 });
 
 apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
   const format = req.query.format || 'json';
-  const trades = db.getTrades();
+  const trades = filterTradesByQuery(db.getTrades(), req.query);
   const exported = journalService.exportTrades(trades, format);
 
   if (format === 'csv') {
@@ -911,6 +1107,80 @@ apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
     return res.send(exported);
   }
   res.json({ data: exported });
+});
+
+apiRouter.get('/trades/equity-curve', requireOperatorAuth, (req, res) => {
+  const trades = db.getTrades()
+    .filter(t => !t.deletedAt && t.closedAt)
+    .sort((a, b) => Number(a.closedAt || a.timestamp || 0) - Number(b.closedAt || b.timestamp || 0));
+  const initialCash = paperBroker.getAccountSnapshot()?.startingBalance || 25000;
+  let equity = initialCash;
+  let peak = initialCash;
+  const points = [{ timestamp: trades[0]?.closedAt || Date.now(), equity: initialCash, peak, drawdownPct: 0, pnl: 0 }];
+  for (const t of trades) {
+    const pnl = Number(t.pnl || 0);
+    equity += pnl;
+    if (equity > peak) peak = equity;
+    const drawdownPct = peak > 0 ? Number((((peak - equity) / peak) * 100).toFixed(2)) : 0;
+    points.push({
+      tradeId: t.id,
+      symbol: t.symbol,
+      timestamp: Number(t.closedAt || t.timestamp || Date.now()),
+      equity: Number(equity.toFixed(2)),
+      peak: Number(peak.toFixed(2)),
+      drawdownPct,
+      pnl: Number(pnl.toFixed(2))
+    });
+  }
+  res.json({ data: { initialCash, currentEquity: Number(equity.toFixed(2)), peakEquity: Number(peak.toFixed(2)), points } });
+});
+
+apiRouter.get('/trades/chart-markers/:symbol', requireOperatorAuth, (req, res) => {
+  const sym = validateSymbolParam(req.params.symbol);
+  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+
+  const closedMarkers = db.getTrades()
+    .filter(t => !t.deletedAt && t.symbol === sym)
+    .slice(-100)
+    .map(t => ({
+      id: t.id,
+      status: 'CLOSED',
+      side: t.side,
+      entryTime: t.openedAt || t.timestamp,
+      exitTime: t.closedAt || null,
+      entryPrice: t.entryPrice,
+      exitPrice: t.exitPrice,
+      pnl: t.pnl,
+      rMultiple: t.rMultiple
+    }));
+
+  const acct = paperBroker.getPortfolio();
+  const openMarkers = (acct.positions || [])
+    .filter(p => p.symbol === sym)
+    .map(p => ({
+      id: p.id,
+      status: 'OPEN',
+      side: p.side,
+      entryTime: p.openedAt,
+      entryPrice: p.entryPrice,
+      stopLoss: p.stopLoss,
+      takeProfit: p.takeProfit,
+      unrealizedPnl: p.unrealizedPnl
+    }));
+
+  res.json({ data: { symbol: sym, open: openMarkers, closed: closedMarkers } });
+});
+
+apiRouter.get('/trades/attachments/:filename', requireOperatorAuth, (req, res) => {
+  const safeName = path.basename(String(req.params.filename || ''));
+  if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+    return res.status(400).json({ error: { code: 'INVALID_FILENAME', message: 'Invalid attachment filename' } });
+  }
+  const fullPath = path.join(attachmentsDir, safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Attachment not found' } });
+  }
+  res.sendFile(fullPath);
 });
 
 apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
@@ -924,8 +1194,14 @@ apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
 
 apiRouter.get('/trades/:id', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
-  if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!trade || trade.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
   res.json({ data: trade });
+});
+
+apiRouter.delete('/trades/:id', requireOperatorAuth, (req, res) => {
+  const deleted = db.deleteTrade(req.params.id);
+  if (!deleted) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  res.json({ success: true, id: req.params.id });
 });
 
 apiRouter.post('/trades', requireOperatorAuth, (req, res) => {
@@ -940,7 +1216,7 @@ apiRouter.post('/trades', requireOperatorAuth, (req, res) => {
 
 apiRouter.put('/trades/:id', requireOperatorAuth, (req, res) => {
   const existing = db.getTrade(req.params.id);
-  if (!existing) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!existing || existing.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
 
   const updates = sanitizeTradeInput(req.body || {});
   const merged = { ...existing, ...updates };
@@ -952,17 +1228,31 @@ apiRouter.put('/trades/:id', requireOperatorAuth, (req, res) => {
 
 apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
-  if (!trade) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!trade || trade.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
 
   const { filename, url, type } = req.body || {};
-  const safeUrl = typeof url === 'string' && /^(https?:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(url)
-    ? url.slice(0, 200000)
-    : '';
+  let storedUrl = '';
+  if (typeof url === 'string') {
+    const dataMatch = url.match(/^data:image\/(png|jpeg|jpg|webp|gif);base64,([A-Za-z0-9+/=]+)$/i);
+    if (dataMatch) {
+      const ext = dataMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : dataMatch[1].toLowerCase();
+      const buf = Buffer.from(dataMatch[2], 'base64');
+      if (buf.length > 250 * 1024) {
+        return res.status(413).json({ error: { code: 'ATTACHMENT_TOO_LARGE', message: 'Image attachment exceeds 250KB limit' } });
+      }
+      fs.mkdirSync(attachmentsDir, { recursive: true });
+      const diskName = `${trade.id}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+      fs.writeFileSync(path.join(attachmentsDir, diskName), buf);
+      storedUrl = `/api/trades/attachments/${diskName}`;
+    } else if (/^https?:\/\//i.test(url)) {
+      storedUrl = url.slice(0, 1024);
+    }
+  }
   const attachments = Array.isArray(trade.attachments) ? [...trade.attachments] : [];
   attachments.push({
     id: attachments.length + 1,
     filename: String(filename || 'chart_snapshot.png').slice(0, 120),
-    url: safeUrl,
+    url: storedUrl,
     type: String(type || 'IMAGE').slice(0, 30),
     uploadedAt: Date.now()
   });
@@ -972,11 +1262,37 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/analytics/journal', requireOperatorAuth, (req, res) => {
-  let trades = db.getTrades();
-  if (req.query.source === 'PAPER') trades = trades.filter(t => t.source !== 'MANUAL_JOURNAL' && (!t.environment || t.environment === 'PAPER'));
-  else if (req.query.source === 'MANUAL_JOURNAL') trades = trades.filter(t => t.source === 'MANUAL_JOURNAL');
+  const trades = filterTradesByQuery(db.getTrades(), req.query);
   const analytics = journalService.getAnalytics(trades);
   res.json({ data: analytics, mistakesTaxonomy: MISTAKES_TAXONOMY });
+});
+
+apiRouter.get('/analytics/execution-quality', requireOperatorAuth, (req, res) => {
+  const acct = paperBroker.getAccountSnapshot();
+  const orders = acct.orders || [];
+  const closedPaper = db.getTrades().filter(t => !t.deletedAt && t.environment === 'PAPER');
+  const filledOrders = orders.filter(o => o.status === 'FILLED_PAPER');
+  const slippageBpsSamples = filledOrders
+    .filter(o => o.requestedPrice > 0 && o.fillPrice > 0)
+    .map(o => Math.abs((o.fillPrice - o.requestedPrice) / o.requestedPrice) * 10000);
+  const avgSlippageBps = slippageBpsSamples.length > 0
+    ? Number((slippageBpsSamples.reduce((a, b) => a + b, 0) / slippageBpsSamples.length).toFixed(2))
+    : 0;
+  const totalCommission = closedPaper.reduce((s, t) => s + Number(t.commission || 0), 0);
+  const mfeSamples = closedPaper.filter(t => Number.isFinite(t.mfeR)).map(t => Number(t.mfeR));
+  const maeSamples = closedPaper.filter(t => Number.isFinite(t.maeR)).map(t => Number(t.maeR));
+
+  res.json({
+    data: {
+      totalOrders: orders.length,
+      filledOrders: filledOrders.length,
+      fillRatePct: orders.length > 0 ? Number(((filledOrders.length / orders.length) * 100).toFixed(1)) : 100,
+      avgSlippageBps,
+      totalCommission: Number(totalCommission.toFixed(2)),
+      avgMfeR: mfeSamples.length > 0 ? Number((mfeSamples.reduce((a, b) => a + b, 0) / mfeSamples.length).toFixed(2)) : null,
+      avgMaeR: maeSamples.length > 0 ? Number((maeSamples.reduce((a, b) => a + b, 0) / maeSamples.length).toFixed(2)) : null
+    }
+  });
 });
 
 // 6. Macro Intelligence & Real Intermarket Correlations
@@ -1089,7 +1405,7 @@ apiRouter.get('/alerts/delivery-logs', requireOperatorAuth, (req, res) => {
 });
 
 // 9. Backtest Runner & Genuine Forward-vs-Backtest Drift Analysis
-apiRouter.post('/research/backtest', asyncHandler(async (req, res) => {
+apiRouter.post('/research/backtest', requireOperatorAuth, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
   const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
   let candles = db.getCandles(sym, tf, 500);
@@ -1122,7 +1438,47 @@ apiRouter.post('/research/backtest', asyncHandler(async (req, res) => {
   res.json({ data: result });
 }));
 
-apiRouter.post('/research/walk-forward', asyncHandler(async (req, res) => {
+apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
+  const fastPeriod = Math.min(50, Math.max(5, Number(req.body?.fastEma) || 12));
+  const slowPeriod = Math.min(200, Math.max(fastPeriod + 2, Number(req.body?.slowEma) || 26));
+  const stopMult = Math.min(5, Math.max(0.5, Number(req.body?.stopAtrMult) || 1.5));
+  const tpMult = Math.min(10, Math.max(1.0, Number(req.body?.tpAtrMult) || 3.0));
+  const lots = Math.min(10, Math.max(0.01, Number(req.body?.lots) || 0.1));
+
+  let candles = db.getCandles(sym, tf, 500);
+  if (candles.length < 60) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 });
+  }
+  if (candles.length < Math.max(40, slowPeriod + 5)) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
+  }
+
+  const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000 });
+  const result = bt.run((view) => {
+    const bars = view.getBars();
+    if (bars.length <= slowPeriod + 2) return null;
+    const closes = bars.map(b => b.close);
+    const fast = calculateEMA(closes, fastPeriod);
+    const slow = calculateEMA(closes, slowPeriod);
+    const atr = calculateATR(bars, 14);
+    const idx = closes.length - 1;
+    const prev = idx - 1;
+    if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev] || !atr[idx]) return null;
+    if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+      return { signal: 'BUY', stopLoss: closes[idx] - stopMult * atr[idx], takeProfit: closes[idx] + tpMult * atr[idx], lots };
+    }
+    if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+      return { signal: 'SELL', stopLoss: closes[idx] + stopMult * atr[idx], takeProfit: closes[idx] - tpMult * atr[idx], lots };
+    }
+    return null;
+  });
+
+  res.json({ data: { params: { symbol: sym, timeframe: tf, fastPeriod, slowPeriod, stopMult, tpMult, lots }, ...result } });
+}));
+
+apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
   const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
   let candles = db.getCandles(sym, tf, 600);
@@ -1234,7 +1590,7 @@ apiRouter.get('/research/drift', (req, res) => {
 });
 
 // 10. Grounded AI Layer
-apiRouter.post('/ai/challenge-setup', (req, res) => {
+apiRouter.post('/ai/challenge-setup', requireOperatorAuth, (req, res) => {
   try {
     const analysis = aiService.challengeSetup(req.body || {});
     res.json({ data: analysis });
@@ -1243,7 +1599,7 @@ apiRouter.post('/ai/challenge-setup', (req, res) => {
   }
 });
 
-apiRouter.post('/ai/explain-signal', (req, res) => {
+apiRouter.post('/ai/explain-signal', requireOperatorAuth, (req, res) => {
   try {
     const explanation = aiService.explainSignal(req.body);
     res.json({ data: explanation });
@@ -1252,7 +1608,7 @@ apiRouter.post('/ai/explain-signal', (req, res) => {
   }
 });
 
-apiRouter.post('/ai/post-mortem', (req, res) => {
+apiRouter.post('/ai/post-mortem', requireOperatorAuth, (req, res) => {
   try {
     const postMortem = aiService.conductPostMortem(req.body || {});
     res.json({ data: postMortem });
@@ -1261,7 +1617,7 @@ apiRouter.post('/ai/post-mortem', (req, res) => {
   }
 });
 
-apiRouter.post('/ai/chat', (req, res) => {
+apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
   try {
     const result = aiService.chat(req.body || {});
     res.json({ data: result });

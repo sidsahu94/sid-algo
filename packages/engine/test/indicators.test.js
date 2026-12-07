@@ -7,7 +7,15 @@ import {
   calculateRSI,
   calculateATR,
   calculateMACD,
-  calculateBollingerBands
+  calculateBollingerBands,
+  calculateAroon,
+  calculateTSI,
+  calculateAwesomeOscillator,
+  calculateVolumeProfile,
+  calculateAnchoredVWAP,
+  calculateCVD,
+  detectBPR,
+  detectSMTDivergence
 } from '../src/index.js';
 
 test('calculateSMA computes simple moving average correctly', () => {
@@ -52,4 +60,61 @@ test('calculateBollingerBands returns middle, upper, and lower bands', () => {
   assert.ok(last.upper > last.middle);
   assert.ok(last.lower < last.middle);
   assert.ok(last.bandwidth > 0);
+});
+
+test('Aroon, TSI, Awesome Oscillator, VolumeProfile, AnchoredVWAP, CVD, BPR & SMT Divergence', () => {
+  const baseTs = Date.UTC(2026, 3, 1);
+  const candles = Array.from({ length: 60 }, (_, i) => ({
+    timestamp: baseTs + i * 300000,
+    closeTime: baseTs + (i + 1) * 300000,
+    open: 100 + i * 0.5,
+    high: 102 + i * 0.5,
+    low: 99 + i * 0.5,
+    close: 101.5 + i * 0.5,
+    volume: 1000 + i * 20
+  }));
+
+  const aroon = calculateAroon(candles, 25);
+  assert.equal(aroon[24], null);
+  assert.equal(aroon[59].up, 100);
+  assert.ok(aroon[59].down < 50);
+
+  const tsi = calculateTSI(candles.map(c => c.close), 25, 13, 13);
+  const lastTsi = tsi[59];
+  assert.ok(lastTsi && lastTsi.tsi > 50);
+
+  const ao = calculateAwesomeOscillator(candles);
+  assert.equal(ao[32], null);
+  assert.ok(Number.isFinite(ao[59]) && ao[59] > 0);
+
+  const vp = calculateVolumeProfile(candles, 20, 0.7);
+  assert.ok(vp.poc > 100 && vp.vah >= vp.poc && vp.val <= vp.poc);
+
+  const avwap = calculateAnchoredVWAP(candles, 20);
+  assert.equal(avwap[19], null);
+  assert.ok(Number.isFinite(avwap[59].vwap));
+
+  const cvd = calculateCVD(candles);
+  assert.ok(cvd[59].cvd > 0);
+
+  const bprs = detectBPR([
+    { id: 'b1', direction: 'bull', state: 'FRESH', eventTime: 100, knownAt: 200, zone: { low: 100, high: 106 } },
+    { id: 'r1', direction: 'bear', state: 'FRESH', eventTime: 300, knownAt: 400, zone: { low: 102, high: 108 } }
+  ]);
+  assert.equal(bprs.length, 1);
+  assert.deepEqual(bprs[0].zone, { low: 102, high: 106 });
+
+  // SMT Divergence: primary makes Higher High while correlated pair prints Lower High
+  const primary = Array.from({ length: 24 }, (_, i) => ({
+    timestamp: baseTs + i * 60000,
+    closeTime: baseTs + (i + 1) * 60000,
+    open: 100, high: i === 5 ? 110 : (i === 18 ? 115 : 102), low: 98, close: 101
+  }));
+  const correlated = Array.from({ length: 24 }, (_, i) => ({
+    timestamp: baseTs + i * 60000,
+    closeTime: baseTs + (i + 1) * 60000,
+    open: 100, high: i === 5 ? 112 : (i === 18 ? 107 : 102), low: 98, close: 101
+  }));
+  const smts = detectSMTDivergence(primary, correlated, { lookback: 24, inverse: false });
+  assert.ok(smts.some(s => s.direction === 'bear'));
 });

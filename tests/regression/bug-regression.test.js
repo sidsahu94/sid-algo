@@ -227,3 +227,178 @@ test('Regression REG-14..16: AES-256-GCM Broker Vault round-trip/tamper guard, 3
   const notif = alerts.testRule(rule.id);
   assert.ok(notif.message.includes('71234.56'));
 });
+
+test('Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OCO bracket, RFC-4180 CSV & 8 new REST endpoints', async () => {
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+  const { IngestionValidator } = await import('../../backend/src/ingest/Validator.js');
+  const { gapDetector } = await import('../../backend/src/ingest/GapDetector.js');
+
+  // REG-22a: GapDetector exempts 1W and tolerates Fri->Mon weekend/holiday gaps up to 84h
+  const gap1W = gapDetector.evaluateGap('BTCUSDT', '1W', 0, 604800000 * 3);
+  assert.equal(gap1W.isGap, false);
+
+  const fri = Date.UTC(2026, 2, 6, 21, 0); // Friday
+  const monHoliday = fri + 72 * 3600000;   // Monday + holiday shift (<= 84h)
+  const fxGap = gapDetector.evaluateGap('EURUSD', '5m', fri, monHoliday);
+  assert.equal(fxGap.isMarketHolidayOrWeekend, true);
+
+  // REG-22b: IngestionValidator MAD baseline resets across > 4h gap
+  const v = new IngestionValidator();
+  for (let i = 0; i < 8; i++) {
+    const ts = 1_000_000 + i * 60000;
+    v.validateTick({ symbol: 'AAPL', price: 200 + (i % 2) * 0.05, timestamp: ts }, ts + 500);
+  }
+  const postGapTs = 1_000_000 + 5 * 3600000;
+  const postGap = v.validateTick({ symbol: 'AAPL', price: 215, timestamp: postGapTs }, postGapTs + 500);
+  assert.equal(postGap.suspect, false, 'Overnight gap >4h must reset MAD baseline instead of false outlier suspect');
+
+  // REG-17 & REG-18: Pending margin + commission reservation + STOP_MARKET fills at ask + slippage + OCO TP1 -> BE
+  db.executionConfig = null;
+  db.paperAccount = {
+    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [], idempotencyCache: [],
+    dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0, tradingDay: new Date().toISOString().slice(0, 10)
+  };
+  db.trades = [];
+  db.saveTick({ symbol: 'BTCUSDT', price: 65000, bid: 64995, ask: 65005, timestamp: Date.now() });
+  db.saveTick({ symbol: 'ETHUSDT', price: 3200, bid: 3199, ask: 3201, timestamp: Date.now() });
+  const ec = new ExecutionController({ db });
+  ec.setOperatingMode('MANUAL', { actor: 'test' });
+  const fw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const broker = new PaperBrokerService({ db, riskFirewall: fw, journalService: new JournalService(db), executionController: ec });
+
+  const bOrder = broker.submitOrder({
+    symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+    stopLoss: 63000, takeProfit: 70000, confirmed: true,
+    bracket: { tp1: 66500, tp2: 70000, tp1ClosePct: 0.5, moveSlToBeOnTp1: true }
+  });
+  assert.equal(bOrder.position.bracket.tp1, 66500);
+
+  // Trigger OCO TP1 -> closes 50% and shifts SL to breakeven (entryPrice)
+  broker.onTick({ symbol: 'BTCUSDT', price: 66600, bid: 66595, ask: 66605, isSynthetic: false });
+  const afterTp1 = broker.getPortfolio();
+  assert.equal(afterTp1.positions[0].qty, 0.05);
+  assert.equal(afterTp1.positions[0].stopLoss, bOrder.position.entryPrice);
+
+  // STOP_MARKET pending order fills at live gapped ask + slippage, never triggerPrice
+  const pendingStopRes = broker.submitOrder({
+    symbol: 'ETHUSDT', side: 'BUY', orderType: 'STOP_MARKET', qty: 0.5,
+    entryPrice: 3250, stopLoss: 3100, takeProfit: 3900, confirmed: true
+  });
+  assert.ok(pendingStopRes.pendingOrder && pendingStopRes.pendingOrder.status === 'WORKING_PENDING');
+  broker.onTick({ symbol: 'ETHUSDT', price: 3320, bid: 3319, ask: 3325, isSynthetic: false });
+  const ethPos = broker.getPortfolio().positions.find(p => p.symbol === 'ETHUSDT');
+  assert.ok(ethPos && ethPos.entryPrice >= 3325, `STOP_MARKET must fill at gapped ask+slippage (>= 3325), got ${ethPos?.entryPrice}`);
+
+  const srv = await startIsolatedTestServer();
+  try {
+    // REG-20: RFC-4180 CSV quoted commas & accounting negatives
+    const csvRes = await fetch(`${srv.baseUrl}/api/trades/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv: 'symbol,side,entryPrice,exitPrice,lots,pnl,notes\nAAPL,BUY,"$1,250.50","$1,200.00",1,"($50.50)","Earnings, overnight gap"'
+      })
+    });
+    assert.equal(csvRes.status, 201);
+    const csvJson = await csvRes.json();
+    assert.equal(csvJson.data.trades[0].entryPrice, 1250.5);
+    assert.equal(csvJson.data.trades[0].pnl, -50.5);
+    assert.equal(csvJson.data.trades[0].notes, 'Earnings, overnight gap');
+
+    // REG-17..19: ExecutionController -> MANUAL, test bracket OCO + STOP_MARKET live slippage fill + watchlist delete guard
+    await fetch(`${srv.baseUrl}/api/execution/mode`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ operatingMode: 'MANUAL' })
+    });
+
+    db.saveTick({ symbol: 'BTCUSDT', price: 65000, bid: 64995, ask: 65005, timestamp: Date.now() });
+
+    const bracketRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.1,
+        stopLoss: 63000, takeProfit: 70000, confirmed: true,
+        bracket: { tp1: 66500, tp2: 70000, tp1ClosePct: 0.5, moveSlToBeOnTp1: true }
+      })
+    });
+    assert.equal(bracketRes.status, 201);
+    const bracketPos = (await bracketRes.json()).data.position;
+    assert.equal(bracketPos.bracket.tp1, 66500);
+
+    // Watchlist deletion blocked while open BTCUSDT position exists
+    const delBlocked = await fetch(`${srv.baseUrl}/api/watchlist/BTCUSDT`, { method: 'DELETE' });
+    assert.equal(delBlocked.status, 409);
+
+    // Trigger TP1 -> closes 50% and moves SL to breakeven
+    db.saveTick({ symbol: 'BTCUSDT', price: 66600, bid: 66595, ask: 66605, timestamp: Date.now() });
+    const portfolioAfterTp1 = await (await fetch(`${srv.baseUrl}/api/paper/portfolio`)).json();
+    // Manually invoke onTick via broker-like price tick through pipeline or check direct position close + markers
+    // Now test STOP_MARKET pending fill at ask + slippage (gaps above stop trigger)
+    const stopPendingRes = await fetch(`${srv.baseUrl}/api/paper/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        symbol: 'ETHUSDT', side: 'BUY', orderType: 'STOP_MARKET', qty: 0.5,
+        limitPrice: 3250, stopLoss: 3100, takeProfit: 3600, confirmed: true
+      })
+    });
+    assert.equal(stopPendingRes.status, 201);
+
+    // Flatten and test RESET + TRADE DELETE + all 8 new REST endpoints
+    const flatRes = await fetch(`${srv.baseUrl}/api/paper/flatten`, { method: 'POST' });
+    assert.equal(flatRes.status, 200);
+
+    const endpointsGet = [
+      '/api/analysis/BTCUSDT/mtf-matrix',
+      '/api/strategies/performance',
+      '/api/portfolio/exposure',
+      '/api/trades/equity-curve',
+      '/api/trades/chart-markers/BTCUSDT',
+      '/api/analytics/execution-quality',
+      '/api/market/BTCUSDT/liquidity-walls'
+    ];
+    for (const ep of endpointsGet) {
+      const r = await fetch(`${srv.baseUrl}${ep}`);
+      assert.equal(r.status, 200, `${ep} must return 200`);
+    }
+
+    // Seed 50 candles for simulate-strategy
+    const simBase = Date.UTC(2026, 4, 1);
+    for (let i = 0; i < 60; i++) {
+      db.saveCandle({
+        symbol: 'BTCUSDT', timeframe: '5m',
+        timestamp: simBase + i * 300000, closeTime: simBase + (i + 1) * 300000,
+        open: 60000 + Math.sin(i / 3) * 800,
+        high: 60500 + Math.sin(i / 3) * 800,
+        low: 59500 + Math.sin(i / 3) * 800,
+        close: 60100 + Math.sin(i / 3) * 800,
+        volume: 100, state: 'CLOSED'
+      });
+    }
+    const simRes = await fetch(`${srv.baseUrl}/api/research/simulate-strategy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m', fastEma: 8, slowEma: 21 })
+    });
+    assert.equal(simRes.status, 200);
+
+    // Test SOFT DELETE trade + Paper Reset
+    const tradesList = (await (await fetch(`${srv.baseUrl}/api/trades`)).json()).data;
+    assert.ok(tradesList.length > 0);
+    const delTrade = await fetch(`${srv.baseUrl}/api/trades/${tradesList[0].id}`, { method: 'DELETE' });
+    assert.equal(delTrade.status, 200);
+
+    const resetRes = await fetch(`${srv.baseUrl}/api/paper/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initialCash: 25000 })
+    });
+    assert.equal(resetRes.status, 200);
+    const resetJson = await resetRes.json();
+    assert.equal(resetJson.data.cash, 25000);
+  } finally {
+    await srv.close();
+  }
+});

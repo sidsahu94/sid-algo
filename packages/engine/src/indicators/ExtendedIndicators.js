@@ -316,3 +316,107 @@ export function detectOpeningGaps(candles) {
   return { ndog, nwog };
 }
 
+function emaNullable(values, period) {
+  const out = new Array(values.length).fill(null);
+  const k = 2 / (period + 1);
+  let seedSum = 0;
+  let validCount = 0;
+  let ema = null;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (!Number.isFinite(v)) continue;
+    if (ema === null) {
+      seedSum += v;
+      validCount++;
+      if (validCount === period) {
+        ema = seedSum / period;
+        out[i] = ema;
+      }
+    } else {
+      ema = v * k + ema * (1 - k);
+      out[i] = ema;
+    }
+  }
+  return out;
+}
+
+export function calculateAroon(candles, period = 25) {
+  const n = candles?.length || 0;
+  const res = new Array(n).fill(null);
+  if (n <= period) return res;
+
+  for (let i = period; i < n; i++) {
+    let highIdx = i - period;
+    let lowIdx = i - period;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (candles[j].high >= candles[highIdx].high) highIdx = j;
+      if (candles[j].low <= candles[lowIdx].low) lowIdx = j;
+    }
+    const aroonUp = Number((((period - (i - highIdx)) / period) * 100).toFixed(2));
+    const aroonDown = Number((((period - (i - lowIdx)) / period) * 100).toFixed(2));
+    res[i] = {
+      up: aroonUp,
+      down: aroonDown,
+      oscillator: Number((aroonUp - aroonDown).toFixed(2))
+    };
+  }
+  return res;
+}
+
+export function calculateTSI(closes, longPeriod = 25, shortPeriod = 13, signalPeriod = 13) {
+  const n = closes?.length || 0;
+  const res = new Array(n).fill(null);
+  if (n < longPeriod + shortPeriod + 2) return res;
+
+  const mom = new Array(n).fill(null);
+  const absMom = new Array(n).fill(null);
+  for (let i = 1; i < n; i++) {
+    const d = closes[i] - closes[i - 1];
+    mom[i] = d;
+    absMom[i] = Math.abs(d);
+  }
+
+  const ema1Mom = emaNullable(mom, longPeriod);
+  const ema2Mom = emaNullable(ema1Mom, shortPeriod);
+  const ema1Abs = emaNullable(absMom, longPeriod);
+  const ema2Abs = emaNullable(ema1Abs, shortPeriod);
+
+  const rawTsi = new Array(n).fill(null);
+  for (let i = 0; i < n; i++) {
+    if (ema2Mom[i] != null && ema2Abs[i] != null) {
+      rawTsi[i] = ema2Abs[i] > 0 ? (100 * ema2Mom[i]) / ema2Abs[i] : 0;
+    }
+  }
+  const signal = emaNullable(rawTsi, signalPeriod);
+
+  for (let i = 0; i < n; i++) {
+    if (rawTsi[i] != null) {
+      res[i] = {
+        tsi: Number(rawTsi[i].toFixed(2)),
+        signal: signal[i] != null ? Number(signal[i].toFixed(2)) : null
+      };
+    }
+  }
+  return res;
+}
+
+export function calculateAwesomeOscillator(candles) {
+  const n = candles?.length || 0;
+  const res = new Array(n).fill(null);
+  if (n < 34) return res;
+
+  const med = candles.map(c => (c.high + c.low) / 2);
+  let sum5 = 0;
+  let sum34 = 0;
+  for (let i = 0; i < n; i++) {
+    sum5 += med[i];
+    sum34 += med[i];
+    if (i >= 5) sum5 -= med[i - 5];
+    if (i >= 34) sum34 -= med[i - 34];
+    if (i >= 33) {
+      res[i] = Number(((sum5 / 5) - (sum34 / 34)).toFixed(6));
+    }
+  }
+  return res;
+}
+

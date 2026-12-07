@@ -34,6 +34,40 @@ function sanitizeCsvCell(val) {
   return neutralized;
 }
 
+function parseCsvRow(line) {
+  const cols = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      cols.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur.trim());
+  return cols;
+}
+
+function parseBrokerNumber(raw) {
+  if (raw === null || raw === undefined) return NaN;
+  let s = String(raw).trim();
+  if (!s) return NaN;
+  const isParenNeg = /^\(.*\)$/.test(s);
+  if (isParenNeg) s = `-${s.slice(1, -1)}`;
+  s = s.replace(/[$€£₹,\s]/g, '');
+  return Number(s);
+}
+
 export class JournalService {
   constructor(db) {
     this.db = db;
@@ -237,18 +271,23 @@ export class JournalService {
 
   exportTrades(trades = [], format = 'json') {
     if (format === 'csv') {
-      const headers = ['id', 'symbol', 'side', 'entryPrice', 'exitPrice', 'lots', 'pnl', 'rMultiple', 'quadrant', 'mistakes', 'createdAt'];
+      const headers = ['id', 'symbol', 'side', 'entryPrice', 'exitPrice', 'stopLoss', 'takeProfit', 'lots', 'commission', 'pnl', 'rMultiple', 'quadrant', 'source', 'mistakes', 'notes', 'createdAt'];
       const rows = trades.map(t => [
         sanitizeCsvCell(t.id),
         sanitizeCsvCell(t.symbol),
         sanitizeCsvCell(t.side),
         sanitizeCsvCell(t.entryPrice),
         sanitizeCsvCell(t.exitPrice || ''),
+        sanitizeCsvCell(t.stopLoss ?? ''),
+        sanitizeCsvCell(t.takeProfit ?? ''),
         sanitizeCsvCell(t.lots || ''),
+        sanitizeCsvCell(t.commission ?? ''),
         sanitizeCsvCell(t.pnl ?? ''),
         sanitizeCsvCell(t.rMultiple ?? ''),
         sanitizeCsvCell(t.quality?.quadrant || ''),
+        sanitizeCsvCell(t.source || ''),
         sanitizeCsvCell((t.mistakes || []).join(';')),
+        sanitizeCsvCell(t.notes || ''),
         sanitizeCsvCell(new Date(t.createdAt || t.timestamp || Date.now()).toISOString())
       ]);
       return [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
@@ -261,17 +300,22 @@ export class JournalService {
     const lines = csvText.trim().split(/\r?\n/).filter(Boolean);
     if (lines.length < 2) throw new Error('CSV must include header row and at least one trade row');
 
-    const headers = lines[0].split(',').map(h => h.trim().toLowerCase());
+    const headers = parseCsvRow(lines[0]).map(h => h.toLowerCase());
     const idxOf = (names) => headers.findIndex(h => names.includes(h));
 
     const symIdx = idxOf(['symbol', 'ticker', 'instrument']);
     const sideIdx = idxOf(['side', 'direction', 'type']);
     const entryIdx = idxOf(['entryprice', 'entry', 'openprice']);
     const exitIdx = idxOf(['exitprice', 'exit', 'closeprice']);
+    const slIdx = idxOf(['stoploss', 'sl']);
+    const tpIdx = idxOf(['takeprofit', 'tp']);
     const lotsIdx = idxOf(['lots', 'qty', 'quantity', 'size']);
+    const commIdx = idxOf(['commission', 'fee', 'fees']);
     const pnlIdx = idxOf(['pnl', 'profit', 'netpnl']);
     const rIdx = idxOf(['rmultiple', 'r']);
+    const sourceIdx = idxOf(['source']);
     const mistakesIdx = idxOf(['mistakes', 'tags']);
+    const notesIdx = idxOf(['notes', 'comment']);
 
     if (symIdx === -1 || sideIdx === -1 || entryIdx === -1) {
       throw new Error('CSV missing required columns: symbol, side, entryPrice');
@@ -279,23 +323,34 @@ export class JournalService {
 
     const imported = [];
     for (let i = 1; i < Math.min(lines.length, 501); i++) {
-      const cols = lines[i].split(',').map(c => c.trim().replace(/^"|"$/g, ''));
+      const cols = parseCsvRow(lines[i]);
       const symbol = (cols[symIdx] || '').toUpperCase();
       const side = (cols[sideIdx] || 'BUY').toUpperCase();
-      const entryPrice = Number(cols[entryIdx]);
+      const entryPrice = parseBrokerNumber(cols[entryIdx]);
       if (!symbol || !Number.isFinite(entryPrice) || entryPrice <= 0) continue;
+
+      const parsedExit = exitIdx >= 0 ? parseBrokerNumber(cols[exitIdx]) : NaN;
+      const parsedSl = slIdx >= 0 ? parseBrokerNumber(cols[slIdx]) : NaN;
+      const parsedTp = tpIdx >= 0 ? parseBrokerNumber(cols[tpIdx]) : NaN;
+      const parsedLots = lotsIdx >= 0 ? parseBrokerNumber(cols[lotsIdx]) : NaN;
+      const parsedComm = commIdx >= 0 ? parseBrokerNumber(cols[commIdx]) : NaN;
+      const parsedPnl = pnlIdx >= 0 ? parseBrokerNumber(cols[pnlIdx]) : NaN;
+      const parsedR = rIdx >= 0 ? parseBrokerNumber(cols[rIdx]) : NaN;
 
       const trade = {
         symbol,
         side: side.startsWith('S') ? 'SELL' : 'BUY',
         entryPrice,
-        exitPrice: exitIdx >= 0 && cols[exitIdx] !== '' ? Number(cols[exitIdx]) : null,
-        lots: lotsIdx >= 0 && cols[lotsIdx] !== '' ? Number(cols[lotsIdx]) : 1,
-        pnl: pnlIdx >= 0 && cols[pnlIdx] !== '' ? Number(cols[pnlIdx]) : 0,
-        rMultiple: rIdx >= 0 && cols[rIdx] !== '' ? Number(cols[rIdx]) : null,
+        exitPrice: Number.isFinite(parsedExit) ? parsedExit : null,
+        stopLoss: Number.isFinite(parsedSl) ? parsedSl : null,
+        takeProfit: Number.isFinite(parsedTp) ? parsedTp : null,
+        lots: Number.isFinite(parsedLots) ? parsedLots : 1,
+        commission: Number.isFinite(parsedComm) ? parsedComm : 0,
+        pnl: Number.isFinite(parsedPnl) ? parsedPnl : 0,
+        rMultiple: Number.isFinite(parsedR) ? parsedR : null,
         mistakes: mistakesIdx >= 0 && cols[mistakesIdx] ? cols[mistakesIdx].split(';').map(s => s.trim()).filter(Boolean) : [],
-        notes: 'Imported from CSV statement',
-        source: 'CSV_IMPORT'
+        notes: notesIdx >= 0 && cols[notesIdx] ? cols[notesIdx] : 'Imported from CSV statement',
+        source: sourceIdx >= 0 && cols[sourceIdx] ? cols[sourceIdx] : 'CSV_IMPORT'
       };
       trade.quality = this.evaluateTradeQuality(trade);
       imported.push(this.db.saveTrade(trade));

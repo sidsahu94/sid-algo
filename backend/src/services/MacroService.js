@@ -89,6 +89,8 @@ export class MacroService {
     tasks.push(this._fetchLiveCftcCot('088691'));
     tasks.push(this._fetchFearAndGreed());
 
+    let goldUpdated = false;
+    let silverUpdated = false;
     if (yahooProvider) {
       tasks.push((async () => {
         const [gBars, sBars] = await Promise.all([
@@ -96,6 +98,7 @@ export class MacroService {
           yahooProvider.getHistoricalCandles({ symbol: 'XAGUSD', timeframe: '1D', limit: 250 })
         ]);
         if (gBars.length > 20) {
+          goldUpdated = true;
           this.goldDaily = gBars.map(b => ({
             date: new Date(b.timestamp).toISOString().slice(0, 10),
             timestamp: b.timestamp,
@@ -103,6 +106,7 @@ export class MacroService {
           }));
         }
         if (sBars.length > 20) {
+          silverUpdated = true;
           this.silverDaily = sBars.map(b => ({
             date: new Date(b.timestamp).toISOString().slice(0, 10),
             timestamp: b.timestamp,
@@ -112,8 +116,14 @@ export class MacroService {
       })());
     }
 
+    const beforeFredLive = FRED_SERIES_IDS.filter(id => this.seriesSource[id] !== 'BOOTSTRAP' && this.seriesSource[id] !== 'UNSYNCED').length;
+    const prevCotTs = this.cotData['088691']?.publishTimestamp || 0;
     await Promise.allSettled(tasks);
-    this.lastLiveRefresh = Date.now();
+    const afterFredLive = FRED_SERIES_IDS.filter(id => this.seriesSource[id] !== 'BOOTSTRAP' && this.seriesSource[id] !== 'UNSYNCED').length;
+    const afterCotTs = this.cotData['088691']?.publishTimestamp || 0;
+    if (goldUpdated || silverUpdated || afterFredLive > beforeFredLive || afterCotTs > prevCotTs || this.fearAndGreed?.source === 'ALTERNATIVE_ME_LIVE') {
+      this.lastLiveRefresh = Date.now();
+    }
     return {
       lastLiveRefresh: this.lastLiveRefresh,
       sources: this.seriesSource,
@@ -265,7 +275,7 @@ export class MacroService {
     };
   }
 
-  calculateRollingCorrelation(seriesA, seriesB, window = 60) {
+  calculateRollingCorrelation(seriesA, seriesB, window = 60, { diffB = false } = {}) {
     if (!Array.isArray(seriesA) || !Array.isArray(seriesB) || seriesA.length !== seriesB.length || seriesA.length < window) {
       return { correlation: 0, sampleSize: 0, pValue: 1, stabilityStdDev: 0, isSignificant: false, history: [] };
     }
@@ -273,8 +283,12 @@ export class MacroService {
     const retA = [];
     const retB = [];
     for (let i = 1; i < seriesA.length; i++) {
-      retA.push((seriesA[i] - seriesA[i - 1]) / (Math.abs(seriesA[i - 1]) || 1));
-      retB.push((seriesB[i] - seriesB[i - 1]) / (Math.abs(seriesB[i - 1]) || 1));
+      retA.push((seriesA[i] - seriesA[i - 1]) / (Math.max(Math.abs(seriesA[i - 1]), 0.01)));
+      if (diffB) {
+        retB.push(seriesB[i] - seriesB[i - 1]);
+      } else {
+        retB.push((seriesB[i] - seriesB[i - 1]) / (Math.max(Math.abs(seriesB[i - 1]), 0.01)));
+      }
     }
 
     const n = retA.length;
@@ -363,8 +377,8 @@ export class MacroService {
     return {
       available: true,
       source: `XAUUSD (Yahoo) vs FRED (${this.seriesSource.DFII10})`,
-      xauusd_vs_real_yields: this.calculateRollingCorrelation(ryAligned.alignedAsset, ryAligned.alignedMacro, winRy),
-      xauusd_vs_dxy: this.calculateRollingCorrelation(dxyAligned.alignedAsset, dxyAligned.alignedMacro, winDxy)
+      xauusd_vs_real_yields: this.calculateRollingCorrelation(ryAligned.alignedAsset, ryAligned.alignedMacro, winRy, { diffB: true }),
+      xauusd_vs_dxy: this.calculateRollingCorrelation(dxyAligned.alignedAsset, dxyAligned.alignedMacro, winDxy, { diffB: false })
     };
   }
 
@@ -445,14 +459,19 @@ export class MacroService {
     };
   }
 
-  getXauusdDashboard(goldPrice = 2650, silverPrice = null) {
+  getXauusdDashboard(goldPrice = null, silverPrice = null) {
     const ryList = this.series.DFII10 || [];
     const dxyList = this.series.DTWEXBGS || [];
     const ryData = ryList.slice(-60).map(d => d.value);
     const dxyData = dxyList.slice(-60).map(d => d.value);
 
-    const effectiveSilver = silverPrice || (this.silverDaily.length > 0 ? this.silverDaily[this.silverDaily.length - 1].close : 30.0);
-    const effectiveGold = goldPrice || (this.goldDaily.length > 0 ? this.goldDaily[this.goldDaily.length - 1].close : 2650);
+    const strictZeroMock = process.env.NODE_ENV === 'production' || process.env.ZERO_MOCK_MODE === 'true';
+    const effectiveSilver = Number.isFinite(Number(silverPrice)) && Number(silverPrice) > 0
+      ? Number(silverPrice)
+      : (this.silverDaily.length > 0 ? this.silverDaily[this.silverDaily.length - 1].close : (strictZeroMock ? null : 30.0));
+    const effectiveGold = Number.isFinite(Number(goldPrice)) && Number(goldPrice) > 0
+      ? Number(goldPrice)
+      : (this.goldDaily.length > 0 ? this.goldDaily[this.goldDaily.length - 1].close : (strictZeroMock ? null : 2650));
 
     const ryDelta = ryData.length > 21 ? ryData[ryData.length - 1] - ryData[ryData.length - 21] : 0;
     const dxyDelta = dxyData.length > 21 ? dxyData[dxyData.length - 1] - dxyData[dxyData.length - 21] : 0;
@@ -470,8 +489,10 @@ export class MacroService {
       const s = silverByDate.get(g.date);
       if (s && s > 0) realRatios.push(g.close / s);
     }
-    const goldSilverRatio = this.calculateGoldSilverRatio(effectiveGold, effectiveSilver, realRatios);
-    const cot = this.cotData['088691'];
+    const goldSilverRatio = (effectiveGold && effectiveSilver)
+      ? this.calculateGoldSilverRatio(effectiveGold, effectiveSilver, realRatios)
+      : { available: false, ratio: null, mean: null, stdDev: 0, zScore: 0, sampleSize: 0, valuation: 'UNAVAILABLE_OFFLINE' };
+    const cot = this.cotData['088691'] || { source: 'UNSYNCED', isLive: false, managedMoney: { long: 0, short: 0, net: 0 } };
 
     return {
       symbol: 'XAUUSD',

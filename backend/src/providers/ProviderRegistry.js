@@ -64,8 +64,11 @@ class ProviderRegistry {
     const primary = this.resolveProvider(sym);
     let bars = await primary.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
 
+    if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.binance && process.env.BINANCE_ENABLED !== 'false') {
+      bars = await this.binance.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
+    }
+
     if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.yahoo) {
-      // Try Yahoo BTC-USD / ETH-USD etc. first since Binance may be ISP-blocked on some networks
       bars = await this.yahoo.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
     }
 

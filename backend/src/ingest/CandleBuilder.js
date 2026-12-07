@@ -210,6 +210,7 @@ export class CandleBuilder {
    * Flushes any forming candles whose closeTime has already elapsed (e.g. quiet/weekend markets).
    */
   flushExpired(now = Date.now()) {
+    const maxIdleMs = 86400000;
     for (const [key, bar] of this.formingCandles.entries()) {
       if (now >= bar.closeTime) {
         const closed = { ...bar, state: 'CLOSED' };
@@ -217,6 +218,8 @@ export class CandleBuilder {
         this.formingCandles.delete(key);
         this._cacheClosed(`${key}:${closed.timestamp}`, closed);
         this.onCandleClosed(closed);
+      } else if (now - (bar.timestamp || 0) > maxIdleMs && bar.timeframe !== '1W') {
+        this.formingCandles.delete(key);
       }
     }
   }

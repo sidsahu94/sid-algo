@@ -30,6 +30,7 @@ export class LiveAnalystService {
     this.onClosedAnalysisHook = null;
     this.engines = new Map();
     this.lastRunAt = new Map();
+    this.inflightAnalyses = new Map();
   }
 
   _getStreamTailFromDb(symbol, timeframe) {
@@ -38,6 +39,10 @@ export class LiveAnalystService {
       if (events[i].symbol === symbol && events[i].timeframe === timeframe) {
         return events[i];
       }
+    }
+    const ckHash = this.db?.signalCheckpoints?.[`${symbol}:${timeframe}`];
+    if (ckHash) {
+      return { symbol, timeframe, eventHash: ckHash, seq: 0, state: 'NO_TRADE', direction: 'neutral' };
     }
     return null;
   }
@@ -49,6 +54,11 @@ export class LiveAnalystService {
   _getSignalEngine(symbol, timeframe) {
     const key = `${symbol}:${timeframe}`;
     if (!this.engines.has(key)) {
+      if (this.engines.size >= 250) {
+        const oldestKey = this.engines.keys().next().value;
+        this.engines.delete(oldestKey);
+        this.lastRunAt.delete(oldestKey);
+      }
       const eng = new SignalEngine();
       const tail = this._getStreamTailFromDb(symbol, timeframe);
       if (tail) {
@@ -119,6 +129,20 @@ export class LiveAnalystService {
     if (readOnly && !opts.refresh && existing && existing.asOf) {
       return existing;
     }
+
+    const inflightKey = `${sym}:${timeframe}:${readOnly ? 'ro' : 'rw'}:${opts.commit ? 'c' : 'p'}`;
+    if (this.inflightAnalyses.has(inflightKey)) {
+      return this.inflightAnalyses.get(inflightKey);
+    }
+
+    const promise = this._analyzeSymbolImpl(sym, timeframe, readOnly, opts).finally(() => {
+      this.inflightAnalyses.delete(inflightKey);
+    });
+    this.inflightAnalyses.set(inflightKey, promise);
+    return promise;
+  }
+
+  async _analyzeSymbolImpl(sym, timeframe, readOnly, opts) {
 
     let bars = this.db.getCandles(sym, timeframe, 250);
     if ((bars.length < 60 || opts.refresh) && !opts.skipFetch) {
@@ -331,7 +355,7 @@ export class LiveAnalystService {
       target: Number(target),
       side,
       replays: Math.min(20000, Math.max(500, Number(replays) || 10000)),
-      barsRemaining: Number(barsRemaining) || 36,
+      barsRemaining: Math.min(500, Math.max(4, Number(barsRemaining) || 36)),
       seed: Number(seed) || 19,
       precision: spec.pricePrecision || 2
     });

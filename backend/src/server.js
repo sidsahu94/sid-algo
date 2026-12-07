@@ -16,6 +16,7 @@ import { apiRouter } from './routes/api.js';
 import { WebSocketGateway } from './websocket/gateway.js';
 import { IngestionPipeline } from './ingest/pipeline.js';
 import { providerRegistry } from './providers/ProviderRegistry.js';
+import { getSymbolSpec } from '@trading-platform/shared';
 import { db } from './database/db.js';
 import {
   runtimeState,
@@ -35,6 +36,12 @@ const __dirname = path.dirname(__filename);
 const frontendDistDir = path.resolve(__dirname, '..', '..', 'frontend', 'dist');
 const snapshotPath = process.env.SNAPSHOT_PATH || path.resolve(__dirname, '..', '..', 'database', 'runtime-snapshot.json');
 
+// Enforce strict ZERO_MOCK_MODE precedence over synthetic fallback
+if (process.env.ZERO_MOCK_MODE === 'true' && process.env.ENABLE_SYNTHETIC_FALLBACK === 'true') {
+  console.warn('[Config] ZERO_MOCK_MODE=true overrides ENABLE_SYNTHETIC_FALLBACK -> false');
+  process.env.ENABLE_SYNTHETIC_FALLBACK = 'false';
+}
+
 // Fail-closed strict auth check when explicitly requested in production
 if (process.env.NODE_ENV === 'production' && process.env.REQUIRE_STRICT_AUTH === 'true' && !process.env.API_AUTH_TOKEN) {
   console.error('[Security] Fatal: REQUIRE_STRICT_AUTH=true in production requires API_AUTH_TOKEN to be set.');
@@ -50,7 +57,7 @@ vaultService.restoreFromDb();
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', 1);
+app.set('trust proxy', (process.env.TRUST_PROXY === 'true' || process.env.RENDER === 'true' || process.env.NODE_ENV === 'production') ? 1 : false);
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
 
@@ -58,8 +65,12 @@ const HOST = process.env.HOST || '0.0.0.0';
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
@@ -89,22 +100,24 @@ app.use(cors({
 }));
 app.use(express.json({ limit: '128kb' }));
 
-// Lightweight Sliding-Window Rate Limiter on expensive/mutating routes
+// Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + GET reads (300/min)
 const rateBuckets = new Map();
 app.use('/api', (req, res, next) => {
+  if (req.path === '/healthz' || req.path === '/readyz') return next();
   const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/');
-  if (!expensive) return next();
-  const key = `${req.ip || 'local'}:${req.path.split('/').slice(0, 3).join('/')}`;
+  const limit = expensive ? 120 : 300;
+  const scope = expensive ? req.path.split('/').slice(0, 3).join('/') : 'GET_ALL';
+  const key = `${req.ip || 'local'}:${scope}`;
   const now = Date.now();
   const winMs = 60000;
   let bucket = rateBuckets.get(key);
   if (!bucket || now - bucket.start > winMs) {
     bucket = { start: now, count: 0 };
     rateBuckets.set(key, bucket);
-    if (rateBuckets.size > 1000) rateBuckets.clear();
+    if (rateBuckets.size > 2000) rateBuckets.clear();
   }
   bucket.count += 1;
-  if (bucket.count > 120) {
+  if (bucket.count > limit) {
     return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Rate limit exceeded; retry shortly.' } });
   }
   next();
@@ -115,13 +128,22 @@ app.use('/api', apiRouter);
 
 // Serve built responsive PWA frontend directly on port 5000
 if (fs.existsSync(frontendDistDir)) {
-  app.use(express.static(frontendDistDir));
+  app.use(express.static(frontendDistDir, {
+    setHeaders: (res, filePath) => {
+      if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+    }
+  }));
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
     const accept = req.headers.accept || '';
     if (!accept.includes('text/html') && accept.includes('application/json') && req.path === '/') {
       return res.json({ name: 'Sid Algo Terminal & Gateway', version: '2.2.0', status: runtimeState.isReady ? 'online' : 'warming', timestamp: Date.now() });
     }
+    res.setHeader('Cache-Control', 'no-store');
     res.sendFile(path.join(frontendDistDir, 'index.html'));
   });
 } else {
@@ -174,12 +196,17 @@ const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('U
 
 const bybit = providerRegistry.get('bybit-spot');
 const yahoo = providerRegistry.get('yahoo-finance');
+let bybitStallTimer = null;
 
 if (bybit && cryptoSymbols.length > 0) {
   let cryptoPromotedToYahoo = false;
+  let lastBybitDataAt = Date.now();
   bybit.subscribe({
     symbols: cryptoSymbols,
-    onData: (event) => pipeline.processRawEvent(event, 'bybit-spot'),
+    onData: (event) => {
+      lastBybitDataAt = Date.now();
+      pipeline.processRawEvent(event, 'bybit-spot');
+    },
     onError: (err) => {
       console.warn('[Ingestion] Bybit notice:', err.message);
       if (!cryptoPromotedToYahoo && yahoo) {
@@ -189,11 +216,22 @@ if (bybit && cryptoSymbols.length > 0) {
       }
     }
   });
+
+  bybitStallTimer = setInterval(() => {
+    if (!cryptoPromotedToYahoo && yahoo && Date.now() - lastBybitDataAt > 15000) {
+      cryptoPromotedToYahoo = true;
+      console.warn('[Ingestion] Bybit 15s feed stall detected; activating Yahoo crypto fallback for', cryptoSymbols.join(', '));
+      yahoo.subscribeSymbols(cryptoSymbols);
+    }
+  }, 5000);
+  bybitStallTimer.unref?.();
 }
 
-if (yahoo && yahooSymbols.length > 0) {
+// Keep core FX reference rates warm for accurate USD account currency conversion without polluting UI watchlist
+const fxReferenceSymbols = ['USDCAD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDINR'].filter(s => !yahooSymbols.includes(s));
+if (yahoo && (yahooSymbols.length > 0 || fxReferenceSymbols.length > 0)) {
   yahoo.subscribe({
-    symbols: yahooSymbols,
+    symbols: [...yahooSymbols, ...fxReferenceSymbols],
     pollIntervalMs: 8000,
     onData: (event) => pipeline.processRawEvent(event, 'yahoo-finance')
   });
@@ -256,10 +294,31 @@ const macroRefreshTimer = setInterval(() => {
 }, 30 * 60000);
 macroRefreshTimer.unref?.();
 
-// 5-second background position/margin reconciliation watchdog
+// 5-second background position/margin reconciliation & flat_by cutoff watchdog
 const reconcileTimer = setInterval(() => {
   try {
     paperBroker.reconcilePositions({ quietOnClean: true });
+
+    const riskCfg = db.getRiskConfig();
+    if (riskCfg?.enforce_equity_window && riskCfg?.flat_by) {
+      const nyNow = new Date().toLocaleTimeString('en-GB', {
+        timeZone: 'America/New_York',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      });
+      const nyDay = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York', weekday: 'short' });
+      const isWeekday = !['Sat', 'Sun'].includes(nyDay);
+      if (isWeekday && nyNow >= riskCfg.flat_by && nyNow <= '20:00') {
+        const acct = paperBroker.getAccountSnapshot();
+        for (const pos of (acct.positions || [])) {
+          const spec = getSymbolSpec(pos.symbol);
+          if ((spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF') && (!spec.exchange || spec.exchange === 'NASDAQ' || spec.exchange === 'NYSE')) {
+            paperBroker.closePosition(pos.id, 'SESSION_FLAT_CUTOFF');
+          }
+        }
+      }
+    }
   } catch {
     // Non-fatal
   }
@@ -316,6 +375,7 @@ async function handleShutdown(signal = 'SIGTERM') {
   console.log(`\n[Server] ${signal} received: flushing snapshot & shutting down gracefully...`);
   clearInterval(macroRefreshTimer);
   clearInterval(reconcileTimer);
+  if (bybitStallTimer) clearInterval(bybitStallTimer);
   pipeline.close();
   wsGateway.close();
 

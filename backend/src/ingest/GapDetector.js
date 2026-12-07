@@ -24,18 +24,23 @@ export class GapDetector {
       return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0, timeframe };
     }
 
+    // 1W weekly candles naturally shift across holidays/calendars without intra-week dropout risk
+    if (timeframe === '1W') {
+      return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0, timeframe };
+    }
+
     const missingBars = Math.max(0, Math.floor(diffMs / expectedIntervalMs) - 1);
     if (missingBars === 0) {
       return { isGap: false, isMarketHolidayOrWeekend: false, missingBars: 0, timeframe };
     }
 
-    // Check bounded weekend close (Friday UTC evening to Sunday/Monday reopen <= ~56h)
+    // Check bounded weekend/holiday close (Fri open -> Mon open = 72h, holiday extended = up to 84h)
     const prevDate = new Date(prevTimestamp);
     const nextDate = new Date(nextTimestamp);
     const prevDay = prevDate.getUTCDay();
     const nextDay = nextDate.getUTCDay();
     const isFridayToMon = (prevDay === 5 || prevDay === 6) && (nextDay === 0 || nextDay === 1);
-    const isReasonableWeekend = diffMs <= 60 * 3600 * 1000; // <= 60 hours weekend close
+    const isReasonableWeekend = diffMs <= 84 * 3600 * 1000; // <= 84 hours (3.5 days Fri-Mon + holiday)
 
     const isMarketWeekend = Boolean(spec.weekendGaps && isFridayToMon && isReasonableWeekend);
 

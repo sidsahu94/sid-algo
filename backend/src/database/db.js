@@ -30,10 +30,13 @@ class MemoryStore {
     this.alertRules = [];
     this.alertNotifications = [];
     this.autoTraderConfig = null;
+    this.autoTraderDecisions = [];
+    this.autoTraderStats = null;
     this.executionConfig = null;
     this.paperAccount = {
       startingBalance: 25000,
       cash: 25000,
+      intradayHighEquity: 25000,
       positions: [],
       orders: [],
       pendingOrders: [],
@@ -51,8 +54,11 @@ class MemoryStore {
       min_order_usd: 5,
       max_loss_per_trade_usd: 250,
       max_daily_loss_usd: 750,
+      trailing_daily_drawdown_usd: 0,
       max_trades_per_day: 6,
       max_orders_per_day: 20,
+      max_open_positions: 8,
+      max_tick_age_ms: 30000,
       min_reward_risk: 1.5,
       require_stop: true,
       no_entries_before: '09:45',
@@ -62,6 +68,7 @@ class MemoryStore {
       allow_short: true,
       enforce_equity_window: false,
       pdt_guard: false,
+      kill_switch_active: false,
       blocked: []
     };
 
@@ -95,7 +102,10 @@ class MemoryStore {
     if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
     if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
     if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
+    if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
+    if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
     if (raw.executionConfig) this.executionConfig = raw.executionConfig;
+    if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
   }
 
   _buildSnapshotPayload() {
@@ -122,7 +132,10 @@ class MemoryStore {
       alertRules: this.alertRules,
       alertNotifications: this.alertNotifications.slice(0, 200),
       autoTraderConfig: this.autoTraderConfig,
-      executionConfig: this.executionConfig
+      autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
+      autoTraderStats: this.autoTraderStats,
+      executionConfig: this.executionConfig,
+      encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : []
     };
   }
 
@@ -131,6 +144,10 @@ class MemoryStore {
    */
   enablePersistence(snapshotPath) {
     this._snapshotPath = snapshotPath;
+    try {
+      const tmp = `${snapshotPath}.tmp`;
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+    } catch {}
     try {
       if (fs.existsSync(snapshotPath)) {
         const raw = JSON.parse(fs.readFileSync(snapshotPath, 'utf8'));
@@ -175,12 +192,14 @@ class MemoryStore {
       const cloudPayload = res.rows[0]?.payload;
       if (cloudPayload) {
         const cloudSavedAt = Number(cloudPayload.savedAt) || 0;
-        if (cloudSavedAt >= this._localSavedAt) {
+        const localHasActivity = this.trades.length > 0 || (this.paperAccount.orders?.length || 0) > 0;
+        const cloudHasActivity = (cloudPayload.trades?.length || 0) > 0 || (cloudPayload.paperAccount?.orders?.length || 0) > 0;
+        if (cloudSavedAt >= this._localSavedAt || (!localHasActivity && cloudHasActivity)) {
           this._applySnapshotPayload(cloudPayload);
           this._localSavedAt = cloudSavedAt;
           console.log(`[DB] PostgreSQL snapshot restored (${this.trades.length} trades, $${this.paperAccount.cash} cash).`);
         } else {
-          console.log('[DB] Local snapshot newer than PostgreSQL cloud snapshot; preserving local state.');
+          console.log('[DB] Local snapshot newer with active history; preserving local state.');
         }
       } else {
         console.log('[DB] PostgreSQL pool connected (app_snapshots initialized).');
@@ -219,7 +238,16 @@ class MemoryStore {
         fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
         const tmp = `${this._snapshotPath}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
-        fs.renameSync(tmp, this._snapshotPath);
+        try {
+          fs.renameSync(tmp, this._snapshotPath);
+        } catch (renErr) {
+          if (renErr?.code === 'EXDEV') {
+            fs.copyFileSync(tmp, this._snapshotPath);
+            fs.unlinkSync(tmp);
+          } else {
+            throw renErr;
+          }
+        }
       } catch (err) {
         console.warn('[DB] Snapshot save failed:', err.message);
       }
@@ -267,6 +295,21 @@ class MemoryStore {
       this.paperAccount.dailyRealizedPnl = 0;
       this.paperAccount.tradesToday = 0;
       this.paperAccount.ordersToday = 0;
+      const usedMargin = (this.paperAccount.positions || []).reduce((s, p) => s + (p.marginUsed || 0), 0);
+      this.paperAccount.intradayHighEquity = Number(((this.paperAccount.cash || 0) + usedMargin).toFixed(2));
+      if (Array.isArray(this.paperAccount.pendingOrders)) {
+        const dayExpired = this.paperAccount.pendingOrders.filter(o => (o.timeInForce || 'GTC') === 'DAY');
+        if (dayExpired.length > 0) {
+          this.paperAccount.pendingOrders = this.paperAccount.pendingOrders.filter(o => (o.timeInForce || 'GTC') !== 'DAY');
+          for (const exp of dayExpired) {
+            const hist = this.paperAccount.orders?.find(o => o.id === exp.id);
+            if (hist) {
+              hist.status = 'EXPIRED_DAY';
+              hist.expiredAt = now;
+            }
+          }
+        }
+      }
       this._scheduleSnapshotSave();
       return true;
     }
@@ -350,7 +393,7 @@ class MemoryStore {
   getCandles(symbol, timeframe, limit = 500) {
     const key = `${symbol}:${timeframe}`;
     const series = this.candles.get(key) || [];
-    return series.slice(-limit);
+    return series.slice(-limit).map(b => ({ ...b }));
   }
 
   saveTick(tick) {
@@ -362,7 +405,15 @@ class MemoryStore {
       this.ticks.set(tick.symbol, []);
     }
     const list = this.ticks.get(tick.symbol);
-    list.push(tick);
+    const prevTick = list.length > 0 ? list[list.length - 1] : null;
+    const enriched = { ...tick };
+    if (enriched.prevClose == null && prevTick?.prevClose != null) {
+      enriched.prevClose = prevTick.prevClose;
+    }
+    if (enriched.changePct == null && Number.isFinite(enriched.prevClose) && enriched.prevClose > 0 && Number.isFinite(enriched.price)) {
+      enriched.changePct = Number((((enriched.price - enriched.prevClose) / enriched.prevClose) * 100).toFixed(4));
+    }
+    list.push(enriched);
     if (list.length > 1000) list.shift();
   }
 
@@ -405,8 +456,17 @@ class MemoryStore {
     const record = { id, ...trade, createdAt: trade.createdAt || Date.now() };
     this.trades.push(record);
     if (this.trades.length > 5000) this.trades.shift();
-    this._scheduleSnapshotSave();
+    this.flushSnapshot();
     return record;
+  }
+
+  deleteTrade(id) {
+    const numId = Number(id);
+    const index = this.trades.findIndex(t => t.id === numId && !t.deletedAt);
+    if (index === -1) return false;
+    this.trades[index].deletedAt = Date.now();
+    this.flushSnapshot();
+    return true;
   }
 
   getTrades() {

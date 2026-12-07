@@ -98,8 +98,11 @@ export class CalendarService {
   }
 
   checkEmbargo(currentTime = Date.now(), currency = 'USD') {
-    const targetCur = String(currency || 'USD').toUpperCase();
-    const relevantEvents = this.events.filter(e => e.currency === targetCur);
+    const currencies = Array.isArray(currency)
+      ? [...new Set(currency.map(c => String(c || '').toUpperCase()).filter(Boolean))]
+      : [String(currency || 'USD').toUpperCase()];
+    const relevantEvents = this.events.filter(e => currencies.includes(String(e.currency || '').toUpperCase()));
+    const activeMatches = [];
 
     for (const evt of relevantEvents) {
       const tierConfig = IMPACT_TIERS[evt.impact] || IMPACT_TIERS.YELLOW;
@@ -111,27 +114,38 @@ export class CalendarService {
       if (currentTime >= blackoutStart && currentTime <= blackoutEnd) {
         const diffMs = evt.scheduledTime - currentTime;
         const minutesToEvent = Math.ceil(diffMs / 60000);
-
-        const banner = minutesToEvent > 0
-          ? `${evt.event} (${evt.currency}) in ${minutesToEvent} minute${minutesToEvent === 1 ? '' : 's'} — reduce size or trail stop.`
-          : `${evt.event} (${evt.currency}) released ${Math.abs(minutesToEvent)}m ago — high volatility blackout active.`;
-
-        return {
-          active: true,
-          event: evt,
-          impact: evt.impact,
-          minutesToEvent,
-          blackoutStart,
-          blackoutEnd,
-          restriction: 'NO_NEW_SIGNALS',
-          banner
-        };
+        const rank = evt.impact === 'RED' ? 3 : evt.impact === 'ORANGE' ? 2 : 1;
+        activeMatches.push({ evt, rank, minutesToEvent, blackoutStart, blackoutEnd });
       }
+    }
+
+    if (activeMatches.length > 0) {
+      activeMatches.sort((a, b) => b.rank - a.rank || Math.abs(a.minutesToEvent) - Math.abs(b.minutesToEvent));
+      const primary = activeMatches[0];
+      const names = activeMatches.map(m => `${m.evt.event} (${m.evt.currency})`).join(' + ');
+      const banner = activeMatches.length > 1
+        ? `${names} active blackout (${Math.abs(primary.minutesToEvent)}m window) — reduce size or trail stop.`
+        : (primary.minutesToEvent > 0
+            ? `${primary.evt.event} (${primary.evt.currency}) in ${primary.minutesToEvent} minute${primary.minutesToEvent === 1 ? '' : 's'} — reduce size or trail stop.`
+            : `${primary.evt.event} (${primary.evt.currency}) released ${Math.abs(primary.minutesToEvent)}m ago — high volatility blackout active.`);
+
+      return {
+        active: true,
+        event: primary.evt,
+        concurrentEvents: activeMatches.map(m => m.evt),
+        impact: primary.evt.impact,
+        minutesToEvent: primary.minutesToEvent,
+        blackoutStart: Math.min(...activeMatches.map(m => m.blackoutStart)),
+        blackoutEnd: Math.max(...activeMatches.map(m => m.blackoutEnd)),
+        restriction: 'NO_NEW_SIGNALS',
+        banner
+      };
     }
 
     return {
       active: false,
       event: null,
+      concurrentEvents: [],
       restriction: 'NONE',
       banner: null,
       source: this.source

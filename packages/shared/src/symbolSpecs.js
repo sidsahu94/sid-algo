@@ -444,27 +444,6 @@ export const SYMBOL_SPECS = {
     dailyCloseHourUTC: 10,
     weekendGaps: true
   },
-  'USOIL': {
-    symbol: 'USOIL',
-    name: 'WTI Crude Oil Spot',
-    assetClass: 'COMMODITY_ENERGY',
-    quoteCurrency: 'USD',
-    baseCurrency: 'CL',
-    contractSize: 100,
-    tickSize: 0.01,
-    tickValuePerLot: 1.0,
-    pipSize: 0.01,
-    pipValuePerLot: 1.0,
-    minLot: 0.01,
-    lotStep: 0.01,
-    maxLot: 50,
-    pricePrecision: 2,
-    defaultLeverage: 10,
-    marginRate: 0.1,
-    volumeType: 'TICK',
-    dailyCloseHourUTC: 21,
-    weekendGaps: true
-  },
   'INDIAVIX': {
     symbol: 'INDIAVIX',
     name: 'NSE India VIX Volatility Index',
@@ -487,6 +466,21 @@ export const SYMBOL_SPECS = {
     weekendGaps: true
   }
 };
+
+export function getCommissionSchedule(spec) {
+  if (!spec) return { mode: 'BPS', rateBps: 1.0, minUsd: 0 };
+  if (spec.commission) return spec.commission;
+  if (spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF') {
+    return { mode: 'PER_UNIT', usdPerUnit: 0.005, minUsd: 0.5 };
+  }
+  if (spec.assetClass === 'CRYPTO') {
+    return { mode: 'BPS', rateBps: 2.5, minUsd: 0 };
+  }
+  if (spec.assetClass === 'INDIAN_EQUITY' || spec.assetClass === 'INDEX') {
+    return { mode: 'BPS', rateBps: 1.5, minUsd: 0.25 };
+  }
+  return { mode: 'BPS', rateBps: 0.5, minUsd: 0 };
+}
 
 /**
  * Retrieves specification for a canonical symbol (auto-classifying unknown Crypto, FX, and NSE/BSE instruments).

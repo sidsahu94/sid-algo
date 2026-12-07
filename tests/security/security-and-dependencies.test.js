@@ -66,9 +66,13 @@ test('Security: WS rejects query-string token, accepts header/subprotocol/HttpOn
   const srv = await startIsolatedTestServer({ authToken: 'ws_secret_777' });
 
   try {
-    // 1. Sensitive endpoints require auth when API_AUTH_TOKEN is configured
+    // 1. Sensitive & compute endpoints require auth when API_AUTH_TOKEN is configured
     const unauthPort = await fetch(`${srv.baseUrl}/api/paper/portfolio`);
     assert.equal(unauthPort.status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/api/docs`)).status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/api/system/checklist`)).status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/api/ai/chat`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"message":"hi"}' })).status, 401);
+    assert.equal((await fetch(`${srv.baseUrl}/api/research/backtest`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"symbol":"BTCUSDT"}' })).status, 401);
 
     // 2. Reject unauthenticated WS handshake AND reject insecure ?token= query-string auth
     await assert.rejects(async () => {
@@ -130,6 +134,22 @@ test('Security: WS rejects query-string token, accepts header/subprotocol/HttpOn
       headers: { Authorization: 'Bearer ws_secret_777' }
     });
     assert.equal(cb.status, 403);
+
+    // 6. Brute-force lockout after 5 failed /api/auth/login attempts -> 429 AUTH_LOCKED
+    for (let i = 0; i < 5; i++) {
+      const failRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: `wrong_pass_${i}` })
+      });
+      assert.equal(failRes.status, 401);
+    }
+    const lockedRes = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'ws_secret_777' })
+    });
+    assert.equal(lockedRes.status, 429);
   } finally {
     if (prevWsAuth !== undefined) process.env.REQUIRE_WS_AUTH = prevWsAuth;
     else delete process.env.REQUIRE_WS_AUTH;

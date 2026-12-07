@@ -5,16 +5,19 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 const ALGO = 'aes-256-gcm';
 const KEY_LEN = 32;
 const IV_LEN = 12;
 
 export class VaultService {
-  constructor({ db = null, masterKey = process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN || null } = {}) {
+  constructor({ db = null, masterKey = process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN || null, devKeyPath = null } = {}) {
     this.db = db;
     this.masterKey = masterKey;
-    this.ephemeralFallbackKey = crypto.randomBytes(KEY_LEN);
+    this.devKeyPath = devKeyPath || path.resolve(process.cwd(), 'database', '.vault.key');
+    this.ephemeralFallbackKey = null;
     this.profiles = new Map();
     this.restoreFromDb();
   }
@@ -26,6 +29,23 @@ export class VaultService {
     }
     if (process.env.NODE_ENV === 'production') {
       throw new Error('VAULT_MASTER_KEY (or API_AUTH_TOKEN) is required in production before encrypting broker credentials.');
+    }
+    if (!this.ephemeralFallbackKey) {
+      try {
+        if (fs.existsSync(this.devKeyPath)) {
+          const hex = fs.readFileSync(this.devKeyPath, 'utf8').trim();
+          if (hex.length === 64) {
+            this.ephemeralFallbackKey = Buffer.from(hex, 'hex');
+            return this.ephemeralFallbackKey;
+          }
+        }
+        const generated = crypto.randomBytes(KEY_LEN);
+        fs.mkdirSync(path.dirname(this.devKeyPath), { recursive: true });
+        fs.writeFileSync(this.devKeyPath, generated.toString('hex'), { mode: 0o600 });
+        this.ephemeralFallbackKey = generated;
+      } catch {
+        this.ephemeralFallbackKey = crypto.randomBytes(KEY_LEN);
+      }
     }
     return this.ephemeralFallbackKey;
   }
@@ -46,7 +66,7 @@ export class VaultService {
   _persist() {
     if (!this.db) return;
     this.db.encryptedVault = Array.from(this.profiles.values());
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
   }
 
   encryptCredentials(credentialsObj) {

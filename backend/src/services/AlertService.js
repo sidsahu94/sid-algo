@@ -92,7 +92,29 @@ export class AlertService {
     this.notifications = [];
     this.deliveryLogs = [];
     this.cooldowns = new Map();
+    this._webhookQueue = [];
+    this._activeWebhooks = 0;
+    this.maxConcurrentWebhooks = 4;
     this.restoreFromDb();
+  }
+
+  _enqueueWebhook(fn, onErr) {
+    const run = () => {
+      this._activeWebhooks += 1;
+      Promise.resolve()
+        .then(fn)
+        .catch(onErr)
+        .finally(() => {
+          this._activeWebhooks = Math.max(0, this._activeWebhooks - 1);
+          const next = this._webhookQueue.shift();
+          if (next) next();
+        });
+    };
+    if (this._activeWebhooks < this.maxConcurrentWebhooks) {
+      run();
+    } else if (this._webhookQueue.length < 100) {
+      this._webhookQueue.push(run);
+    }
   }
 
   restoreFromDb() {
@@ -156,7 +178,12 @@ export class AlertService {
 
   deleteRule(id) {
     const ok = this.rules.delete(id);
-    if (ok) this._syncToDb();
+    if (ok) {
+      for (const k of this.cooldowns.keys()) {
+        if (k.startsWith(`${id}:`)) this.cooldowns.delete(k);
+      }
+      this._syncToDb();
+    }
     return ok;
   }
 
@@ -246,7 +273,16 @@ export class AlertService {
       if (!this._evaluateConditions(rule, context)) continue;
 
       this.cooldowns.set(cooldownKey, now);
-      if (rule.oneShot) rule.enabled = false;
+      if (this.cooldowns.size > 500) {
+        const expireBefore = now - 3600000;
+        for (const [k, ts] of this.cooldowns.entries()) {
+          if (ts < expireBefore) this.cooldowns.delete(k);
+        }
+      }
+      if (rule.oneShot) {
+        rule.enabled = false;
+        this._syncToDb();
+      }
 
       const message = this._renderTemplate(rule.template, context);
       const alertItem = {
@@ -301,27 +337,33 @@ export class AlertService {
           continue;
         }
 
-        const started = Date.now();
-        (async () => {
+        this._enqueueWebhook(async () => {
+          const started = Date.now();
           const parsedUrl = new URL(rule.webhookUrl);
           const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
           if (process.env.ALLOW_LOCAL_WEBHOOKS !== 'true' && !net.isIP(host)) {
             const addrs = await dns.lookup(host, { all: true });
             if (!addrs.length || addrs.some(a => isPrivateOrReservedIp(a.address))) {
-              throw new Error(`DNS SSRF block: resolved private/reserved IP for ${host}`);
+              throw new Error('DNS SSRF block: resolved private/reserved IP address');
             }
           }
-          const res = await fetch(rule.webhookUrl, {
+          const doPost = () => fetch(rule.webhookUrl, {
             method: 'POST',
             redirect: 'manual',
             headers: {
               'Content-Type': 'application/json',
+              'Accept-Encoding': 'gzip, deflate',
               'X-Alert-Timestamp': String(ts),
               'X-Alert-Signature': `sha256=${signature}`
             },
             body: payload,
             signal: AbortSignal.timeout(4000)
           });
+          let res = await doPost();
+          if (res.status === 429 || res.status === 503) {
+            await new Promise(r => setTimeout(r, 400));
+            res = await doPost();
+          }
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
@@ -331,15 +373,17 @@ export class AlertService {
             latencyMs: Date.now() - started,
             signature
           });
-        })().catch((err) => {
+        }, (err) => {
+          const safeReason = String(err?.message || 'Webhook delivery failed')
+            .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[redacted-ip]')
+            .slice(0, 140);
           this._recordDeliveryLog({
             ruleId: rule.id,
             channel: 'WEBHOOK',
             symbol: alertItem.symbol,
             timestamp: Date.now(),
             status: 'FAILED',
-            reason: err.message,
-            latencyMs: Date.now() - started,
+            reason: safeReason,
             signature
           });
         });

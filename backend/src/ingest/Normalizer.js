@@ -71,14 +71,21 @@ export function normalizeCandle(rawCandle, feedId) {
   const tf = rawCandle.timeframe || '1m';
   const stepMs = TIMEFRAME_MS[tf] || 60000;
   const ts = Number(rawCandle.timestamp);
-  const closeTs = Number(rawCandle.closeTime);
+  const rawCloseTs = (rawCandle.closeTime !== undefined && rawCandle.closeTime !== null && rawCandle.closeTime !== '')
+    ? Number(rawCandle.closeTime)
+    : NaN;
+  const canonicalClose = Number.isFinite(ts) ? (ts + stepMs) : NaN;
+  // Normalize 1ms-inclusive closeTime (e.g. Binance bar[6] = ts + stepMs - 1) canonically to ts + stepMs
+  const normalizedClose = Number.isFinite(rawCloseTs) && rawCloseTs > 0
+    ? (Number.isFinite(canonicalClose) && Math.abs(rawCloseTs - canonicalClose) <= 2 ? canonicalClose : rawCloseTs)
+    : canonicalClose;
 
   return {
     symbol,
     timeframe: tf,
     feed: feedId || rawCandle.feed || 'unknown',
     timestamp: Number.isFinite(ts) ? ts : NaN,
-    closeTime: Number.isFinite(closeTs) ? closeTs : (Number.isFinite(ts) ? ts + stepMs : NaN),
+    closeTime: normalizedClose,
     open: Number.isFinite(Number(rawCandle.open)) ? Number(Number(rawCandle.open).toFixed(prec)) : NaN,
     high: Number.isFinite(Number(rawCandle.high)) ? Number(Number(rawCandle.high).toFixed(prec)) : NaN,
     low: Number.isFinite(Number(rawCandle.low)) ? Number(Number(rawCandle.low).toFixed(prec)) : NaN,

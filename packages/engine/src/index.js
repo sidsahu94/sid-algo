@@ -29,6 +29,7 @@ export * from './smc/FVG.js';
 export * from './smc/PremiumDiscount.js';
 export * from './smc/Killzones.js';
 export * from './smc/PowerOfThree.js';
+export * from './smc/SMTDivergence.js';
 
 export * from './classical/ChartPatterns.js';
 export * from './classical/ORBScanner.js';

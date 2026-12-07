@@ -5,7 +5,7 @@
   ],
   "exitCode": 0,
   "ok": true,
-  "durationMs": 481,
+  "durationMs": 433,
   "total": 2,
   "passed": 2,
   "failed": 0,
@@ -14,5 +14,5 @@
   "failures": [],
   "blockedDetails": [],
   "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\nok 1 - Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\n  ---\n  duration_ms: 17.3592\n  type: 'test'\n  ...\n# Subtest: Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\nok 2 - Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\n  ---\n  duration_ms: 2.5646\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 348.0173\n"
+  "rawTap": "TAP version 13\n# Subtest: Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\nok 1 - Paper Trading Lifecycle: MARKET fill, idempotency replay, SL/TP modify, 50% scale-out & full reconciliation\n  ---\n  duration_ms: 14.1629\n  type: 'test'\n  ...\n# Subtest: Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\nok 2 - Paper Trading Lifecycle: Resting LIMIT order triggers at limit mark & cancels cleanly\n  ---\n  duration_ms: 1.8505\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 240.0588\n"
 }

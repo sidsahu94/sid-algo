@@ -92,6 +92,7 @@ export class WebSocketGateway {
 
     this.wss.on('connection', (ws, req) => {
       ws.isAlive = true;
+      ws.droppedFrames = 0;
       ws.subscriptions = new Set(DEFAULT_CHANNELS);
       ws.symbolFilter = null; // null = receive all symbols
       ws.timeframeFilter = null;
@@ -171,9 +172,32 @@ export class WebSocketGateway {
       try {
         const url = new URL(req.url, 'http://localhost');
         const reqEpoch = url.searchParams.get('epoch');
-        if (url.searchParams.has('sinceSeq') && (!reqEpoch || reqEpoch === this.epoch)) {
+        if (url.searchParams.has('sinceSeq')) {
           const sinceSeq = Number(url.searchParams.get('sinceSeq'));
-          if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
+          const epochChanged = Boolean(reqEpoch && reqEpoch !== this.epoch);
+          const oldestSeq = this.recentFrames.length > 0 ? this.recentFrames[0].seq : null;
+          const ringSaturated = this.recentFrames.length >= RING_BUFFER_SIZE;
+          const seqMissed = Number.isFinite(sinceSeq) && sinceSeq > 0 && (
+            (oldestSeq !== null && ringSaturated && sinceSeq < oldestSeq) ||
+            (oldestSeq === null && this.seq > sinceSeq && ringSaturated)
+          );
+
+          if (epochChanged || seqMissed) {
+            this._safeSend(ws, JSON.stringify({
+              v: 1,
+              type: 'resync_required',
+              channel: 'status',
+              epoch: this.epoch,
+              seq: this.seq,
+              ts: Date.now(),
+              data: {
+                reason: epochChanged ? 'EPOCH_CHANGED' : 'SEQ_BUFFER_EXPIRED',
+                sinceSeq: Number.isFinite(sinceSeq) ? sinceSeq : null,
+                oldestBufferedSeq: oldestSeq,
+                currentSeq: this.seq
+              }
+            }));
+          } else if (Number.isFinite(sinceSeq) && sinceSeq >= 0) {
             for (const frame of this.recentFrames) {
               if (frame.seq > sinceSeq && this._matchesClient(ws, frame.meta)) {
                 this._safeSend(ws, frame.json);
@@ -217,7 +241,10 @@ export class WebSocketGateway {
   _safeSend(ws, json, isDroppable = false) {
     if (ws.readyState !== WebSocket.OPEN) return;
     if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
-      if (isDroppable) return; // Drop noisy ticks when client socket is backpressured
+      if (isDroppable) {
+        ws.droppedFrames = (ws.droppedFrames || 0) + 1;
+        return; // Drop noisy ticks/forming bars when client socket is backpressured
+      }
       if (ws.bufferedAmount > MAX_BUFFERED_BYTES * 4) {
         ws.terminate();
         this.clients.delete(ws);

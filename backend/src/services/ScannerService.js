@@ -31,8 +31,13 @@ export class ScannerService {
       ? await providerRegistry.yahoo.getSparkQuotes(nonCrypto)
       : {};
 
-    const results = await Promise.all(
-      targetList.map(async (sym) => {
+    const results = new Array(targetList.length);
+    let cursor = 0;
+    const workerCount = Math.min(4, Math.max(1, targetList.length));
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < targetList.length) {
+        const idx = cursor++;
+        const sym = targetList[idx];
         try {
           const analysis = await this.liveAnalyst.analyzeSymbol(sym, timeframe, { readOnly: true });
           const spark = sparkQuotes[sym];
@@ -52,7 +57,7 @@ export class ScannerService {
             for (const s of analysis.dayTrader.setups) setups.push(s);
           }
 
-          return {
+          results[idx] = {
             symbol: sym,
             name: getSymbolSpec(sym).name,
             assetClass: getSymbolSpec(sym).assetClass,
@@ -75,7 +80,7 @@ export class ScannerService {
             dataMode: analysis.dataMode || 'OFFLINE'
           };
         } catch (err) {
-          return {
+          results[idx] = {
             symbol: sym,
             assetClass: getSymbolSpec(sym).assetClass,
             error: err.message,
@@ -83,8 +88,9 @@ export class ScannerService {
             setups: []
           };
         }
-      })
-    );
+      }
+    });
+    await Promise.all(workers);
 
     results.sort((a, b) => {
       const setupDiff = (b.setups?.length || 0) - (a.setups?.length || 0);

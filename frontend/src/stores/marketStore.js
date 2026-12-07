@@ -46,6 +46,7 @@ export function useMarketStore() {
   const [unreadAlerts, setUnreadAlerts] = useState(0);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
+  const [lastMessageTs, setLastMessageTs] = useState(null);
   const [toasts, setToasts] = useState([]);
   const [theme, setTheme] = useState(() => localStorage.getItem('sid_algo_theme') || 'dark');
   const [chatMessages, setChatMessages] = useState([
@@ -399,8 +400,17 @@ export function useMarketStore() {
 
         ws.onmessage = (event) => {
           if (!isMounted) return;
+          setLastMessageTs(Date.now());
           try {
             const payload = JSON.parse(event.data);
+            if (payload.type === 'resync_required') {
+              lastSeqRef.current = 0;
+              if (payload.epoch) epochRef.current = payload.epoch;
+              loadCandles(selectedSymbolRef.current, selectedTimeframeRef.current);
+              loadAnalysis(selectedSymbolRef.current, selectedTimeframeRef.current);
+              refreshPortfolio();
+              return;
+            }
             if (payload.epoch && epochRef.current && payload.epoch !== epochRef.current) {
               lastSeqRef.current = 0;
             }
@@ -603,6 +613,7 @@ export function useMarketStore() {
     setUnreadAlerts,
     dataHealth,
     wsStatus,
+    lastMessageTs,
     overlays,
     toggleOverlay,
     toasts,

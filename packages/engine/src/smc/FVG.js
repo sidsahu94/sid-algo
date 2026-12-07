@@ -77,7 +77,7 @@ export function detectFVG(candles, minSizeATR = 0.2, atrPeriod = 14) {
         } else if (fvg.state === 'FRESH' && c.low <= fvg.consequentEncroachment) {
           fvg.state = 'PARTIALLY_FILLED';
         }
-      } else if (fvg.direction === 'bear') {
+        } else if (fvg.direction === 'bear') {
         if (c.close > fvg.zone.high) {
           fvg.state = 'INVALIDATED';
           fvg.isInversion = true;
@@ -93,4 +93,37 @@ export function detectFVG(candles, minSizeATR = 0.2, atrPeriod = 14) {
   }
 
   return fvgs;
+}
+
+/**
+ * Balanced Price Range (BPR): overlap between opposite-direction Fair Value Gaps.
+ */
+export function detectBPR(fvgs = []) {
+  if (!Array.isArray(fvgs) || fvgs.length < 2) return [];
+  const bulls = fvgs.filter(f => f.direction === 'bull' && f.state !== 'FILLED');
+  const bears = fvgs.filter(f => f.direction === 'bear' && f.state !== 'FILLED');
+  const bprs = [];
+  const seen = new Set();
+
+  for (const bull of bulls) {
+    for (const bear of bears) {
+      const low = Math.max(bull.zone.low, bear.zone.low);
+      const high = Math.min(bull.zone.high, bear.zone.high);
+      if (low < high) {
+        const key = `${bull.id}:${bear.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        bprs.push({
+          id: `bpr_${bull.eventTime}_${bear.eventTime}`,
+          kind: 'BALANCED_PRICE_RANGE',
+          zone: { high, low },
+          ce: Number(((high + low) / 2).toFixed(4)),
+          knownAt: Math.max(bull.knownAt, bear.knownAt),
+          bullFvgId: bull.id,
+          bearFvgId: bear.id
+        });
+      }
+    }
+  }
+  return bprs;
 }

@@ -29,6 +29,7 @@ export function App() {
   const [secondarySymbol, setSecondarySymbol] = useState('XAUUSD');
   const [secondaryCandles, setSecondaryCandles] = useState([]);
   const [tmPrefill, setTmPrefill] = useState(null);
+  const [paperPrefill, setPaperPrefill] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,6 +71,7 @@ export function App() {
     setUnreadAlerts,
     dataHealth,
     wsStatus,
+    lastMessageTs,
     overlays,
     toggleOverlay,
     toasts,
@@ -544,6 +546,8 @@ export function App() {
                       analysis={analysis}
                       dataMode={dataMode}
                       chartPrefs={userPrefs}
+                      activePositions={paperPortfolio?.positions || []}
+                      pendingOrders={paperPortfolio?.pendingOrders || []}
                     />
                   </div>
                   {splitChartMode && (
@@ -705,12 +709,17 @@ export function App() {
                 setActiveTab('TERMINAL');
               }}
               onOpenTimeMachine={openTimeMachineWithPlan}
+              onSendToPaperDesk={(sym, planObj) => {
+                setSelectedSymbol(sym);
+                setPaperPrefill({ symbol: sym, ...planObj, _nonce: Date.now() });
+                setActiveTab('PAPER');
+              }}
               onNotice={pushToast}
             />
           )}
 
           {activeTab === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
-          {activeTab === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
+          {activeTab === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={lastMessageTs} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
           {activeTab === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
           {activeTab === 'JOURNAL' && <JournalView onNotice={pushToast} />}
           {activeTab === 'MACRO' && <MacroView onNotice={pushToast} />}

@@ -28,6 +28,6 @@ COPY --from=builder --chown=node:node /app/frontend/package.json ./frontend/pack
 
 USER node
 EXPOSE 5000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=25s CMD wget -qO- http://127.0.0.1:5000/api/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=45s CMD wget -qO- http://127.0.0.1:5000/api/readyz || exit 1
 
 CMD ["node", "backend/src/server.js"]

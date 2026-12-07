@@ -18,9 +18,11 @@ build/
 .env.test.local
 .env.production.local
 
-# Ephemeral runtime snapshots
+# Ephemeral runtime snapshots & local vault keys
 database/runtime-snapshot.json
 database/runtime-snapshot.json.tmp
+database/.vault.key
+database/attachments/
 
 # Logs
 npm-debug.log*
