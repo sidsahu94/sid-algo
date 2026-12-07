@@ -20,7 +20,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
     setLoading(true);
     try {
       const syms = [selectedSymbol, 'BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'TSLA', 'NVDA'].filter((v, i, a) => a.indexOf(v) === i);
-      const calUrl = currencyFilter === 'ALL' ? '/api/economic-calendar' : `/api/economic-calendar?currency=${encodeURIComponent(currencyFilter)}`;
+      const calUrl = currencyFilter === 'ALL'
+        ? `/api/economic-calendar/impact?symbol=${encodeURIComponent(selectedSymbol)}`
+        : `/api/economic-calendar/impact?symbol=${encodeURIComponent(selectedSymbol)}&currency=${encodeURIComponent(currencyFilter)}`;
       const [newsRes, calRes, secRes] = await Promise.all([
         fetch(`/api/news?symbols=${encodeURIComponent(syms.join(','))}`),
         fetch(calUrl),
@@ -186,7 +188,13 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             Economic Calendar &amp; Historical Reactions ({calSource || 'UNAVAILABLE'})
           </h3>
           {filteredCalendar.map(evt => {
-            const obs = computeObservedEventMove(evt.scheduledTime);
+            const iw = evt.impactWindow;
+            const obs = iw
+              ? {
+                  pct: iw.move30mPct ?? iw.move15mPct ?? iw.move60mPct,
+                  label: `${selectedSymbol} Move: 15m ${iw.move15mPct != null ? `${iw.move15mPct >= 0 ? '+' : ''}${iw.move15mPct}%` : '--'} | 30m ${iw.move30mPct != null ? `${iw.move30mPct >= 0 ? '+' : ''}${iw.move30mPct}%` : '--'} | 60m ${iw.move60mPct != null ? `${iw.move60mPct >= 0 ? '+' : ''}${iw.move60mPct}%` : '--'}${iw.volatilityRatio != null ? ` • Vol Ratio ${iw.volatilityRatio}x` : ''}`
+                }
+              : computeObservedEventMove(evt.scheduledTime);
             const isFuture = evt.scheduledTime > Date.now();
             return (
               <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
@@ -194,8 +202,13 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
                   <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                     {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+                    {evt.surprise != null && (
+                      <span style={{ marginLeft: '6px', color: evt.surprise >= 0 ? '#34d399' : '#f87171', fontWeight: 600 }}>
+                        (Surprise: {evt.surprise >= 0 ? '+' : ''}{evt.surprise})
+                      </span>
+                    )}
                   </div>
-                  <div style={{ fontSize: '10px', color: obs.pct != null ? (obs.pct >= 0 ? '#34d399' : '#f87171') : 'var(--text-muted)', marginTop: '3px' }}>
+                  <div style={{ fontSize: '10px', color: obs.pct != null ? (obs.pct >= 0 ? '#34d399' : '#f87171') : 'var(--text-muted)', marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
                     {obs.label}
                   </div>
                 </div>

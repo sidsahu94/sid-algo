@@ -235,16 +235,41 @@ export function useMarketStore() {
   const refreshAuthSession = useCallback(async () => {
     try {
       const res = await fetch('/api/auth/session', { credentials: 'include' });
-      if (!res.ok) return;
+      if (!res.ok) return null;
       const json = await res.json();
       if (json.data) {
-        setAuthState({
+        const next = {
           authRequired: Boolean(json.data.authRequired),
           authenticated: Boolean(json.data.authenticated)
-        });
+        };
+        setAuthState(next);
+        return next;
       }
+      return null;
     } catch {
-      // Non-fatal
+      return null;
+    }
+  }, []);
+
+  const refreshAutoTrader = useCallback(async () => {
+    try {
+      const res = await fetch('/api/autotrader/status', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) setAutoTraderStatus(json.data);
+    } catch {
+      // Ignore transient error
+    }
+  }, []);
+
+  const refreshExecutionState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/execution/state', { credentials: 'include' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json.data) setExecutionState(json.data);
+    } catch {
+      // Ignore transient error
     }
   }, []);
 
@@ -265,9 +290,11 @@ export function useMarketStore() {
     });
     setWsNonce(n => n + 1);
     refreshPortfolio();
+    refreshAutoTrader();
+    refreshExecutionState();
     pushToast('Operator session unlocked', 'success');
     return true;
-  }, [refreshPortfolio, pushToast]);
+  }, [refreshPortfolio, refreshAutoTrader, refreshExecutionState, pushToast]);
 
   const logoutOperator = useCallback(async () => {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
@@ -276,35 +303,18 @@ export function useMarketStore() {
     pushToast('Operator session locked', 'info');
   }, [pushToast]);
 
-  const refreshAutoTrader = useCallback(async () => {
-    try {
-      const res = await fetch('/api/autotrader/status');
-      if (!res.ok) return;
-      const json = await res.json();
-      if (json.data) setAutoTraderStatus(json.data);
-    } catch {
-      // Ignore transient error
-    }
-  }, []);
-
-  const refreshExecutionState = useCallback(async () => {
-    try {
-      const res = await fetch('/api/execution/state');
-      if (!res.ok) return;
-      const json = await res.json();
-      if (json.data) setExecutionState(json.data);
-    } catch {
-      // Ignore transient error
-    }
-  }, []);
-
   const setOperatingMode = useCallback(async (operatingMode) => {
     try {
       const res = await fetch('/api/execution/mode', {
         method: 'PUT',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operatingMode })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Mode switch failed');
       setExecutionState(json.data);
@@ -316,7 +326,11 @@ export function useMarketStore() {
 
   const toggleAutoTrader = useCallback(async () => {
     try {
-      const res = await fetch('/api/autotrader/toggle', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      const res = await fetch('/api/autotrader/toggle', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Toggle failed');
       setAutoTraderStatus(json.data);
@@ -327,11 +341,15 @@ export function useMarketStore() {
   }, [pushToast]);
 
   useEffect(() => {
-    refreshAuthSession();
-    refreshWatchlist();
-    refreshPortfolio();
-    refreshAutoTrader();
-    refreshExecutionState();
+    (async () => {
+      const session = await refreshAuthSession();
+      refreshWatchlist();
+      refreshExecutionState();
+      if (!session?.authRequired || session?.authenticated) {
+        refreshPortfolio();
+        refreshAutoTrader();
+      }
+    })();
     const timer = setInterval(() => {
       refreshWatchlist();
       checkHealth(selectedSymbolRef.current);
@@ -605,6 +623,7 @@ export function useMarketStore() {
     toggleAutoTrader,
     refreshAutoTrader,
     executionState,
+    refreshExecutionState,
     setOperatingMode,
     authState,
     loginOperator,

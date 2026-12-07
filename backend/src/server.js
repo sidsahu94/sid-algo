@@ -50,6 +50,7 @@ if (process.env.NODE_ENV === 'production' && process.env.REQUIRE_STRICT_AUTH ===
 
 // Enable durable disk state restoration & autosave (PostgreSQL initialized before listening in startServer)
 db.enablePersistence(snapshotPath);
+paperBroker.restoreFromDb();
 alertService.restoreFromDb();
 autoTrader.restoreFromDb();
 executionController.restoreFromDb();
@@ -91,7 +92,9 @@ app.use(cors({
     if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
       return cb(null, true);
     }
-    if (origin.endsWith('.onrender.com') && origin.includes('sid-algo-terminal')) {
+    const allowedRenderOrigin = origin === 'https://sid-algo-terminal.onrender.com' ||
+      (process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL);
+    if (allowedRenderOrigin) {
       return cb(null, true);
     }
     return cb(null, false);
@@ -114,7 +117,13 @@ app.use('/api', (req, res, next) => {
   if (!bucket || now - bucket.start > winMs) {
     bucket = { start: now, count: 0 };
     rateBuckets.set(key, bucket);
-    if (rateBuckets.size > 2000) rateBuckets.clear();
+    if (rateBuckets.size > 2000) {
+      let evict = 200;
+      for (const oldKey of rateBuckets.keys()) {
+        rateBuckets.delete(oldKey);
+        if (--evict <= 0) break;
+      }
+    }
   }
   bucket.count += 1;
   if (bucket.count > limit) {
@@ -237,54 +246,74 @@ if (yahoo && (yahooSymbols.length > 0 || fxReferenceSymbols.length > 0)) {
   });
 }
 
-async function prefillInitialData() {
-  console.log(`[Ingestion] Parallel pre-fill, live macro/calendar sync & multi-TF scan across ${watchlist.length} symbols...`);
+const CORE_PRIORITY_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'USDJPY'];
 
-  // Sync calendar & macro safely so transient external failures never block startup readiness
-  let macroRes = { lastLiveRefresh: Date.now(), sources: { DFII10: 'BOOTSTRAP' }, cotLive: false };
-  let calRes = { source: 'BOOTSTRAP', count: 0 };
+async function prefillSymbol(sym) {
   try {
-    [macroRes, calRes] = await Promise.all([
-      macroService.refreshLiveData(providerRegistry.yahoo),
-      calendarService.refreshLiveEvents()
+    const [bars5m, bars1h] = await Promise.all([
+      providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
+      providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
     ]);
-  } catch (err) {
-    console.warn('[Macro/Calendar] Initial external sync partial:', err.message);
-  }
-  runtimeState.lastMacroSyncAt = macroRes.lastLiveRefresh || Date.now();
-  runtimeState.lastCalendarSyncAt = Date.now();
+    for (const bar of bars5m) db.saveCandle(bar);
+    for (const bar of bars1h) db.saveCandle(bar);
 
-  await Promise.all(watchlist.map(async (sym) => {
-    try {
-      const [bars5m, bars1h] = await Promise.all([
-        providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
-        providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
-      ]);
-      for (const bar of bars5m) db.saveCandle(bar);
-      for (const bar of bars1h) db.saveCandle(bar);
-
-      if (bars5m.length > 0 && !db.getLatestTick(sym)) {
-        const last = bars5m[bars5m.length - 1];
-        db.saveTick({
-          symbol: sym,
-          price: last.close,
-          timestamp: last.timestamp,
-          feed: last.feed,
-          isSynthetic: Boolean(last.isSynthetic),
-          dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'CACHED')
-        });
-      }
-      await liveAnalyst.analyzeSymbol(sym, '5m', { readOnly: false, commit: true, recordAll: false, skipFetch: true, skipHtfFetch: true });
-    } catch (err) {
-      console.warn(`[Ingestion] Pre-fill notice for ${sym}:`, err.message);
+    if (bars5m.length > 0 && !db.getLatestTick(sym)) {
+      const last = bars5m[bars5m.length - 1];
+      db.saveTick({
+        symbol: sym,
+        price: last.close,
+        timestamp: last.timestamp,
+        feed: last.feed,
+        isSynthetic: Boolean(last.isSynthetic),
+        dataMode: last.isSynthetic ? 'SYNTHETIC' : (last.exchangeDelayMinutes > 0 ? 'DELAYED' : 'CACHED')
+      });
     }
-  }));
+    await liveAnalyst.analyzeSymbol(sym, '5m', { readOnly: false, commit: true, recordAll: false, skipFetch: true, skipHtfFetch: true });
+  } catch (err) {
+    console.warn(`[Ingestion] Pre-fill notice for ${sym}:`, err.message);
+  }
+}
 
+async function prefillInitialData() {
+  console.log(`[Ingestion] Staggered priority pre-fill, live macro/calendar sync & multi-TF scan across ${watchlist.length} symbols...`);
+
+  // Run Macro + Calendar sync concurrently alongside priority candles (non-blocking for core readiness)
+  const macroCalPromise = Promise.all([
+    macroService.refreshLiveData(providerRegistry.yahoo),
+    calendarService.refreshLiveEvents()
+  ]).catch((err) => {
+    console.warn('[Macro/Calendar] Initial external sync partial:', err.message);
+    return [
+      { lastLiveRefresh: Date.now(), sources: { DFII10: 'BOOTSTRAP' }, cotLive: false },
+      { source: 'BOOTSTRAP', count: 0 }
+    ];
+  });
+
+  const coreSet = new Set(CORE_PRIORITY_SYMBOLS);
+  const coreSymbols = CORE_PRIORITY_SYMBOLS.filter(s => watchlist.includes(s));
+  const secondarySymbols = watchlist.filter(s => !coreSet.has(s));
+
+  const runInBoundedPools = async (syms, poolSize = 3) => {
+    for (let i = 0; i < syms.length; i += poolSize) {
+      await Promise.all(syms.slice(i, i + poolSize).map(prefillSymbol));
+    }
+  };
+
+  // Warm core pairs first in small pools of 3 to avoid upstream 429 throttling
+  await runInBoundedPools(coreSymbols, 3);
   runtimeState.lastPrefillAt = Date.now();
   runtimeState.isReady = true;
 
-  console.log(`[Macro/Calendar] Synced FRED=${macroRes.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes.cotLive}, Calendar=${calRes.source} (${calRes.count} events)`);
-  console.log('[Ingestion] Parallel pre-fill, live macro sync & initial algo analysis complete.');
+  // Warm remaining symbols in bounded batches after /api/readyz is live
+  await runInBoundedPools(secondarySymbols, 3);
+  runtimeState.lastPrefillAt = Date.now();
+
+  const [macroRes, calRes] = await macroCalPromise;
+  runtimeState.lastMacroSyncAt = macroRes?.lastLiveRefresh || Date.now();
+  runtimeState.lastCalendarSyncAt = Date.now();
+
+  console.log(`[Macro/Calendar] Synced FRED=${macroRes?.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes?.cotLive}, Calendar=${calRes?.source} (${calRes?.count} events)`);
+  console.log('[Ingestion] Staggered priority pre-fill, live macro sync & initial algo analysis complete.');
 }
 
 // Refresh calendar & macro periodically (every 30 mins)
@@ -314,7 +343,7 @@ const reconcileTimer = setInterval(() => {
         for (const pos of (acct.positions || [])) {
           const spec = getSymbolSpec(pos.symbol);
           if ((spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF') && (!spec.exchange || spec.exchange === 'NASDAQ' || spec.exchange === 'NYSE')) {
-            paperBroker.closePosition(pos.id, 'SESSION_FLAT_CUTOFF');
+            paperBroker.closePosition(pos.id, null, 'SESSION_FLAT_CUTOFF');
           }
         }
       }
@@ -342,6 +371,7 @@ async function startServer() {
   try {
     const pgConnected = await db.initPostgres();
     if (pgConnected) {
+      paperBroker.restoreFromDb();
       alertService.restoreFromDb();
       autoTrader.restoreFromDb();
       executionController.restoreFromDb();

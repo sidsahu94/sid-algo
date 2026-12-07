@@ -39,12 +39,13 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
       setTakeProfit(Number((isSell ? px - atr * 3.0 : px + atr * 3.0).toFixed(prec)));
     }
     setChallengeResult(null);
-  }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan]);
+  }, [selectedSymbol, analysis?.symbol, analysis?.currentPrice, plan, side]);
 
   const handleChallenge = async () => {
     try {
       const res = await fetch('/api/ai/challenge-setup', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol,
@@ -55,10 +56,18 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
           confluenceScore: analysis?.signal?.score || 70
         })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
       const json = await res.json();
+      if (!res.ok) {
+        setChallengeResult({ objections: [{ severity: 'HIGH', category: 'API_ERROR', message: json.error?.message || 'Challenge failed' }], overallVerdict: 'ERROR' });
+        return;
+      }
       if (json.data) setChallengeResult(json.data);
     } catch (err) {
-      console.warn('Challenge error:', err);
+      setChallengeResult({ objections: [{ severity: 'HIGH', category: 'NETWORK_ERROR', message: err.message }], overallVerdict: 'ERROR' });
     }
   };
 
@@ -189,7 +198,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
             <input
               value={inputMessage}
               onChange={e => setInputMessage(e.target.value)}
-              placeholder={`Ask about live ${symbol} analysis, RSI, ATR, or trade posture...`}
+              placeholder={`Ask deterministic rule-grounded Risk Officer about ${symbol} (non-LLM telemetry)...`}
               style={{ flex: 1, padding: '9px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
             />
             <button type="submit" className="btn btn-primary">Ask</button>

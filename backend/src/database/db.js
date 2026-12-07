@@ -253,29 +253,36 @@ class MemoryStore {
       }
     }
 
+    if (!this._pgWriteQueue) this._pgWriteQueue = Promise.resolve();
     if (this.pgReady && this.pgPool) {
-      const client = await this.pgPool.connect().catch(() => null);
-      if (!client) return;
-      try {
-        const lockRes = await client.query('SELECT pg_try_advisory_lock(940221) AS locked');
-        if (lockRes.rows[0]?.locked) {
+      this._pgWriteQueue = this._pgWriteQueue.then(async () => {
+        if (!this.pgReady || !this.pgPool) return;
+        const latestPayload = this._buildSnapshotPayload();
+        const client = await this.pgPool.connect().catch(() => null);
+        if (!client) return;
+        try {
+          await client.query('SELECT pg_advisory_lock(940221)');
           await client.query(
             `INSERT INTO app_snapshots (id, payload, updated_at)
              VALUES ('primary', $1::jsonb, NOW())
              ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-            [JSON.stringify(payload)]
+            [JSON.stringify(latestPayload)]
           );
-          await client.query('SELECT pg_advisory_unlock(940221)');
+        } catch (err) {
+          console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message);
+        } finally {
+          await client.query('SELECT pg_advisory_unlock(940221)').catch(() => {});
+          client.release();
         }
-      } catch (err) {
-        console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message);
-      } finally {
-        client.release();
-      }
+      }).catch(() => {});
+      await this._pgWriteQueue;
     }
   }
 
   async closePostgres() {
+    if (this._pgWriteQueue) {
+      await this._pgWriteQueue.catch(() => {});
+    }
     this.pgReady = false;
     if (this.pgPool) {
       try {

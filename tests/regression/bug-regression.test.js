@@ -402,3 +402,113 @@ test('Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OC
     await srv.close();
   }
 });
+
+test('Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commission PnL, DataHealth STALE/CLOSED, Calendar Impact & Auth Redaction', async () => {
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+  const { DataHealthTracker } = await import('../../backend/src/ingest/DataHealthTracker.js');
+
+  // REG-23: DataHealthTracker caps CLOSED/CACHED <= 50 and flips stale LIVE -> STALE
+  const tracker = new DataHealthTracker();
+  tracker.recordTick('AAPL', 200, Date.now(), { dataMode: 'CLOSED', transport: 'POLL', marketState: 'CLOSED' });
+  const closedDiag = tracker.getSymbolDiagnostics('AAPL');
+  assert.ok(closedDiag.score <= 50, `CLOSED market score must be <= 50, got ${closedDiag.score}`);
+  assert.equal(closedDiag.dataMode, 'CLOSED');
+  assert.equal(tracker.getFeedFreshness('AAPL').fresh, false);
+
+  tracker.recordTick('BTCUSDT', 65000, Date.now() - 300000, { dataMode: 'LIVE', transport: 'WS' });
+  const staleDiag = tracker.getSymbolDiagnostics('BTCUSDT');
+  assert.ok(staleDiag.score < 60, `Old LIVE tick score must drop < 60, got ${staleDiag.score}`);
+  assert.equal(staleDiag.dataMode, 'STALE');
+
+  // REG-24: PaperBroker MARKET/LIMIT anti-exploit, missing-tick reject, OPPOSITE_NET_FLIP net qty, round-trip commission PnL, reset guard
+  db.executionConfig = null;
+  db.ticks.clear?.();
+  db.paperAccount = {
+    startingBalance: 25000, cash: 25000, positions: [], orders: [], pendingOrders: [], idempotencyCache: [],
+    dailyRealizedPnl: 0, tradesToday: 0, ordersToday: 0, tradingDay: new Date().toISOString().slice(0, 10)
+  };
+  db.trades = [];
+  const ec = new ExecutionController({ db });
+  ec.setOperatingMode('MANUAL', { actor: 'test' });
+  const fw = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  const broker = new PaperBrokerService({ db, riskFirewall: fw, journalService: new JournalService(db), executionController: ec });
+
+  // Missing tick must throw NO_LIVE_MARKET_PRICE rather than accepting client entryPrice
+  assert.throws(() => {
+    broker.submitOrder({ symbol: 'BTCUSDT', side: 'BUY', orderType: 'MARKET', qty: 0.05, entryPrice: 12345, stopLoss: 11000, takeProfit: 20000, confirmed: true });
+  }, /live|tick|quote/i);
+
+  // Marketable LIMIT (BUY above live ask) fills near server ask (65005 + slippage), NOT client limitPrice (75000)
+  db.saveTick({ symbol: 'BTCUSDT', price: 65000, bid: 64995, ask: 65005, timestamp: Date.now(), dataMode: 'LIVE', isSynthetic: false });
+  const limRes = broker.submitOrder({
+    symbol: 'BTCUSDT', side: 'BUY', orderType: 'LIMIT', limitPrice: 75000, qty: 0.1,
+    stopLoss: 63500, takeProfit: 72000, confirmed: true
+  });
+  assert.ok(limRes.position, 'Marketable BUY LIMIT must execute immediately at live ask');
+  assert.ok(limRes.position.entryPrice < 65100, `Marketable BUY LIMIT must fill near ask 65005, got ${limRes.position.entryPrice}`);
+
+  // OPPOSITE_NET_FLIP: Selling 0.15 against 0.1 BUY must close 0.1 and open net 0.05 SELL
+  const flipRes = broker.submitOrder({
+    symbol: 'BTCUSDT', side: 'SELL', orderType: 'MARKET', qty: 0.15,
+    stopLoss: 66500, takeProfit: 61000, confirmed: true
+  });
+  assert.equal(flipRes.order.qty, 0.05);
+  assert.equal(flipRes.position.qty, 0.05);
+  const netShort = broker.getPortfolio().positions.find(p => p.symbol === 'BTCUSDT' && p.side === 'SELL');
+  assert.ok(netShort && Math.abs(netShort.qty - 0.05) < 1e-6, `Expected net flip qty 0.05, got ${netShort?.qty}`);
+  // Closed trade PnL includes prorated entry + exit commission
+  const closedTradesAfterFlip = db.getTrades();
+  assert.equal(closedTradesAfterFlip.length, 1);
+  assert.ok(closedTradesAfterFlip[0].commission > 0);
+  // Reset blocked while open position exists
+  assert.throws(() => broker.resetAccount(), /open|flatten|active|position/i);
+
+  // Flatten then clean reset clears orders/idempotency
+  broker.closePosition(netShort.id, null, 'TEST_CLOSE');
+  const resetOut = broker.resetAccount({ initialCash: 25000 });
+  assert.equal(resetOut.cash, 25000);
+  assert.equal(db.paperAccount.orders.length, 0);
+
+  // REG-25..27: Isolated server test for calendar/impact + auth redaction on ai-brief & 401 on /research/drift when API_AUTH_TOKEN set
+  const { calendarService } = await import('../../backend/src/services/platformContainer.js');
+  const srv = await startIsolatedTestServer({ authToken: 'test-operator-secret-token-32chars!' });
+  const prevCalEvents = [...calendarService.events];
+  try {
+    const evtTs = Date.UTC(2026, 4, 2, 12, 30);
+    // Seed 5m candles spanning t-15m .. t+60m
+    for (let m = -30; m <= 70; m += 5) {
+      const ts = evtTs + m * 60000;
+      const close = m <= 0 ? 60000 : (60000 + m * 20);
+      db.saveCandle({
+        symbol: 'BTCUSDT', timeframe: '5m', timestamp: ts, closeTime: ts + 300000,
+        open: close - 10, high: close + (m > 0 ? 150 : 30), low: close - 20, close, volume: 100, state: 'CLOSED'
+      });
+    }
+    calendarService.events = [{
+      id: 'cal_cpi_test', event: 'US Core CPI (MoM)', currency: 'USD', impact: 'RED',
+      actual: '0.4%', forecast: '0.3%', previous: '0.2%', scheduledTime: evtTs, timestamp: evtTs
+    }];
+
+    const impRes = await fetch(`${srv.baseUrl}/api/economic-calendar/impact?symbol=BTCUSDT`);
+    assert.equal(impRes.status, 200);
+    const impJson = await impRes.json();
+    const matched = impJson.data.find(e => e.id === 'cal_cpi_test');
+    assert.ok(matched, 'Seeded economic event must appear in impact feed');
+    assert.equal(matched.surprise, 0.1);
+    assert.ok(matched.impactWindow && matched.impactWindow.move30mPct > 0);
+    assert.ok(matched.impactWindow.volatilityRatio > 1);
+
+    // Unauthenticated /research/drift -> 401, /ai-brief -> masks portfolio
+    const driftUnauth = await fetch(`${srv.baseUrl}/api/research/drift`);
+    assert.equal(driftUnauth.status, 401);
+
+    const briefUnauth = await fetch(`${srv.baseUrl}/api/analysis/BTCUSDT/ai-brief`);
+    assert.equal(briefUnauth.status, 200);
+    const briefJson = await briefUnauth.json();
+    assert.ok(briefJson.data.markdown.includes('Locked (authenticate operator session'));
+    assert.equal(briefJson.data.portfolio ?? null, null);
+  } finally {
+    calendarService.events = prevCalEvents;
+    await srv.close();
+  }
+});

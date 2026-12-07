@@ -9,6 +9,7 @@ import { AlgoAnalyzer, SignalEngine, TimeMachine } from '@trading-platform/engin
 import { getSymbolSpec } from '@trading-platform/shared';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
+import { getQuoteToUsdRate } from './RiskFirewallService.js';
 
 const HTF_MAP = {
   '1m': '15m',
@@ -87,10 +88,10 @@ export class LiveAnalystService {
     const freshness = dataHealthTracker.getFeedFreshness(symbol);
     if (dataMode !== 'SYNTHETIC' && !hasClosedBars) {
       vetoes.push(`DATA_QUALITY: Waiting for 25 closed bars`);
-    } else if (dataMode === 'LIVE' && diag.known && healthScore < 60) {
-      vetoes.push(`DATA_QUALITY: Health score ${healthScore}/100 below threshold 60`);
-    } else if (dataMode === 'LIVE' && diag.known && freshness.transport === 'WS' && !freshness.fresh) {
-      vetoes.push(`FEED_DISCONNECTED_OR_STALE: WS feed age ${freshness.ageMs}ms > ${freshness.limitMs}ms`);
+    } else if (['LIVE', 'DELAYED', 'STALE', 'CLOSED'].includes(dataMode) && diag.known && healthScore < 60) {
+      vetoes.push(`DATA_QUALITY: ${diag.dataMode} health ${healthScore}/100 below threshold 60`);
+    } else if (diag.known && ['WS', 'POLL'].includes(freshness.transport) && !freshness.fresh) {
+      vetoes.push(`FEED_DISCONNECTED_OR_STALE: ${freshness.transport} feed ${freshness.status} (${freshness.ageMs}ms)`);
     }
 
     if (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0 && latestTick.ask >= latestTick.bid) {
@@ -183,11 +184,13 @@ export class LiveAnalystService {
       ? 'SYNTHETIC'
       : (!latestTick && bars.length === 0
           ? 'OFFLINE'
-          : (latestTick?.dataMode === 'CACHED'
-              ? 'CACHED'
-              : (lastBar?.exchangeDelayMinutes > 0
-                  ? 'DELAYED'
-                  : (diag.known || latestTick?.dataMode === 'LIVE' ? 'LIVE' : 'HISTORICAL'))));
+          : (diag.known && (diag.dataMode === 'CLOSED' || diag.dataMode === 'STALE' || diag.dataMode === 'CACHED')
+              ? diag.dataMode
+              : (latestTick?.dataMode === 'CACHED'
+                  ? 'CACHED'
+                  : (lastBar?.exchangeDelayMinutes > 0 || latestTick?.dataMode === 'DELAYED'
+                      ? 'DELAYED'
+                      : (diag.known || latestTick?.dataMode === 'LIVE' ? 'LIVE' : 'HISTORICAL')))));
 
     const spreadPct = (latestTick && Number.isFinite(latestTick.bid) && Number.isFinite(latestTick.ask) && latestTick.bid > 0)
       ? ((latestTick.ask - latestTick.bid) / latestTick.bid) * 100
@@ -220,6 +223,8 @@ export class LiveAnalystService {
     }
 
     const paperCash = this.db.paperAccount?.cash || 25000;
+    const refPx = latestTick?.price || lastBar?.close || null;
+    const quoteToUsdRate = refPx ? getQuoteToUsdRate(getSymbolSpec(sym), refPx, this.db) : null;
     const analysis = AlgoAnalyzer.analyze({
       symbol: sym,
       timeframe,
@@ -233,7 +238,8 @@ export class LiveAnalystService {
       vetoes,
       spreadPct,
       vetoOnHtfConflict: false,
-      signalEngine: signalEngineToUse
+      signalEngine: signalEngineToUse,
+      quoteToUsdRate
     });
 
     analysis.feed = latestTick?.feed || lastBar?.feed || 'unknown';

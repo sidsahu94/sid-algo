@@ -8,22 +8,29 @@ import { PITView } from '../pit/PITView.js';
 import { MarketClock } from '../pit/MarketClock.js';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
-function getQuoteToUsd(spec, price) {
+function getQuoteToUsd(spec, price, explicitRate = null) {
+  if (Number.isFinite(Number(explicitRate)) && Number(explicitRate) > 0) {
+    return Number(explicitRate);
+  }
   if (!spec || !spec.quoteCurrency || spec.quoteCurrency === 'USD' || spec.quoteCurrency === 'USDT' || spec.quoteCurrency === 'USDC') {
     return 1.0;
   }
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
   }
+  if (spec.quoteCurrency === 'JPY') {
+    throw new Error(`MISSING_QUOTE_TO_USD_RATE: Cross-JPY pair ${spec.symbol} requires explicit quoteToUsdRate for accurate USD PnL.`);
+  }
   return 1.0;
 }
 
 export class ReplayEngine {
-  constructor(symbol, timeframe, candles = [], initialBalance = 10000) {
+  constructor(symbol, timeframe, candles = [], initialBalance = 10000, quoteToUsdRate = null) {
     this.symbol = symbol;
     this.timeframe = timeframe || '1m';
     this.stepMs = TIMEFRAME_MS[this.timeframe] || 60000;
     this.spec = getSymbolSpec(symbol);
+    this.quoteToUsdRate = quoteToUsdRate;
     this.allCandles = [...candles].sort((a, b) => a.timestamp - b.timestamp);
 
     this.currentIndex = 0;
@@ -202,7 +209,7 @@ export class ReplayEngine {
       if (closed) {
         const stopDistance = pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : 0;
         const profitDistance = isLong ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-        const quoteToUsd = getQuoteToUsd(this.spec, exitPrice);
+        const quoteToUsd = getQuoteToUsd(this.spec, exitPrice, this.quoteToUsdRate);
         const pnl = Number((profitDistance * pos.lots * contractSize * quoteToUsd).toFixed(2));
         const rMultiple = stopDistance > 0 ? Number((profitDistance / stopDistance).toFixed(2)) : null;
 

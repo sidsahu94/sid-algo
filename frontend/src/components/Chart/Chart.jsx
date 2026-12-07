@@ -2,7 +2,7 @@ import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', chartPrefs = {}, activePositions = [], pendingOrders = [] }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [] }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
@@ -375,6 +375,30 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText(`${ord.orderType} ${ord.side} @ ${trig.toFixed(precision)}`, 6, ly);
     }
 
+    // Historical Closed Trade Entry/Exit Markers
+    for (const tm of (tradeMarkers || [])) {
+      if (tm.entryTime && Number.isFinite(Number(tm.entryPrice))) {
+        const idx = visibleCandles.findIndex((c) => c.timestamp >= tm.entryTime);
+        if (idx >= 0) {
+          const x = idx * stepX + stepX / 2;
+          const y = priceToY(Number(tm.entryPrice));
+          ctx.fillStyle = tm.side === 'BUY' ? '#10b981' : '#ef4444';
+          ctx.font = 'bold 11px JetBrains Mono, monospace';
+          ctx.fillText(tm.side === 'BUY' ? '▲' : '▼', x - 4, Math.min(chartHeight - 4, y + (tm.side === 'BUY' ? 12 : -4)));
+        }
+      }
+      if (tm.exitTime && Number.isFinite(Number(tm.exitPrice))) {
+        const idx = visibleCandles.findIndex((c) => c.timestamp >= tm.exitTime);
+        if (idx >= 0) {
+          const x = idx * stepX + stepX / 2;
+          const y = priceToY(Number(tm.exitPrice));
+          ctx.fillStyle = (tm.pnl || 0) >= 0 ? '#34d399' : '#f87171';
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.fillText('✕', x - 4, Math.max(10, y - 4));
+        }
+      }
+    }
+
     // Volume Bars
     if (showVolume && maxVol > 0) {
       const volMaxH = chartHeight * 0.16;
@@ -717,10 +741,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
               Reset View
             </button>
           )}
-          <span className={dataMode === 'LIVE' ? 'badge badge-live' : 'badge badge-synthetic'}>
-            <span className="pulse-dot"></span>
-            {dataMode}
-          </span>
+          {(() => {
+            const isHealthyLive = dataMode === 'LIVE' && (dataHealth == null || dataHealth >= 60);
+            const badgeLabel = dataMode === 'LIVE' && dataHealth != null && dataHealth < 60 ? 'STALE' : dataMode;
+            return (
+              <span className={isHealthyLive ? 'badge badge-live' : 'badge badge-synthetic'}>
+                <span className="pulse-dot"></span>
+                {badgeLabel}
+              </span>
+            );
+          })()}
         </div>
       </div>
 

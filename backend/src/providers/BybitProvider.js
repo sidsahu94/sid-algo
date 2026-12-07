@@ -46,7 +46,7 @@ export class BybitProvider extends MarketDataProvider {
       realtime: true,
       delayMinutes: 0,
       volumeType: 'real',
-      hasBidAsk: false,
+      hasBidAsk: true,
       hasTrades: true,
       streaming: 'ws',
       maxHistoryBars: 1000,
@@ -379,6 +379,7 @@ export class BybitProvider extends MarketDataProvider {
       let nextFundingTime = Number(tk?.nextFundingTime) || null;
       let openInterest = tk?.openInterest != null ? Number(tk.openInterest) : null;
       let openInterestValue = tk?.openInterestValue != null ? Number(tk.openInterestValue) : null;
+      let spotVolume24h = null;
 
       // Failover to Coinbase Exchange L2 Spot Order Book (accessible in US datacenters such as Render Oregon)
       if (bids.length === 0 || asks.length === 0) {
@@ -401,8 +402,8 @@ export class BybitProvider extends MarketDataProvider {
           asks = cbOb.asks.slice(0, 8).map(([p, q]) => ({ price: Number(p), size: Number(q) })).filter(x => Number.isFinite(x.price) && Number.isFinite(x.size));
           source = 'COINBASE_EXCHANGE_LIVE';
           timestamp = Date.now();
-          if (openInterest == null && cbStats?.volume != null) {
-            openInterest = Number(cbStats.volume);
+          if (cbStats?.volume != null && Number.isFinite(Number(cbStats.volume))) {
+            spotVolume24h = Number(cbStats.volume);
           }
         }
       }
@@ -430,7 +431,8 @@ export class BybitProvider extends MarketDataProvider {
         fundingRatePct,
         nextFundingTime,
         openInterest,
-        openInterestValue
+        openInterestValue,
+        spotVolume24h
       };
     } catch (err) {
       return { available: false, symbol: clean, reason: err.message };

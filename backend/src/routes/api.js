@@ -14,6 +14,7 @@ import { providerRegistry } from '../providers/ProviderRegistry.js';
 import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 import { MISTAKES_TAXONOMY } from '../services/JournalService.js';
+import { getQuoteToUsdRate } from '../services/RiskFirewallService.js';
 import {
   DriftDetector,
   verifySignalChain,
@@ -100,8 +101,24 @@ function isRefreshRateLimited(ip, symbol) {
   const prev = refreshCooldowns.get(key) || 0;
   if (now - prev < 10000) return true;
   refreshCooldowns.set(key, now);
-  if (refreshCooldowns.size > 500) refreshCooldowns.clear();
+  if (refreshCooldowns.size > 500) {
+    let evict = 50;
+    for (const oldKey of refreshCooldowns.keys()) {
+      refreshCooldowns.delete(oldKey);
+      if (--evict <= 0) break;
+    }
+  }
   return false;
+}
+
+function isOperatorAuthenticated(req) {
+  const token = process.env.API_AUTH_TOKEN;
+  if (!token) return true;
+  const authHeader = req.headers.authorization || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
+  const provided = bearer || headerKey;
+  return Boolean(hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token)));
 }
 
 function asyncHandler(fn) {
@@ -109,13 +126,7 @@ function asyncHandler(fn) {
 }
 
 function requireOperatorAuth(req, res, next) {
-  const token = process.env.API_AUTH_TOKEN;
-  if (!token) return next();
-  const authHeader = req.headers.authorization || '';
-  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
-  const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
-  const provided = bearer || headerKey;
-  if (hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token))) {
+  if (isOperatorAuthenticated(req)) {
     return next();
   }
   return res.status(401).json({
@@ -165,7 +176,13 @@ apiRouter.post('/auth/login', (req, res) => {
       firstFailAt: attemptState?.firstFailAt && now - attemptState.firstFailAt < LOGIN_LOCKOUT_MS ? attemptState.firstFailAt : now,
       lockedUntil
     });
-    if (loginAttempts.size > 2000) loginAttempts.clear();
+    if (loginAttempts.size > 2000) {
+      let evict = 200;
+      for (const oldKey of loginAttempts.keys()) {
+        loginAttempts.delete(oldKey);
+        if (--evict <= 0) break;
+      }
+    }
     return res.status(401).json({ error: { code: 'INVALID_CREDENTIALS', message: 'Invalid operator token.' } });
   }
 
@@ -286,7 +303,9 @@ apiRouter.get('/market/:symbol', (req, res) => {
     spec,
     latestTick: tick,
     dataHealth: diag.score,
-    dataMode: tick?.dataMode || (tick?.isSynthetic ? 'SYNTHETIC' : (tick ? 'LIVE' : 'OFFLINE'))
+    dataMode: diag.known ? diag.dataMode : (tick?.dataMode || (tick?.isSynthetic ? 'SYNTHETIC' : (tick ? 'LIVE' : 'OFFLINE'))),
+    feedSource: tick?.feed || (diag.known ? 'market-feed' : 'none'),
+    isFuturesProxy: (sym === 'XAUUSD' || sym === 'XAGUSD') && tick?.feed === 'yahoo-finance'
   });
 });
 
@@ -312,11 +331,19 @@ apiRouter.get('/market/:symbol/liquidity-walls', asyncHandler(async (req, res) =
   const vp = candles.length >= 5 ? calculateVolumeProfile(candles, 24, 0.70) : { poc: null, vah: null, val: null };
 
   const obWalls = [];
-  for (const b of (book?.orderbook?.bids || []).slice(0, 15)) {
-    obWalls.push({ side: 'BID', price: Number(b[0]), size: Number(b[1]), source: 'L2_ORDERBOOK' });
+  for (const b of (book?.bids || book?.orderbook?.bids || []).slice(0, 15)) {
+    const p = Array.isArray(b) ? Number(b[0]) : Number(b?.price);
+    const sz = Array.isArray(b) ? Number(b[1]) : Number(b?.size);
+    if (Number.isFinite(p) && Number.isFinite(sz)) {
+      obWalls.push({ side: 'BID', price: p, size: sz, source: book?.source || 'L2_ORDERBOOK' });
+    }
   }
-  for (const a of (book?.orderbook?.asks || []).slice(0, 15)) {
-    obWalls.push({ side: 'ASK', price: Number(a[0]), size: Number(a[1]), source: 'L2_ORDERBOOK' });
+  for (const a of (book?.asks || book?.orderbook?.asks || []).slice(0, 15)) {
+    const p = Array.isArray(a) ? Number(a[0]) : Number(a?.price);
+    const sz = Array.isArray(a) ? Number(a[1]) : Number(a?.size);
+    if (Number.isFinite(p) && Number.isFinite(sz)) {
+      obWalls.push({ side: 'ASK', price: p, size: sz, source: book?.source || 'L2_ORDERBOOK' });
+    }
   }
   obWalls.sort((x, y) => y.size - x.size);
 
@@ -412,7 +439,9 @@ apiRouter.get('/watchlist', (req, res) => {
       changePct: tick?.changePct ?? analysis?.changePct ?? null,
       timestamp: tick ? tick.timestamp : null,
       dataHealth: diag.known ? diag.score : (analysis?.dataHealth ?? 0),
-      dataMode: tick?.dataMode || analysis?.dataMode || (tick ? 'LIVE' : 'OFFLINE'),
+      dataMode: diag.known ? diag.dataMode : (tick?.dataMode || analysis?.dataMode || (tick ? 'LIVE' : 'OFFLINE')),
+      feed: tick?.feed || analysis?.feed || null,
+      isFuturesProxy: (symbol === 'XAUUSD' || symbol === 'XAGUSD') && (tick?.feed === 'yahoo-finance' || analysis?.feed === 'yahoo-finance'),
       signalState: analysis?.signal?.state || 'NO_TRADE',
       confluenceScore: analysis?.signal?.score || 0,
       direction: analysis?.signal?.direction || 'neutral'
@@ -517,7 +546,7 @@ apiRouter.get('/analysis/:symbol/ai-brief', asyncHandler(async (req, res) => {
   const analysis = await liveAnalyst.analyzeSymbol(sym, timeframe, { refresh: req.query.refresh === '1', readOnly: true });
   const headlines = await newsIntel.getHeadlines({ symbols: [sym], limit: 5 });
   const embargo = calendarService.checkEmbargo(Date.now(), 'USD');
-  const portfolio = paperBroker.getPortfolio();
+  const portfolio = isOperatorAuthenticated(req) ? paperBroker.getPortfolio() : null;
 
   const sig = analysis.signal || {};
   const ind = analysis.indicators || {};
@@ -557,7 +586,9 @@ apiRouter.get('/analysis/:symbol/ai-brief', asyncHandler(async (req, res) => {
     ``,
     `## 6. News Headlines & Portfolio Context`,
     `- **USD Calendar Embargo:** ${embargo.active ? embargo.banner : 'Clear'}`,
-    `- **Paper Portfolio Equity:** $${portfolio.equity} (Cash: $${portfolio.cash}, Open Positions: ${portfolio.positions.length})`,
+    portfolio
+      ? `- **Paper Portfolio Equity:** $${portfolio.equity} (Cash: $${portfolio.cash}, Open Positions: ${portfolio.positions.length})`
+      : `- **Paper Portfolio Equity:** Locked (authenticate operator session to include account telemetry)`,
     ...headlines.slice(0, 4).map(h => `- [${h.tags.join(',') || 'news'}] ${h.title}`)
   ].filter(Boolean).join('\n');
 
@@ -608,7 +639,7 @@ apiRouter.post('/timemachine/run', requireOperatorAuth, asyncHandler(async (req,
   res.json({ data: result });
 }));
 
-apiRouter.get('/autotrader/status', (req, res) => {
+apiRouter.get('/autotrader/status', requireOperatorAuth, (req, res) => {
   res.json({ data: autoTrader.getStatus() });
 });
 
@@ -673,7 +704,7 @@ apiRouter.delete('/vault/brokers/:id', requireOperatorAuth, (req, res) => {
 });
 
 // 4D. Risk Firewall & Paper Execution Desk
-apiRouter.get('/risk/config', (req, res) => {
+apiRouter.get('/risk/config', requireOperatorAuth, (req, res) => {
   res.json({ data: riskFirewall.getConfig() });
 });
 
@@ -686,7 +717,7 @@ apiRouter.put('/risk/config', requireOperatorAuth, (req, res) => {
   }
 });
 
-apiRouter.post('/risk/size', (req, res) => {
+apiRouter.post('/risk/size', requireOperatorAuth, (req, res) => {
   try {
     const { symbol, side = 'BUY', entry, stopLoss, takeProfit } = req.body || {};
     const sym = validateSymbolParam(symbol);
@@ -822,19 +853,21 @@ apiRouter.post('/paper/reset', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/portfolio/exposure', requireOperatorAuth, (req, res) => {
-  const portfolio = paperBroker.getPortfolio();
+  const portfolio = isOperatorAuthenticated(req) ? paperBroker.getPortfolio() : null;
   const positions = portfolio.positions || [];
   let grossNotional = 0;
   let netLongNotional = 0;
   let netShortNotional = 0;
   const byAssetClass = {};
   for (const p of positions) {
+    const spec = getSymbolSpec(p.symbol);
     const mark = Number(p.markPrice || p.entryPrice || 0);
-    const notional = Math.abs(Number(p.qty || 0) * mark);
+    const usdPerQuote = getQuoteToUsdRate(spec, mark, db) || 0;
+    const notional = Math.abs(Number(p.qty || 0) * mark * (spec.contractSize || 1) * usdPerQuote);
     grossNotional += notional;
     if (p.side === 'BUY') netLongNotional += notional;
     else netShortNotional += notional;
-    const cls = p.assetClass || getSymbolSpec(p.symbol).assetClass || 'OTHER';
+    const cls = p.assetClass || spec.assetClass || 'OTHER';
     byAssetClass[cls] = Number(((byAssetClass[cls] || 0) + notional).toFixed(2));
   }
   const equity = Math.max(1, Number(portfolio.equity || 25000));
@@ -1335,6 +1368,89 @@ apiRouter.get('/economic-calendar', (req, res) => {
   res.json({ data: events, source: calendarService.source, embargo });
 });
 
+function parseMacroNumeric(val) {
+  if (val == null || val === '') return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const cleaned = String(val).trim().replace(/[$,%\s]/g, '');
+  const m = cleaned.match(/^(-?\d+(?:\.\d+)?)([KMB])?$/i);
+  if (!m) return null;
+  const base = Number(m[1]);
+  if (!Number.isFinite(base)) return null;
+  const mult = m[2] ? ({ K: 1e3, M: 1e6, B: 1e9 }[m[2].toUpperCase()] || 1) : 1;
+  return base * mult;
+}
+
+apiRouter.get('/economic-calendar/impact', (req, res) => {
+  const symbol = validateSymbolParam(req.query.symbol || 'BTCUSDT');
+  if (!symbol) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol parameter' } });
+
+  const limit = Math.min(Math.max(Number(req.query.limit) || 25, 1), 60);
+  const currency = req.query.currency || undefined;
+  const events = calendarService.getEvents({ currency, limit });
+
+  const bars5m = db.getCandles(symbol, '5m', 2000).filter(b => b.state !== 'FORMING');
+  const bars1h = db.getCandles(symbol, '1H', 1000).filter(b => b.state !== 'FORMING');
+
+  const pickReaction = (bars, eventTs) => {
+    if (!bars.length) return null;
+    // Last closed bar at or before event timestamp as pre-release anchor
+    let anchorIdx = -1;
+    for (let i = 0; i < bars.length; i++) {
+      if (bars[i].timestamp <= eventTs) anchorIdx = i;
+      else break;
+    }
+    if (anchorIdx < 0) return null;
+    const anchor = bars[anchorIdx];
+    if (!Number.isFinite(anchor.close) || anchor.close <= 0) return null;
+    // Must be reasonably aligned (within 90 min of event) so stale distant bars aren't misattributed
+    if ((eventTs - anchor.timestamp) > 90 * 60 * 1000) return null;
+
+    const findAtOffset = (mins) => {
+      const target = eventTs + mins * 60 * 1000;
+      const found = bars.find(b => b.timestamp >= target && b.timestamp <= target + 65 * 60 * 1000);
+      return found && Number.isFinite(found.close)
+        ? Number((((found.close - anchor.close) / anchor.close) * 100).toFixed(3))
+        : null;
+    };
+
+    const preBars = bars.slice(Math.max(0, anchorIdx - 5), anchorIdx + 1);
+    const postBars = bars.slice(anchorIdx + 1, anchorIdx + 7);
+    let volatilityRatio = null;
+    if (preBars.length >= 2 && postBars.length >= 1) {
+      const avgRange = (arr) => arr.reduce((s, b) => s + Math.max(0, (b.high || b.close) - (b.low || b.close)), 0) / arr.length;
+      const preVol = avgRange(preBars);
+      const postVol = avgRange(postBars);
+      if (preVol > 0) volatilityRatio = Number((postVol / preVol).toFixed(2));
+    }
+
+    return {
+      move15mPct: findAtOffset(15),
+      move30mPct: findAtOffset(30),
+      move60mPct: findAtOffset(60),
+      volatilityRatio,
+      anchorPrice: anchor.close
+    };
+  };
+
+  const analyzed = events.map((ev) => {
+    const actualNum = parseMacroNumeric(ev.actual);
+    const forecastNum = parseMacroNumeric(ev.forecast);
+    const surprise = (actualNum !== null && forecastNum !== null)
+      ? Number((actualNum - forecastNum).toFixed(4))
+      : null;
+    const reaction = ev.timestamp <= Date.now()
+      ? (pickReaction(bars5m, ev.timestamp) || pickReaction(bars1h, ev.timestamp))
+      : null;
+    return {
+      ...ev,
+      surprise,
+      impactWindow: reaction
+    };
+  });
+
+  res.json({ data: analyzed, symbol, source: calendarService.source });
+});
+
 apiRouter.get('/economic-calendar/embargo', (req, res) => {
   const currency = req.query.currency || 'USD';
   const embargo = calendarService.checkEmbargo(Date.now(), currency);
@@ -1416,7 +1532,13 @@ apiRouter.post('/research/backtest', requireOperatorAuth, asyncHandler(async (re
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 40 real candles for ${sym} ${tf}` } });
   }
 
-  const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000 });
+  const bt = new BacktestEngine({
+    symbol: sym,
+    timeframe: tf,
+    candles,
+    initialCapital: 25000,
+    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+  });
   const result = bt.run((view) => {
     const bars = view.getBars();
     if (bars.length < 30) return null;
@@ -1455,7 +1577,13 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
   }
 
-  const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000 });
+  const bt = new BacktestEngine({
+    symbol: sym,
+    timeframe: tf,
+    candles,
+    initialCapital: 25000,
+    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+  });
   const result = bt.run((view) => {
     const bars = view.getBars();
     if (bars.length <= slowPeriod + 2) return null;
@@ -1493,7 +1621,13 @@ apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async
   const outSample = candles.slice(splitIdx);
 
   const runEmaStrat = (barsSet) => {
-    const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles: barsSet, initialCapital: 25000 });
+    const bt = new BacktestEngine({
+      symbol: sym,
+      timeframe: tf,
+      candles: barsSet,
+      initialCapital: 25000,
+      quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), barsSet[barsSet.length - 1]?.close, db)
+    });
     return bt.run((view) => {
       const bars = view.getBars();
       if (bars.length < 25) return null;
@@ -1534,14 +1668,20 @@ apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async
   });
 }));
 
-apiRouter.get('/research/drift', (req, res) => {
+apiRouter.get('/research/drift', requireOperatorAuth, (req, res) => {
   const sym = validateSymbolParam(req.query.symbol || 'BTCUSDT') || 'BTCUSDT';
   const tf = VALID_TIMEFRAMES.has(String(req.query.timeframe)) ? String(req.query.timeframe) : '5m';
   const candles = db.getCandles(sym, tf, 500);
 
   let backtestReturns = [];
   if (candles.length >= 40) {
-    const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000 });
+    const bt = new BacktestEngine({
+    symbol: sym,
+    timeframe: tf,
+    candles,
+    initialCapital: 25000,
+    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+  });
     const resBt = bt.run((view) => {
       const bars = view.getBars();
       if (bars.length < 25) return null;

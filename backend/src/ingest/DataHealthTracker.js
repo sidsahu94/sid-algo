@@ -42,6 +42,7 @@ export class DataHealthTracker {
     stat.isSynthetic = Boolean(meta.isSynthetic);
     stat.dataMode = meta.dataMode || (meta.isSynthetic ? 'SYNTHETIC' : 'LIVE');
     stat.transport = meta.transport || stat.transport || 'UNKNOWN';
+    stat.marketState = meta.marketState || null;
 
     // Recover gradually from transient startup/reconnect gaps after sustained healthy live ticks
     if (!meta.isSynthetic) {
@@ -76,15 +77,17 @@ export class DataHealthTracker {
 
     let score = 100;
 
-    // Delayed data cannot claim full real-time health
+    // Delayed, closed, or cached feeds cannot claim full real-time health
     if (stat.dataMode === 'DELAYED') {
       score -= 15;
+    } else if (['CLOSED', 'CACHED', 'STALE', 'OFFLINE'].includes(stat.dataMode)) {
+      score = Math.min(score, 50);
     }
 
-    // Freshness against actual market quote timestamp (allow normal 75s REST polling cache cadence)
+    // Freshness against actual market quote timestamp (45s grace for REST polling; deeper degradation past 60s)
     const tickAgeMs = Math.max(0, Date.now() - stat.lastTickTs);
-    if (tickAgeMs > 75000) {
-      score -= Math.min(45, Math.floor((tickAgeMs - 75000) / 3000));
+    if (tickAgeMs > 45000) {
+      score -= Math.min(55, Math.floor((tickAgeMs - 45000) / 3000));
     }
 
     // Outlier rate penalty
@@ -119,12 +122,17 @@ export class DataHealthTracker {
       };
     }
     const score = this.getHealthScore(symbol);
+    const effectiveMode = stat.isSynthetic
+      ? 'SYNTHETIC'
+      : (score < 60 && stat.dataMode === 'LIVE' ? 'STALE' : stat.dataMode);
     return {
       symbol,
       known: true,
       score,
-      status: score >= 60 ? 'HEALTHY' : (stat.dataMode === 'SYNTHETIC' ? 'SYNTHETIC' : 'DEGRADED'),
-      dataMode: stat.dataMode,
+      status: score >= 60 ? 'HEALTHY' : (stat.dataMode === 'SYNTHETIC' ? 'SYNTHETIC' : (effectiveMode === 'CLOSED' ? 'MARKET_CLOSED' : 'DEGRADED')),
+      dataMode: effectiveMode,
+      rawDataMode: stat.dataMode,
+      marketState: stat.marketState || null,
       lastTickTs: stat.lastTickTs,
       ageMs: Math.max(0, Date.now() - stat.lastTickTs),
       totalTicks: stat.totalTicks,
@@ -139,12 +147,16 @@ export class DataHealthTracker {
     if (!stat || stat.totalTicks === 0) {
       return { fresh: false, status: 'UNKNOWN', transport: 'UNKNOWN', ageMs: null };
     }
-    const ageMs = Math.max(0, Date.now() - stat.lastSeenIngest);
+    const now = Date.now();
+    const ingestAgeMs = Math.max(0, now - stat.lastSeenIngest);
+    const quoteAgeMs = Math.max(0, now - (stat.lastTickTs || stat.lastSeenIngest));
+    const ageMs = stat.transport === 'WS' ? ingestAgeMs : Math.max(ingestAgeMs, quoteAgeMs);
     const limitMs = stat.transport === 'WS' ? wsMaxAgeMs : pollMaxAgeMs;
-    const fresh = ageMs <= limitMs && !stat.isSynthetic;
+    const modeBlocked = ['CLOSED', 'STALE', 'CACHED', 'OFFLINE', 'SYNTHETIC'].includes(stat.dataMode);
+    const fresh = ingestAgeMs <= limitMs && !stat.isSynthetic && !modeBlocked && (stat.transport !== 'POLL' || quoteAgeMs <= limitMs * 2);
     return {
       fresh,
-      status: fresh ? 'FRESH' : 'FEED_DISCONNECTED_OR_STALE',
+      status: fresh ? 'FRESH' : (stat.dataMode === 'CLOSED' ? 'MARKET_CLOSED' : 'FEED_DISCONNECTED_OR_STALE'),
       transport: stat.transport || 'UNKNOWN',
       ageMs,
       limitMs

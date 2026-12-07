@@ -74,6 +74,10 @@ export function AlertsLedgerView({ onNotice }) {
           template: `${newRule.name}: {{symbol}} scored {{confluenceScore}}/100 at {{price}}`
         })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error('Create rule failed');
       onNotice?.('Alert rule created', 'success');
       await loadAll();
@@ -83,14 +87,24 @@ export function AlertsLedgerView({ onNotice }) {
   };
 
   const handleDeleteRule = async (id) => {
-    await fetch(`/api/alerts/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const res = await fetch(`/api/alerts/rules/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      onNotice?.('Operator authentication required to delete alert rules', 'error');
+      return;
+    }
     await loadAll();
   };
 
   const handleTestRule = async (id) => {
     const res = await fetch(`/api/alerts/rules/${encodeURIComponent(id)}/test`, { method: 'POST' });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      onNotice?.('Operator authentication required to test alert rules', 'error');
+      return;
+    }
     if (res.ok) {
-      onNotice?.('Synthetic alert test dispatched', 'info');
+      onNotice?.('Alert rule test notification dispatched', 'info');
       await loadAll();
     }
   };
@@ -151,24 +165,30 @@ export function AlertsLedgerView({ onNotice }) {
           <div className="responsive-2col" style={{ gap: '8px' }}>
             <div>
               <label htmlFor="ar-name" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>RULE NAME</label>
-              <input id="ar-name" value={newRule.name} onChange={e => setNewRule({ ...newRule, name: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input id="ar-name" value={newRule.name} onChange={e => setNewRule({ ...newRule, name: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label htmlFor="ar-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL (or ANY)</label>
-              <input id="ar-sym" value={newRule.symbol} onChange={e => setNewRule({ ...newRule, symbol: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input id="ar-sym" value={newRule.symbol} onChange={e => setNewRule({ ...newRule, symbol: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label htmlFor="ar-tf" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TIMEFRAME</label>
+              <select id="ar-tf" value={newRule.timeframe} onChange={e => setNewRule({ ...newRule, timeframe: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                {['1m', '5m', '15m', '1H', '4H', '1D'].map(tf => <option key={tf} value={tf}>{tf}</option>)}
+              </select>
             </div>
             <div>
               <label htmlFor="ar-score" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MIN CONFLUENCE SCORE</label>
-              <input id="ar-score" type="number" value={newRule.minScore} onChange={e => setNewRule({ ...newRule, minScore: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input id="ar-score" type="number" value={newRule.minScore} onChange={e => setNewRule({ ...newRule, minScore: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label htmlFor="ar-cd" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>COOLDOWN (MIN)</label>
-              <input id="ar-cd" type="number" value={newRule.cooldownMinutes} onChange={e => setNewRule({ ...newRule, cooldownMinutes: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input id="ar-cd" type="number" value={newRule.cooldownMinutes} onChange={e => setNewRule({ ...newRule, cooldownMinutes: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
           </div>
           <div>
             <label htmlFor="ar-hook" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OPTIONAL WEBHOOK URL (HMAC-SHA256 Signed HTTP POST)</label>
-            <input id="ar-hook" placeholder="https://example.com/webhook" value={newRule.webhookUrl} onChange={e => setNewRule({ ...newRule, webhookUrl: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="ar-hook" placeholder="https://example.com/webhook" value={newRule.webhookUrl} onChange={e => setNewRule({ ...newRule, webhookUrl: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <button type="submit" className="btn btn-primary">Save Alert Rule</button>
         </form>

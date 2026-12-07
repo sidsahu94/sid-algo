@@ -30,6 +30,11 @@ export class PaperBrokerService {
     this.executionController = executionController;
     this.broadcast = broadcast || (() => {});
     this.idempotencyMap = new Map();
+    this.restoreFromDb();
+  }
+
+  restoreFromDb() {
+    this.idempotencyMap.clear();
     const persisted = this.db?.paperAccount?.idempotencyCache;
     if (Array.isArray(persisted)) {
       for (const entry of persisted) {
@@ -86,6 +91,17 @@ export class PaperBrokerService {
       if (cache.length > 500) cache.splice(0, cache.length - 500);
       this.db.paperAccount.idempotencyCache = cache;
     }
+  }
+
+  _requireQuoteToUsdRate(spec, price) {
+    const rate = getQuoteToUsdRate(spec, price, this.db);
+    if (!Number.isFinite(rate) || rate <= 0) {
+      const err = new Error(`MISSING_FX_CROSS_RATE: Missing live USD conversion tick for ${spec.quoteCurrency} quote pair (${spec.symbol}).`);
+      err.code = 'MISSING_FX_CROSS_RATE';
+      err.statusCode = 400;
+      throw err;
+    }
+    return rate;
   }
 
   _computeCommission(spec, qty, fillPrice, usdPerQuote = 1) {
@@ -244,7 +260,41 @@ export class PaperBrokerService {
       const maxTickAgeMs = this.riskFirewall?.getConfig?.()?.max_tick_age_ms ?? 30000;
       const tickAge = liveTick?.timestamp ? (Date.now() - liveTick.timestamp) : 0;
 
+      const calcServerFill = () => {
+        if (!liveTick || !Number.isFinite(liveTick.price) || liveTick.price <= 0) {
+          const err = new Error(`${orderType} order rejected for ${sym}: no live market tick available.`);
+          err.code = 'MISSING_MARKET_PRICE';
+          err.statusCode = 400;
+          throw err;
+        }
+        if (liveTick.dataMode === 'CACHED' || (liveTick.isSynthetic && (process.env.NODE_ENV === 'production' || process.env.ZERO_MOCK_MODE === 'true'))) {
+          const err = new Error(`${orderType} order rejected for ${sym}: non-live/cached quote cannot execute.`);
+          err.code = 'STALE_MARKET_DATA';
+          err.statusCode = 400;
+          throw err;
+        }
+        if (liveTick.timestamp && tickAge > maxTickAgeMs) {
+          const err = new Error(`${orderType} order rejected for ${sym}: market tick stale (${Math.round(tickAge / 1000)}s old).`);
+          err.code = 'STALE_MARKET_DATA';
+          err.statusCode = 400;
+          throw err;
+        }
+        const halfSpread = liveTick.price * 0.0001;
+        const slippageBps = isTriggeredStop
+          ? (spec.assetClass === 'CRYPTO' ? 0.0002 : 0.00008)
+          : (spec.assetClass === 'CRYPTO' ? 0.0001 : 0.00004);
+        const slippage = liveTick.price * slippageBps;
+        const ask = (Number.isFinite(liveTick.ask) && liveTick.ask > 0) ? liveTick.ask : (liveTick.price + halfSpread);
+        const bid = (Number.isFinite(liveTick.bid) && liveTick.bid > 0) ? liveTick.bid : (liveTick.price - halfSpread);
+        return {
+          ask,
+          bid,
+          fill: side === 'BUY' ? (ask + slippage) : Math.max(0.000001, bid - slippage)
+        };
+      };
+
       let fillPrice;
+      let shouldRestPending = false;
       const isTriggeredStop = isInternalTrigger && orderRequest._triggerOrderType === 'STOP_MARKET';
       if (isInternalTrigger && !isTriggeredStop) {
         fillPrice = Number(orderRequest.limitPrice || liveTick?.price);
@@ -258,8 +308,8 @@ export class PaperBrokerService {
             err.statusCode = 400;
             throw err;
           }
-        } else if (!isTriggeredStop && liveTick.timestamp && tickAge > maxTickAgeMs) {
-          const err = new Error(`MARKET order rejected for ${sym}: market tick stale (${Math.round(tickAge / 1000)}s old).`);
+        } else if (!isTriggeredStop && (liveTick.dataMode === 'CACHED' || (liveTick.timestamp && tickAge > maxTickAgeMs))) {
+          const err = new Error(`MARKET order rejected for ${sym}: market tick ${liveTick.dataMode === 'CACHED' ? 'cached' : 'stale'}.`);
           err.code = 'STALE_MARKET_DATA';
           err.statusCode = 400;
           throw err;
@@ -278,7 +328,32 @@ export class PaperBrokerService {
           }
         }
       } else {
-        fillPrice = Number(orderRequest.limitPrice || orderRequest.entryPrice || liveTick?.price);
+        // LIMIT / STOP_MARKET: require fresh live quote and never fill immediately at favorable client limitPrice
+        const srv = calcServerFill();
+        const reqLimit = Number(orderRequest.limitPrice || orderRequest.entryPrice);
+        if (!Number.isFinite(reqLimit) || reqLimit <= 0) {
+          const err = new Error(`Order rejected for ${sym}: valid limit/trigger price is required.`);
+          err.code = 'INVALID_ORDER_PRICE';
+          err.statusCode = 400;
+          throw err;
+        }
+        if (orderType === 'LIMIT') {
+          if ((side === 'BUY' && reqLimit < srv.ask) || (side === 'SELL' && reqLimit > srv.bid)) {
+            shouldRestPending = true;
+            fillPrice = reqLimit;
+          } else {
+            fillPrice = srv.fill; // Marketable limit fills at authoritative server book + slippage
+          }
+        } else if (orderType === 'STOP_MARKET') {
+          if ((side === 'BUY' && reqLimit > liveTick.price) || (side === 'SELL' && reqLimit < liveTick.price)) {
+            shouldRestPending = true;
+            fillPrice = reqLimit;
+          } else {
+            fillPrice = srv.fill; // Already-triggered stop fills at authoritative server book + slippage
+          }
+        } else {
+          fillPrice = srv.fill;
+        }
       }
 
       if (!Number.isFinite(fillPrice) || fillPrice <= 0) {
@@ -301,17 +376,11 @@ export class PaperBrokerService {
       const oppBefore = acct.positions.find(p => p.symbol === sym && p.side !== side) || null;
       const isPureReduce = Boolean(oppBefore && qty <= oppBefore.qty);
       const isOppositeFlip = Boolean(oppBefore && qty > oppBefore.qty);
+      const netFlipQty = isOppositeFlip ? Number((qty - oppBefore.qty).toFixed(6)) : qty;
 
       const entryPrice = snapPriceToTick(fillPrice, spec) ?? Number(fillPrice.toFixed(spec.pricePrecision));
       const stopLoss = orderRequest.stopLoss ? snapPriceToTick(Number(orderRequest.stopLoss), spec) : null;
       const takeProfit = orderRequest.takeProfit ? snapPriceToTick(Number(orderRequest.takeProfit), spec) : null;
-
-      // Check if LIMIT or STOP_MARKET should rest as a WORKING pending order until live mark crosses trigger
-      const mark = liveTick?.price;
-      const shouldRestPending = mark > 0 && !isInternalTrigger && (
-        (orderType === 'LIMIT' && ((side === 'BUY' && entryPrice < mark * 0.9995) || (side === 'SELL' && entryPrice > mark * 1.0005))) ||
-        (orderType === 'STOP_MARKET' && ((side === 'BUY' && entryPrice > mark * 1.0005) || (side === 'SELL' && entryPrice < mark * 0.9995)))
-      );
 
       if (shouldRestPending && (timeInForce === 'IOC' || timeInForce === 'FOK')) {
         if (idempKey) this.idempotencyMap.delete(idempKey);
@@ -339,7 +408,7 @@ export class PaperBrokerService {
         side,
         orderType,
         timeInForce,
-        qty,
+        qty: (isOppositeFlip && !shouldRestPending) ? netFlipQty : qty,
         limitPrice: orderRequest.limitPrice != null ? Number(orderRequest.limitPrice) : null,
         stopLoss,
         takeProfit,
@@ -445,7 +514,7 @@ export class PaperBrokerService {
           // Partial reduction of existing position
           const closedRatio = qty / opp.qty;
           const diff = opp.side === 'BUY' ? (entryPrice - opp.entryPrice) : (opp.entryPrice - entryPrice);
-          const usdPerQuote = getQuoteToUsdRate(spec, entryPrice, this.db) || 1;
+          const usdPerQuote = this._requireQuoteToUsdRate(spec, entryPrice);
           const grossPnl = Number((diff * qty * spec.contractSize * usdPerQuote).toFixed(2));
           const commission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
           const realizedPnl = Number((grossPnl - commission).toFixed(2));
@@ -480,8 +549,9 @@ export class PaperBrokerService {
         }
       }
 
-      const usdPerQuote = getQuoteToUsdRate(spec, entryPrice, this.db) || 1;
-      const entryCommission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
+      const openQty = (oppositeIdx >= 0 && isOppositeFlip) ? netFlipQty : qty;
+      const usdPerQuote = this._requireQuoteToUsdRate(spec, entryPrice);
+      const entryCommission = this._computeCommission(spec, openQty, entryPrice, usdPerQuote);
       const marginUsed = check.marginRequired;
       acct.cash = Number((acct.cash - marginUsed - entryCommission).toFixed(2));
       acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl - entryCommission).toFixed(2));
@@ -494,7 +564,7 @@ export class PaperBrokerService {
         side,
         orderType,
         timeInForce,
-        qty,
+        qty: openQty,
         entryPrice,
         commission: entryCommission,
         stopLoss,
@@ -516,7 +586,7 @@ export class PaperBrokerService {
         orderId: orderRecord.id,
         symbol: sym,
         side,
-        qty,
+        qty: openQty,
         entryPrice,
         entryCommission,
         stopLoss,
@@ -673,10 +743,10 @@ export class PaperBrokerService {
         pos.mfePrice = Math.max(pos.mfePrice, tick.price);
         const effBid = (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price;
         const diff = effBid - pos.entryPrice;
-        const usdPerQuote = getQuoteToUsdRate(spec, effBid, this.db) || 1;
-        const unrealized = diff * pos.qty * spec.contractSize * usdPerQuote;
+        const usdPerQuote = getQuoteToUsdRate(spec, effBid, this.db);
+        const unrealized = usdPerQuote && usdPerQuote > 0 ? (diff * pos.qty * spec.contractSize * usdPerQuote) : null;
 
-        if (pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
+        if (unrealized !== null && pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
           this.closePosition(pos.id, effBid, 'MARGIN_LIQUIDATION', { internalTrigger: true });
           trailingBroadcastNeeded = false;
         } else if (pos.stopLoss && tick.price <= pos.stopLoss) {
@@ -693,10 +763,10 @@ export class PaperBrokerService {
         pos.mfePrice = Math.min(pos.mfePrice, tick.price);
         const effAsk = (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price;
         const diff = pos.entryPrice - effAsk;
-        const usdPerQuote = getQuoteToUsdRate(spec, effAsk, this.db) || 1;
-        const unrealized = diff * pos.qty * spec.contractSize * usdPerQuote;
+        const usdPerQuote = getQuoteToUsdRate(spec, effAsk, this.db);
+        const unrealized = usdPerQuote && usdPerQuote > 0 ? (diff * pos.qty * spec.contractSize * usdPerQuote) : null;
 
-        if (pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
+        if (unrealized !== null && pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
           this.closePosition(pos.id, effAsk, 'MARGIN_LIQUIDATION', { internalTrigger: true });
           trailingBroadcastNeeded = false;
         } else if (pos.stopLoss && tick.price >= pos.stopLoss) {
@@ -745,10 +815,12 @@ export class PaperBrokerService {
     }
 
     const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db) || 1;
+    const usdPerQuote = this._requireQuoteToUsdRate(spec, exitPrice);
     const grossPnl = Number((diff * pos.qty * spec.contractSize * usdPerQuote).toFixed(2));
     const exitCommission = this._computeCommission(spec, pos.qty, exitPrice, usdPerQuote);
-    const pnl = Number((grossPnl - exitCommission).toFixed(2));
+    const cashSettlementPnl = Number((grossPnl - exitCommission).toFixed(2));
+    const totalCommission = Number(((pos.entryCommission || 0) + exitCommission).toFixed(2));
+    const netTradePnl = Number((grossPnl - totalCommission).toFixed(2));
     const stopDist = pos.initialRiskPerUnit || (pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : null);
     const rMultiple = stopDist && stopDist > 0 ? Number((diff / stopDist).toFixed(2)) : null;
     const mfeDiff = pos.side === 'BUY' ? Math.max(0, (pos.mfePrice ?? exitPrice) - pos.entryPrice) : Math.max(0, pos.entryPrice - (pos.mfePrice ?? exitPrice));
@@ -757,8 +829,8 @@ export class PaperBrokerService {
     const maeR = stopDist && stopDist > 0 ? Number((maeDiff / stopDist).toFixed(2)) : null;
 
     acct.positions.splice(idx, 1);
-    acct.cash = Number((acct.cash + pos.marginUsed + pnl).toFixed(2));
-    acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl + pnl).toFixed(2));
+    acct.cash = Number((acct.cash + pos.marginUsed + cashSettlementPnl).toFixed(2));
+    acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl + cashSettlementPnl).toFixed(2));
 
     const tradeInput = {
       symbol: pos.symbol,
@@ -769,8 +841,8 @@ export class PaperBrokerService {
       takeProfit: pos.takeProfit,
       lots: pos.qty,
       grossPnl,
-      commission: Number(((pos.entryCommission || 0) + exitCommission).toFixed(2)),
-      pnl,
+      commission: totalCommission,
+      pnl: netTradePnl,
       rMultiple,
       mfeR,
       maeR,
@@ -792,7 +864,7 @@ export class PaperBrokerService {
       tradeInput.quality = this.journalService.evaluateTradeQuality(tradeInput);
     }
     const savedTrade = this.db.saveTrade(tradeInput);
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
 
     if (opts.broadcast !== false) {
       this.broadcast({
@@ -825,7 +897,7 @@ export class PaperBrokerService {
         (pos.side === 'SELL' && sl > pos.stopLoss)
       );
       if (isWidening) {
-        const usdPerQuote = getQuoteToUsdRate(spec, pos.entryPrice, this.db) || 1;
+        const usdPerQuote = this._requireQuoteToUsdRate(spec, pos.entryPrice);
         const projectedRiskUsd = Math.abs(pos.entryPrice - sl) * pos.qty * spec.contractSize * usdPerQuote;
         const maxLossUsd = this.riskFirewall?.getConfig?.()?.max_loss_per_trade_usd ?? 250;
         if (projectedRiskUsd > maxLossUsd) {
@@ -873,7 +945,7 @@ export class PaperBrokerService {
       takeProfit: pos.takeProfit,
       trailingStop: pos.trailingStop
     });
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
     this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
     return { position: pos, portfolio: this.getPortfolio() };
   }
@@ -905,10 +977,14 @@ export class PaperBrokerService {
       : ((Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price);
     const exitPrice = Number(rawExit.toFixed(spec.pricePrecision));
     const diff = pos.side === 'BUY' ? (exitPrice - pos.entryPrice) : (pos.entryPrice - exitPrice);
-    const usdPerQuote = getQuoteToUsdRate(spec, exitPrice, this.db) || 1;
+    const usdPerQuote = this._requireQuoteToUsdRate(spec, exitPrice);
     const grossPnl = Number((diff * closeQty * spec.contractSize * usdPerQuote).toFixed(2));
     const exitCommission = this._computeCommission(spec, closeQty, exitPrice, usdPerQuote);
     const realizedPnl = Number((grossPnl - exitCommission).toFixed(2));
+    const entryCommPortion = Number(((pos.entryCommission || 0) * effectiveFrac).toFixed(2));
+    pos.entryCommission = Number(Math.max(0, (pos.entryCommission || 0) - entryCommPortion).toFixed(2));
+    const totalPartialComm = Number((entryCommPortion + exitCommission).toFixed(2));
+    const netTradePnl = Number((grossPnl - totalPartialComm).toFixed(2));
     const stopDist = pos.initialRiskPerUnit || (pos.stopLoss ? Math.abs(pos.entryPrice - pos.stopLoss) : null);
     const rMultiple = stopDist && stopDist > 0 ? Number((diff / stopDist).toFixed(2)) : null;
 
@@ -927,8 +1003,8 @@ export class PaperBrokerService {
       takeProfit: pos.takeProfit,
       lots: closeQty,
       grossPnl,
-      commission: exitCommission,
-      pnl: realizedPnl,
+      commission: totalPartialComm,
+      pnl: netTradePnl,
       rMultiple,
       strategyId: pos.strategyId || null,
       source: pos.source || 'PAPER',
@@ -944,7 +1020,7 @@ export class PaperBrokerService {
     return { partialQty: closeQty, grossPnl, commission: exitCommission, realizedPnl, portfolio: this.getPortfolio() };
   }
 
-  resetAccount({ startingBalance = 25000 } = {}) {
+  resetAccount({ startingBalance, initialCash } = {}) {
     const acct = this.db.paperAccount;
     if (acct.positions.length > 0) {
       const err = new Error(`Cannot reset paper account while ${acct.positions.length} open position(s) exist.`);
@@ -952,14 +1028,19 @@ export class PaperBrokerService {
       err.statusCode = 409;
       throw err;
     }
-    const bal = Math.min(10000000, Math.max(1000, Number(startingBalance) || 25000));
+    const reqBal = initialCash ?? startingBalance;
+    const bal = Math.min(10000000, Math.max(1000, Number(reqBal) || 25000));
+    this.idempotencyMap.clear();
     acct.pendingOrders = [];
+    acct.orders = [];
+    acct.idempotencyCache = [];
     acct.startingBalance = bal;
     acct.cash = bal;
     acct.intradayHighEquity = bal;
     acct.dailyRealizedPnl = 0;
     acct.tradesToday = 0;
     acct.ordersToday = 0;
+    acct.tradingDay = new Date().toISOString().slice(0, 10);
     this.riskFirewall.updateConfig({ kill_switch_active: false, budget: bal });
     this.db.recordAudit?.('PaperBroker', 'PAPER_ACCOUNT_RESET', { startingBalance: bal });
     this.db.flushSnapshot?.();
@@ -980,7 +1061,7 @@ export class PaperBrokerService {
         histOrder.cancelledAt = Date.now();
       }
       this.db.recordAudit?.('PaperBroker', 'PENDING_ORDER_CANCELLED', { orderId });
-      this.db._scheduleSnapshotSave?.();
+      this.db.flushSnapshot?.();
       this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
     }
     return removed;
@@ -1019,29 +1100,6 @@ export class PaperBrokerService {
     return { closedCount: closed.length, portfolio: this.getPortfolio() };
   }
 
-  resetAccount({ initialCash = 25000 } = {}) {
-    const bal = (Number.isFinite(Number(initialCash)) && Number(initialCash) >= 100) ? Number(initialCash) : 25000;
-    this.idempotencyMap.clear();
-    this.db.paperAccount = {
-      startingBalance: bal,
-      cash: bal,
-      intradayHighEquity: bal,
-      positions: [],
-      orders: [],
-      pendingOrders: [],
-      idempotencyCache: [],
-      dailyRealizedPnl: 0,
-      tradesToday: 0,
-      ordersToday: 0,
-      tradingDay: new Date().toISOString().slice(0, 10)
-    };
-    this.db.recordAudit?.('PaperBroker', 'PAPER_ACCOUNT_RESET', { startingBalance: bal });
-    this.db.flushSnapshot?.();
-    const portfolio = this.getPortfolio();
-    this.broadcast({ type: 'paper.portfolio', channel: 'status', data: portfolio });
-    return portfolio;
-  }
-
   emergencyKillSwitch(reason = 'OPERATOR_EMERGENCY_STOP') {
     this.riskFirewall.updateConfig({ kill_switch_active: true });
     const pendingIds = (this.db.paperAccount.pendingOrders || []).map(p => p.id);
@@ -1050,7 +1108,7 @@ export class PaperBrokerService {
     }
     const flattened = this.flattenAll();
     this.db.recordAudit?.('RiskFirewall', 'EMERGENCY_KILL_SWITCH_ACTIVATED', { reason, closedCount: flattened.closedCount, cancelledPending: pendingIds.length });
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
     this.broadcast({ type: 'risk.kill_switch', channel: 'status', data: { active: true, reason, closedCount: flattened.closedCount } });
     return { active: true, reason, cancelledPending: pendingIds.length, ...flattened };
   }

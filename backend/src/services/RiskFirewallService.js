@@ -113,7 +113,7 @@ export class RiskFirewallService {
       ...sanitized
     };
     this.db.recordAudit?.('RiskFirewall', 'CONFIG_UPDATED', sanitized);
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
     return this.db.riskConfig;
   }
 

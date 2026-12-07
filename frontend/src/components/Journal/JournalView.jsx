@@ -9,6 +9,7 @@ export function JournalView({ onNotice }) {
   const [selectedTrade, setSelectedTrade] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
   const [postMortem, setPostMortem] = useState(null);
+  const [equityCurve, setEquityCurve] = useState([]);
   const [attachName, setAttachName] = useState('');
   const [attachUrl, setAttachUrl] = useState('');
 
@@ -25,15 +26,20 @@ export function JournalView({ onNotice }) {
 
   const loadJournal = async () => {
     try {
-      const [tRes, aRes] = await Promise.all([
-        fetch('/api/trades'),
-        fetch('/api/analytics/journal')
+      const [tRes, aRes, eqRes] = await Promise.all([
+        fetch('/api/trades', { credentials: 'include' }),
+        fetch('/api/analytics/journal', { credentials: 'include' }),
+        fetch('/api/trades/equity-curve', { credentials: 'include' })
       ]);
-      const tJson = await tRes.json();
-      const aJson = await aRes.json();
+      if (tRes.status === 401 || aRes.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const [tJson, aJson, eqJson] = await Promise.all([tRes.json(), aRes.json(), eqRes.ok ? eqRes.json() : Promise.resolve({})]);
       if (tJson.data) setTrades(tJson.data);
       if (aJson.data) setAnalytics(aJson.data);
       if (aJson.mistakesTaxonomy) setTaxonomy(aJson.mistakesTaxonomy);
+      if (eqJson?.data?.curve) setEquityCurve(eqJson.data.curve);
     } catch (err) {
       onNotice?.(`Failed loading journal: ${err.message}`, 'error');
     }
@@ -49,6 +55,7 @@ export function JournalView({ onNotice }) {
       const mistakesArr = form.mistakes ? [form.mistakes] : [];
       const res = await fetch('/api/trades', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol: form.symbol.toUpperCase(),
@@ -62,10 +69,54 @@ export function JournalView({ onNotice }) {
           notes: form.notes
         })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error('Failed saving trade');
       setNewTradeOpen(false);
       onNotice?.('Trade saved to Journal', 'success');
       await loadJournal();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleDeleteTrade = async (e, id) => {
+    e.stopPropagation();
+    if (!window.confirm(`Delete trade #${id} from journal?`)) return;
+    try {
+      const res = await fetch(`/api/trades/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
+      if (!res.ok) throw new Error('Delete failed');
+      onNotice?.(`Removed trade #${id}`, 'info');
+      if (selectedTrade?.id === id) setSelectedTrade(null);
+      await loadJournal();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleCsvExport = async () => {
+    try {
+      const res = await fetch('/api/trades/export?format=csv', { credentials: 'include' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
+      if (!res.ok) throw new Error('CSV export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sid-algo-journal-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
     } catch (err) {
       onNotice?.(err.message, 'error');
     }
@@ -78,9 +129,14 @@ export function JournalView({ onNotice }) {
       const text = await file.text();
       const res = await fetch('/api/trades/import', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ csv: text })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'CSV import failed');
       onNotice?.(`Imported ${json.data.importedCount} trades from CSV`, 'success');
@@ -108,9 +164,14 @@ export function JournalView({ onNotice }) {
     try {
       const res = await fetch(`/api/trades/${selectedTrade.id}`, {
         method: 'PUT',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(editDraft)
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Update failed');
       setSelectedTrade(json.data);
@@ -126,9 +187,14 @@ export function JournalView({ onNotice }) {
     try {
       const res = await fetch(`/api/trades/${selectedTrade.id}/attachments`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ filename: attachName.trim(), url: attachUrl.trim(), type: 'IMAGE' })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error('Attachment failed');
       setSelectedTrade(json.data);
@@ -145,9 +211,14 @@ export function JournalView({ onNotice }) {
     try {
       const res = await fetch('/api/ai/post-mortem', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...selectedTrade, ...editDraft })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (json.data) setPostMortem(json.data);
     } catch (err) {
@@ -180,9 +251,19 @@ export function JournalView({ onNotice }) {
             Import CSV
             <input type="file" accept=".csv" onChange={handleCsvImport} style={{ display: 'none' }} />
           </label>
-          <a href="/api/trades/export?format=csv" className="btn" style={{ textDecoration: 'none' }}>Export CSV</a>
+          <button type="button" onClick={handleCsvExport} className="btn">Export CSV</button>
         </div>
       </div>
+
+      {equityCurve.length > 0 && (
+        <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '12px' }}>
+          <span><strong>Cumulative Closed Equity Curve ({equityCurve.length} trades)</strong></span>
+          <div style={{ display: 'flex', gap: '16px', fontFamily: 'var(--font-mono)' }}>
+            <span>Latest: <strong style={{ color: equityCurve[equityCurve.length - 1].cumulativePnl >= 0 ? '#10b981' : '#ef4444' }}>${equityCurve[equityCurve.length - 1].equity?.toLocaleString?.() ?? equityCurve[equityCurve.length - 1].cumulativePnl}</strong></span>
+            <span>Peak DD: <strong style={{ color: '#f59e0b' }}>{Math.max(...equityCurve.map(p => p.drawdownPct || 0)).toFixed(2)}%</strong></span>
+          </div>
+        </div>
+      )}
 
       {analytics?.behavioralAlerts?.length > 0 && (
         <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.14)', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '12px' }}>
@@ -195,33 +276,41 @@ export function JournalView({ onNotice }) {
         <form onSubmit={handleLogTrade} className="card responsive-4col" style={{ alignItems: 'end' }}>
           <div>
             <label htmlFor="jt-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
-            <input id="jt-sym" value={form.symbol} onChange={e => setForm({ ...form, symbol: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="jt-sym" value={form.symbol} onChange={e => setForm({ ...form, symbol: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="jt-side" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
-            <select id="jt-side" value={form.side} onChange={e => setForm({ ...form, side: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select id="jt-side" value={form.side} onChange={e => setForm({ ...form, side: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value="BUY">BUY</option>
               <option value="SELL">SELL</option>
             </select>
           </div>
           <div>
+            <label htmlFor="jt-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY PRICE</label>
+            <input id="jt-entry" type="number" step="any" value={form.entryPrice} onChange={e => setForm({ ...form, entryPrice: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-exit" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>EXIT PRICE</label>
+            <input id="jt-exit" type="number" step="any" value={form.exitPrice} onChange={e => setForm({ ...form, exitPrice: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
             <label htmlFor="jt-pnl" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>PNL ($)</label>
-            <input id="jt-pnl" type="number" value={form.pnl} onChange={e => setForm({ ...form, pnl: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="jt-pnl" type="number" step="any" value={form.pnl} onChange={e => setForm({ ...form, pnl: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="jt-r" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>R-MULTIPLE</label>
-            <input id="jt-r" type="number" step="0.1" value={form.rMultiple} onChange={e => setForm({ ...form, rMultiple: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="jt-r" type="number" step="0.1" value={form.rMultiple} onChange={e => setForm({ ...form, rMultiple: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="jt-mis" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MISTAKE TAG</label>
-            <select id="jt-mis" value={form.mistakes} onChange={e => setForm({ ...form, mistakes: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select id="jt-mis" value={form.mistakes} onChange={e => setForm({ ...form, mistakes: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value="">None (Clean Execution)</option>
               {taxonomy.map(m => <option key={m} value={m}>{m}</option>)}
             </select>
           </div>
           <div>
             <label htmlFor="jt-notes" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>NOTES</label>
-            <input id="jt-notes" value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Setup execution notes..." style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="jt-notes" value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} placeholder="Setup execution notes..." style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <button type="submit" className="btn btn-primary" style={{ padding: '8px' }}>Save Entry</button>
         </form>
@@ -301,6 +390,7 @@ export function JournalView({ onNotice }) {
               <th style={{ padding: '8px' }}>R-Multiple</th>
               <th style={{ padding: '8px' }}>Quadrant</th>
               <th style={{ padding: '8px' }}>Mistakes / Notes</th>
+              <th style={{ padding: '8px', textAlign: 'right' }}>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -322,11 +412,14 @@ export function JournalView({ onNotice }) {
                 <td style={{ padding: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
                   {(t.mistakes || []).join(', ') || t.notes || 'Click to inspect'}
                 </td>
+                <td style={{ padding: '8px', textAlign: 'right' }}>
+                  <button onClick={(e) => handleDeleteTrade(e, t.id)} className="btn" style={{ padding: '2px 7px', fontSize: '10px', color: '#ef4444' }}>Delete</button>
+                </td>
               </tr>
             ))}
             {filteredTrades.length === 0 && (
               <tr>
-                <td colSpan={8} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <td colSpan={9} style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>
                   No recorded trades yet. Execute a paper position, import a CSV statement, or click + Log Trade.
                 </td>
               </tr>
@@ -409,9 +502,21 @@ export function JournalView({ onNotice }) {
                 <input placeholder="Image URL (optional)" value={attachUrl} onChange={e => setAttachUrl(e.target.value)} style={{ flex: 1, padding: '6px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                 <button onClick={handleAddAttachment} className="btn">Attach</button>
               </div>
-              {(selectedTrade.attachments || []).map(a => (
-                <div key={a.id} style={{ fontSize: '11px', color: 'var(--accent-cyan)' }}>• {a.filename} {a.url ? `(${a.url})` : ''}</div>
-              ))}
+              {(selectedTrade.attachments || []).map(a => {
+                const safeHref = typeof a.url === 'string' && (/^https?:\/\//i.test(a.url) || a.url.startsWith('/api/trades/attachments/')) ? a.url : '';
+                return (
+                  <div key={a.id} style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginBottom: '6px' }}>
+                    {safeHref ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <a href={safeHref} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-cyan)' }}>• {a.filename} ↗</a>
+                        <img src={safeHref} alt={a.filename} style={{ maxHeight: '120px', maxWidth: '100%', objectFit: 'contain', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
+                      </div>
+                    ) : (
+                      <span>• {a.filename}</span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

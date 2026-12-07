@@ -129,7 +129,7 @@ export function MacroView({ onNotice }) {
         </div>
 
         <div className="card">
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>GOLD / SILVER RATIO ({dashboard.silverPrice?.toFixed(2)})</div>
+          <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>GOLD / SILVER RATIO ({dashboard.silverPrice != null ? dashboard.silverPrice.toFixed(2) : '--'})</div>
           <div style={{ fontSize: '24px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
             {dashboard.keyDrivers.goldSilverRatio.ratio}
           </div>
@@ -172,28 +172,34 @@ export function MacroView({ onNotice }) {
       {dashboard.cotReport && (
         <div className="card">
           <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '10px' }}>
-            CFTC COMEX Gold COT Report ({dashboard.cotReport.reportDate} • {dashboard.cotReport.source})
+            CFTC COMEX Gold COT Report ({dashboard.cotReport.isLive ? `${dashboard.cotReport.reportDate} • ${dashboard.cotReport.source}` : 'UNSYNCED / AWAITING CFTC'})
           </h4>
-          <div className="responsive-4col" style={{ fontSize: '12px' }}>
-            <div>
-              <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>MANAGED MONEY NET (WOW)</span>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>
-                {dashboard.cotReport.managedMoney.net.toLocaleString()} ({dashboard.cotReport.managedMoney.netChangeWow >= 0 ? `+${dashboard.cotReport.managedMoney.netChangeWow}` : dashboard.cotReport.managedMoney.netChangeWow})
-              </strong>
+          {dashboard.cotReport.isLive ? (
+            <div className="responsive-4col" style={{ fontSize: '12px' }}>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>MANAGED MONEY NET (WOW)</span>
+                <strong style={{ fontFamily: 'var(--font-mono)' }}>
+                  {dashboard.cotReport.managedMoney.net.toLocaleString()} ({dashboard.cotReport.managedMoney.netChangeWow >= 0 ? `+${dashboard.cotReport.managedMoney.netChangeWow}` : dashboard.cotReport.managedMoney.netChangeWow})
+                </strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>52W PERCENTILE</span>
+                <strong style={{ color: '#f59e0b' }}>{dashboard.cotReport.managedMoney.percentile52W ?? '--'}%</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>COMMERCIAL NET</span>
+                <strong style={{ fontFamily: 'var(--font-mono)' }}>{dashboard.cotReport.commercial.net.toLocaleString()}</strong>
+              </div>
+              <div>
+                <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>POSTURE</span>
+                <span className="badge badge-synthetic">{dashboard.cotReport.sentimentLabel}</span>
+              </div>
             </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>52W PERCENTILE</span>
-              <strong style={{ color: '#f59e0b' }}>{dashboard.cotReport.managedMoney.percentile52W ?? '--'}%</strong>
+          ) : (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              CFTC live Commitments of Traders report unavailable ({dashboard.cotReport.source || 'OFFLINE'}). Placeholder metrics suppressed.
             </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>COMMERCIAL NET</span>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>{dashboard.cotReport.commercial.net.toLocaleString()}</strong>
-            </div>
-            <div>
-              <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>POSTURE</span>
-              <span className="badge badge-synthetic">{dashboard.cotReport.sentimentLabel}</span>
-            </div>
-          </div>
+          )}
         </div>
       )}
 

@@ -32,7 +32,10 @@ export class ExecutionController {
     const saved = this.db?.executionConfig;
     if (!saved || typeof saved !== 'object') return;
     if (OPERATING_MODES.includes(saved.operatingMode)) {
-      this.operatingMode = saved.operatingMode;
+      // Never silently resume autonomous execution after a restart without explicit opt-in
+      this.operatingMode = (saved.operatingMode === 'AUTOMATED' && process.env.RESUME_AUTOMATION_ON_BOOT !== 'true')
+        ? 'MANUAL'
+        : saved.operatingMode;
     }
     // Live mode never auto-resumes across server restarts for safety; must re-authorize explicitly
     this.environment = 'PAPER';
@@ -47,7 +50,7 @@ export class ExecutionController {
       environment: this.environment,
       updatedAt: Date.now()
     };
-    this.db._scheduleSnapshotSave?.();
+    this.db.flushSnapshot?.();
     this.broadcast({
       type: 'execution.state',
       channel: 'status',

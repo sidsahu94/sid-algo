@@ -34,6 +34,9 @@ export function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [microstructure, setMicrostructure] = useState(null);
+  const [mtfMatrix, setMtfMatrix] = useState(null);
+  const [liquidityWalls, setLiquidityWalls] = useState(null);
+  const [tradeMarkers, setTradeMarkers] = useState(null);
   const [installPrompt, setInstallPrompt] = useState(null);
   const [isInstalledPwa, setIsInstalledPwa] = useState(() =>
     typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true)
@@ -63,6 +66,7 @@ export function App() {
     autoTraderStatus,
     toggleAutoTrader,
     executionState,
+    refreshExecutionState,
     setOperatingMode,
     authState,
     loginOperator,
@@ -133,6 +137,8 @@ export function App() {
         setStatusMenuOpen(false);
         setMobileNavOpen(false);
         setIndicatorMenuOpen(false);
+        setAuthModalOpen(false);
+        setInstallModalOpen(false);
       } else if (e.altKey && activeTab === 'TERMINAL') {
         const idx = Number(e.key) - 1;
         if (idx >= 0 && idx < TIMEFRAMES.length) {
@@ -145,23 +151,44 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [activeTab, setSelectedTimeframe]);
 
-  // Poll L2 OrderBook & Perpetual Funding Telemetry only on TERMINAL
+  // Poll L2 OrderBook, Liquidity Walls, MTF Matrix & Trade Markers only on TERMINAL
   useEffect(() => {
     if (activeTab !== 'TERMINAL') return;
     let active = true;
-    const fetchMicro = () => {
-      fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
+    const item = watchlist.find(w => w.symbol === selectedSymbol);
+    const isCrypto = item?.assetClass === 'CRYPTO' || /USDT$|BTC|ETH|SOL|XRP|BNB|DOGE|AVAX|ADA|LINK|SUI/i.test(selectedSymbol);
+
+    const fetchLiveDetails = () => {
+      if (isCrypto) {
+        fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
+          .then(r => r.json())
+          .then(j => { if (active) setMicrostructure(j.data || null); })
+          .catch(() => {});
+        fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/liquidity-walls`)
+          .then(r => r.json())
+          .then(j => { if (active) setLiquidityWalls(j.data || null); })
+          .catch(() => {});
+      } else {
+        setMicrostructure(null);
+        setLiquidityWalls(null);
+      }
+      fetch(`/api/analysis/${encodeURIComponent(selectedSymbol)}/mtf-matrix`)
         .then(r => r.json())
-        .then(j => { if (active) setMicrostructure(j.data || null); })
+        .then(j => { if (active) setMtfMatrix(j.data || null); })
+        .catch(() => {});
+      fetch(`/api/trades/chart-markers/${encodeURIComponent(selectedSymbol)}`, { credentials: 'include' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(j => { if (active) setTradeMarkers(j?.data || null); })
         .catch(() => {});
     };
-    fetchMicro();
-    const timer = setInterval(fetchMicro, 15000);
+
+    fetchLiveDetails();
+    const timer = setInterval(fetchLiveDetails, 15000);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [selectedSymbol, activeTab]);
+  }, [selectedSymbol, activeTab, watchlist]);
 
   const handleCopyAiBrief = async () => {
     try {
@@ -356,7 +383,7 @@ export function App() {
 
         {/* Account, Mode & System Popover */}
         {statusMenuOpen && (
-          <div style={{ position: 'absolute', right: '14px', top: '50px', width: '280px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.6)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
+          <div style={{ position: 'absolute', right: '14px', top: '100%', width: '280px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.6)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong>Execution Environment</strong>
               <span style={{ color: '#22d3ee', fontWeight: 700 }}>{envMode} (LIVE LOCKED)</span>
@@ -418,10 +445,10 @@ export function App() {
         </div>
       )}
 
-      {/* Non-LIVE / Offline Data Banner */}
-      {dataMode !== 'LIVE' && (
+      {/* Non-LIVE / Degraded / Offline Data Banner */}
+      {(dataMode !== 'LIVE' || dataHealth < 60) && (
         <div style={{ padding: '4px 14px', background: 'rgba(245,158,11,0.14)', borderBottom: '1px solid rgba(245,158,11,0.3)', fontSize: '11px', color: '#fbbf24' }}>
-          <strong>Data Notice:</strong> {selectedSymbol} feed is <code>{dataMode}</code> (Health {dataHealth}/100). Live auto-execution remains gated.
+          <strong>Data Notice:</strong> {selectedSymbol} feed is <code>{dataMode === 'LIVE' && dataHealth < 60 ? 'STALE' : dataMode}</code> (Health {dataHealth}/100). Live auto-execution remains gated.
         </div>
       )}
 
@@ -545,9 +572,11 @@ export function App() {
                       overlays={overlays}
                       analysis={analysis}
                       dataMode={dataMode}
+                      dataHealth={dataHealth}
                       chartPrefs={userPrefs}
                       activePositions={paperPortfolio?.positions || []}
                       pendingOrders={paperPortfolio?.pendingOrders || []}
+                      tradeMarkers={tradeMarkers?.closed || []}
                     />
                   </div>
                   {splitChartMode && (
@@ -693,7 +722,50 @@ export function App() {
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
                       <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
                       <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SPREAD</span>{microstructure.spread}</div>
-                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : '--'}</div>
+                      <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : (microstructure.spotVolume24h != null ? Math.round(microstructure.spotVolume24h).toLocaleString() : '--')}</div>
+                    </div>
+                  </div>
+                )}
+
+                {Array.isArray(mtfMatrix?.matrix) && mtfMatrix.matrix.length > 0 && (
+                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '5px' }}>
+                      <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>MTF Alignment</span>
+                      <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                        {mtfMatrix.consensus || 'MIXED'} ({Math.round((mtfMatrix.matrix.filter(m => m.direction === 'bull' || m.direction === 'bear').length / mtfMatrix.matrix.length) * 100)}% directional)
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, 1fr)', gap: '4px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                      {mtfMatrix.matrix.slice(0, 5).map((info) => {
+                        const isBull = info.direction === 'bull' || info.trend === 'UPTREND';
+                        const isBear = info.direction === 'bear' || info.trend === 'DOWNTREND';
+                        return (
+                          <div key={info.timeframe} style={{ padding: '4px', background: 'var(--bg-secondary)', borderRadius: '3px', textAlign: 'center' }} title={`${info.timeframe}: ${info.trend} (${info.signalState})`}>
+                            <div style={{ color: 'var(--text-muted)', fontSize: '9px' }}>{info.timeframe}</div>
+                            <div style={{ fontWeight: 700, color: isBull ? '#10b981' : isBear ? '#ef4444' : '#f59e0b' }}>
+                              {info.score ?? '--'}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {liquidityWalls?.available && ((liquidityWalls.bidWalls?.length || 0) > 0 || (liquidityWalls.askWalls?.length || 0) > 0) && (
+                  <div className="card" style={{ padding: '10px 12px', fontSize: '11px' }}>
+                    <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-amber)', textTransform: 'uppercase', marginBottom: '4px' }}>
+                      Liquidity Walls ({liquidityWalls.source})
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px' }}>
+                      <div>
+                        <span style={{ color: '#10b981', fontSize: '9px', display: 'block' }}>TOP BID WALL</span>
+                        {liquidityWalls.bidWalls?.[0] ? `${liquidityWalls.bidWalls[0].price} (${Number(liquidityWalls.bidWalls[0].notionalUsd).toLocaleString()})` : '--'}
+                      </div>
+                      <div>
+                        <span style={{ color: '#ef4444', fontSize: '9px', display: 'block' }}>TOP ASK WALL</span>
+                        {liquidityWalls.askWalls?.[0] ? `${liquidityWalls.askWalls[0].price} (${Number(liquidityWalls.askWalls[0].notionalUsd).toLocaleString()})` : '--'}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -734,6 +806,26 @@ export function App() {
               onUpdatePrefs={updateUserPrefs}
               executionState={executionState}
               onSetOperatingMode={setOperatingMode}
+              onSwitchEnvironment={async (environment, broker) => {
+                const res = await fetch('/api/execution/environment', {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ environment, broker, confirmLiveUnlock: environment === 'LIVE' })
+                });
+                if (res.status === 401) {
+                  window.dispatchEvent(new CustomEvent('sid:auth-required'));
+                  return { message: 'Operator authentication required' };
+                }
+                const json = await res.json();
+                await refreshExecutionState();
+                if (!res.ok) {
+                  pushToast(json.error?.message || 'Environment update blocked', 'error');
+                  return { message: json.error?.message || 'Blocked' };
+                }
+                pushToast(`Execution environment set to ${json.data?.environment}`, 'info');
+                return { message: `Environment: ${json.data?.environment}` };
+              }}
               onResetDefaults={() => updateUserPrefs({
                 tradingStyle: 'INTRADAY',
                 riskProfile: 'MODERATE',

@@ -7,15 +7,22 @@ export function SettingsView({
   onUpdatePrefs,
   executionState,
   onSetOperatingMode,
+  onSwitchEnvironment,
   onResetDefaults
 }) {
   const [vaultBrokers, setVaultBrokers] = useState([]);
   const [vaultForm, setVaultForm] = useState({ broker: 'OANDA', environment: 'PAPER', apiKey: '', apiSecret: '' });
   const [vaultMsg, setVaultMsg] = useState('');
+  const [envBroker, setEnvBroker] = useState('PAPER_INTERNAL');
+  const [envMsg, setEnvMsg] = useState('');
 
   const loadVault = async () => {
     try {
       const res = await fetch('/api/vault/brokers', { credentials: 'include' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
       if (!res.ok) return;
       const json = await res.json();
       if (json.data) setVaultBrokers(json.data);
@@ -44,6 +51,10 @@ export function SettingsView({
         })
       });
       const json = await res.json();
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error(json.error?.message || 'Vault save failed');
       setVaultForm(prev => ({ ...prev, apiKey: '', apiSecret: '' }));
       setVaultMsg(`Encrypted & saved ${json.data?.broker} (${json.data?.encryption})`);
@@ -203,6 +214,35 @@ export function SettingsView({
                 Environment: <strong>{executionState.environment === 'LIVE' ? 'LIVE BROKER AUTHORIZED' : 'PAPER SIMULATION (LIVE LOCKED)'}</strong>
                 {!executionState.hasVerifiedLiveBroker && ' — Configure OANDA_API_KEY or BINANCE_API_KEY on server to unlock external live routing.'}
               </div>
+              {onSwitchEnvironment && (
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '4px' }}>
+                  <select
+                    aria-label="Execution Broker Environment"
+                    value={envBroker}
+                    onChange={(e) => setEnvBroker(e.target.value)}
+                    style={{ padding: '4px 6px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}
+                  >
+                    <option value="PAPER_INTERNAL">Internal Paper Engine</option>
+                    <option value="OANDA">OANDA v20</option>
+                    <option value="BINANCE">Binance</option>
+                    <option value="BYBIT">Bybit</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: '11px', borderColor: executionState.environment === 'LIVE' ? '#ef4444' : 'var(--accent-cyan)' }}
+                    onClick={async () => {
+                      const targetEnv = executionState.environment === 'LIVE' ? 'PAPER' : 'LIVE';
+                      if (targetEnv === 'LIVE' && !window.confirm('Authorize LIVE execution environment? Orders will only route if verified broker credentials are present on server.')) return;
+                      const out = await onSwitchEnvironment(targetEnv, envBroker);
+                      setEnvMsg(out?.message || '');
+                    }}
+                  >
+                    {executionState.environment === 'LIVE' ? 'Lock Back to PAPER' : 'Request LIVE Unlock'}
+                  </button>
+                  {envMsg && <span style={{ color: 'var(--text-muted)' }}>{envMsg}</span>}
+                </div>
+              )}
             </div>
           )}
         </div>

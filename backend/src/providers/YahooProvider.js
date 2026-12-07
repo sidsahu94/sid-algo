@@ -192,7 +192,7 @@ export class YahooProvider extends MarketDataProvider {
           priceSide: 'last',
           volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
           exchangeDelayMinutes: delayMinutes,
-          dataMode: delayMinutes > 0 ? 'DELAYED' : 'LIVE',
+          dataMode: closeTime > now ? (delayMinutes > 0 ? 'DELAYED' : 'LIVE') : 'HISTORICAL',
           state: closeTime > now ? 'FORMING' : 'CLOSED',
           isSynthetic: false
         });
@@ -343,6 +343,15 @@ export class YahooProvider extends MarketDataProvider {
             : 0;
           this.lastQuoteBySym.set(sym, { ts: q.timestamp, price: q.price, cumVol: q.volume });
 
+          const nowPoll = Date.now();
+          const rawState = String(q.marketState || '').toUpperCase();
+          const quoteAgeMs = Math.max(0, nowPoll - (q.timestamp || nowPoll));
+          const derivedMode = rawState === 'CLOSED'
+            ? 'CLOSED'
+            : (quoteAgeMs > 120000
+                ? 'STALE'
+                : (q.delayMinutes > 0 ? 'DELAYED' : 'LIVE'));
+
           const event = {
             type: 'tick',
             symbol: sym,
@@ -357,10 +366,10 @@ export class YahooProvider extends MarketDataProvider {
             volume: deltaVol,
             cumulativeVolume: q.volume,
             timestamp: q.timestamp, // True exchange regular/extended market time
-            ingestedAt: Date.now(),
+            ingestedAt: nowPoll,
             feed: this.id,
             priceSide: 'last',
-            dataMode: q.delayMinutes > 0 ? 'DELAYED' : 'LIVE',
+            dataMode: derivedMode,
             isSynthetic: false
           };
           for (const sub of this.subscribers) {

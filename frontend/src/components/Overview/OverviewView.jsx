@@ -62,7 +62,7 @@ export function OverviewView({
             {executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER SIMULATION'}
           </div>
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Mode: <strong>{executionState?.operatingMode || 'AUTOMATED'}</strong> • Live Orders Locked
+            Mode: <strong>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</strong> • {executionState?.environment === 'LIVE' ? 'Live Broker Authorized' : 'Live Orders Locked'}
           </div>
         </div>
 
@@ -111,8 +111,8 @@ export function OverviewView({
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <strong style={{ fontSize: '14px' }}>{item.symbol}</strong>
-                <span className={item.dataMode === 'LIVE' ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
-                  {item.dataMode || 'OFFLINE'}
+                <span className={item.dataMode === 'LIVE' && (item.dataHealth ?? 0) >= 60 ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
+                  {item.dataHealth < 60 && item.dataMode === 'LIVE' ? 'STALE' : (item.dataMode || 'OFFLINE')}
                 </span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>

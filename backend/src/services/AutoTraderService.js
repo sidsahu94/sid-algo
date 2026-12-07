@@ -52,6 +52,9 @@ export class AutoTraderService {
   restoreFromDb() {
     if (this.db?.autoTraderConfig) {
       Object.assign(this.config, this.db.autoTraderConfig);
+      if (process.env.RESUME_AUTOMATION_ON_BOOT !== 'true' && process.env.AUTOTRADER_ENABLED !== 'true') {
+        this.config.enabled = false;
+      }
     }
     if (Array.isArray(this.db?.autoTraderDecisions)) {
       this.decisions = this.db.autoTraderDecisions.slice(0, 100);
@@ -128,17 +131,8 @@ export class AutoTraderService {
     return entry;
   }
 
-  _recordAudit(action, payload) {
-    if (Array.isArray(this.db?.auditLog)) {
-      this.db.auditLog.unshift({
-        id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        timestamp: Date.now(),
-        actor: 'AutoTraderService',
-        action,
-        payload
-      });
-      if (this.db.auditLog.length > 500) this.db.auditLog.pop();
-    }
+  _recordAudit(action, details) {
+    this.db?.recordAudit?.('AutoTraderService', action, details);
   }
 
   /**

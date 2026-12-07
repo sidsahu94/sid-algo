@@ -126,5 +126,43 @@ test('ConceptEdgeLab computes forward returns and evaluates edge significance', 
 
   const study = runEventStudy(candles, events);
   assert.equal(study.n, 2);
+  assert.ok(study.horizons && study.horizons[1] && study.horizons[5] && study.horizons[10]);
   assert.ok(study.conclusion.includes('Insufficient sample')); // n=2 < 30
+});
+
+test('BacktestEngine & ReplayEngine enforce cross-JPY quoteToUsdRate conversion and throw when missing', () => {
+  const jpyCandles = Array.from({ length: 35 }, (_, i) => ({
+    timestamp: i * 300000,
+    closeTime: (i + 1) * 300000,
+    open: 162.0 + i * 0.1,
+    high: 162.2 + i * 0.1,
+    low: 161.9 + i * 0.1,
+    close: 162.1 + i * 0.1,
+    volume: 100
+  }));
+
+  // 1. Missing quoteToUsdRate on cross-JPY (EURJPY) throws explicit error on exit
+  const btMissing = new BacktestEngine({ symbol: 'EURJPY', timeframe: '5m', candles: jpyCandles, initialCapital: 10000 });
+  assert.throws(() => {
+    btMissing.run((view) => view.length === 25 ? { signal: 'BUY', stopLoss: 160.0, takeProfit: 164.8, lots: 0.1 } : null);
+  }, /MISSING_QUOTE_TO_USD_RATE/);
+
+  // 2. Explicit quoteToUsdRate converts JPY quote points properly (~1/150 vs unscaled 1.0)
+  const btConverted = new BacktestEngine({ symbol: 'EURJPY', timeframe: '5m', candles: jpyCandles, initialCapital: 10000, quoteToUsdRate: 1 / 150 });
+  const btRes = btConverted.run((view) => view.length === 25 ? { signal: 'BUY', stopLoss: 160.0, takeProfit: 164.8, lots: 0.1 } : null);
+  assert.equal(btRes.trades.length, 1);
+  assert.ok(btRes.trades[0].pnl > 0 && btRes.trades[0].pnl < 100, `Converted JPY trade PnL must be USD-scaled (~$20), got ${btRes.trades[0].pnl}`);
+
+  // 3. ReplayEngine missing quoteToUsdRate throws & converted succeeds
+  const rpMissing = new ReplayEngine('EURJPY', '5m', jpyCandles, 10000);
+  rpMissing.placeOrder({ direction: 'BUY', lots: 0.1, stopLoss: 160.0, takeProfit: 162.6 });
+  assert.throws(() => {
+    for (let i = 0; i < 10; i++) rpMissing.stepForward();
+  }, /MISSING_QUOTE_TO_USD_RATE/);
+
+  const rpConverted = new ReplayEngine('EURJPY', '5m', jpyCandles, 10000, 1 / 150);
+  rpConverted.placeOrder({ direction: 'BUY', lots: 0.1, stopLoss: 160.0, takeProfit: 162.6 });
+  for (let i = 0; i < 10; i++) rpConverted.stepForward();
+  assert.equal(rpConverted.closedTrades.length, 1);
+  assert.ok(rpConverted.closedTrades[0].pnl > 0 && rpConverted.closedTrades[0].pnl < 100);
 });

@@ -1,5 +1,13 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ConceptEdgeLab, MonteCarloSimulator } from '@trading-platform/engine';
+import {
+  ConceptEdgeLab,
+  MonteCarloSimulator,
+  detectFractalSwings,
+  detectBOS,
+  detectOrderBlocks,
+  detectFVG,
+  detectLiquiditySweeps
+} from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
 
 export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null, prefillPlan = null, onNotice }) {
@@ -21,6 +29,12 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [btResult, setBtResult] = useState(null);
   const [wfResult, setWfResult] = useState(null);
   const [btLoading, setBtLoading] = useState(false);
+
+  const [simFast, setSimFast] = useState(12);
+  const [simSlow, setSimSlow] = useState(26);
+  const [simStopMult, setSimStopMult] = useState(1.5);
+  const [simTpMult, setSimTpMult] = useState(3.0);
+  const [simResult, setSimResult] = useState(null);
 
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
@@ -165,9 +179,14 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     try {
       const res = await fetch('/api/research/backtest', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, timeframe: '5m' })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
       setBtResult(json.data);
@@ -184,9 +203,14 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     try {
       const res = await fetch('/api/research/walk-forward', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ symbol, timeframe: '5m' })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Walk-Forward check failed');
       setWfResult(json.data);
@@ -198,22 +222,64 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     }
   };
 
-  const handleRunConceptStudy = () => {
-    const events = [];
-    const closed = candles.filter(b => b.state !== 'FORMING');
-    for (let i = 10; i < closed.length - 10; i++) {
-      const b = closed[i];
-      const prevMax = Math.max(...closed.slice(i - 5, i).map(x => x.high));
-      if (b.close > prevMax) {
-        events.push({
-          timestamp: b.timestamp,
-          knownAt: b.closeTime || (b.timestamp + 60000),
-          direction: 'bull',
-          price: b.close,
-          type: selectedConcept
-        });
+  const handleSimulateStrategy = async (e) => {
+    e.preventDefault();
+    setBtLoading(true);
+    try {
+      const res = await fetch('/api/research/simulate-strategy', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol,
+          timeframe: '5m',
+          fastEma: Number(simFast),
+          slowEma: Number(simSlow),
+          stopAtrMult: Number(simStopMult),
+          tpAtrMult: Number(simTpMult)
+        })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
       }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Strategy simulation failed');
+      setSimResult(json.data);
+      onNotice?.(`Custom EMA(${simFast}/${simSlow}) backtest finished (${json.data.trades?.length || 0} trades)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setBtLoading(false);
     }
+  };
+
+  const handleRunConceptStudy = () => {
+    const closed = candles.filter(b => b.state !== 'FORMING');
+    if (closed.length < 20) {
+      setStudyResult({ n: 0, pValue: 1.0, meanForward5BarATR: 0, isEdgeSignificant: false, conclusion: 'Need at least 20 closed bars to detect structural events.' });
+      return;
+    }
+    const swings = detectFractalSwings(closed, 2, 2);
+    let rawEvents = [];
+    if (selectedConcept === 'BREAK_OF_STRUCTURE') {
+      rawEvents = [...detectBOS(closed, swings, 'UPTREND'), ...detectBOS(closed, swings, 'DOWNTREND')];
+    } else if (selectedConcept === 'ORDER_BLOCK') {
+      const allBos = [...detectBOS(closed, swings, 'UPTREND'), ...detectBOS(closed, swings, 'DOWNTREND')];
+      rawEvents = detectOrderBlocks(closed, allBos);
+    } else if (selectedConcept === 'FAIR_VALUE_GAP') {
+      rawEvents = detectFVG(closed);
+    } else if (selectedConcept === 'LIQUIDITY_SWEEP') {
+      rawEvents = detectLiquiditySweeps(closed, swings);
+    }
+    const events = rawEvents
+      .sort((a, b) => (a.eventTime || 0) - (b.eventTime || 0))
+      .map(ev => ({
+        timestamp: ev.eventTime || ev.knownAt,
+        knownAt: ev.knownAt || ((ev.eventTime || 0) + 60000),
+        direction: ev.direction || 'bull',
+        type: selectedConcept
+      }));
     const result = ConceptEdgeLab.evaluateConceptEdge(closed, events, [1, 3, 5, 10]);
     setStudyResult(result);
   };
@@ -377,6 +443,30 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
               <div>IS Win: {wfResult.inSample?.winRate}% (PF {wfResult.inSample?.profitFactor}) → OOS Win: {wfResult.outOfSample?.winRate}% (PF {wfResult.outOfSample?.profitFactor})</div>
             </div>
           )}
+          <form onSubmit={handleSimulateStrategy} style={{ marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--border-color)', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr) auto', gap: '6px', alignItems: 'end', fontSize: '10px' }}>
+            <div>
+              <label htmlFor="sim-fast" style={{ color: 'var(--text-muted)', display: 'block' }}>FAST EMA</label>
+              <input id="sim-fast" type="number" value={simFast} onChange={e => setSimFast(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }} />
+            </div>
+            <div>
+              <label htmlFor="sim-slow" style={{ color: 'var(--text-muted)', display: 'block' }}>SLOW EMA</label>
+              <input id="sim-slow" type="number" value={simSlow} onChange={e => setSimSlow(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }} />
+            </div>
+            <div>
+              <label htmlFor="sim-sl" style={{ color: 'var(--text-muted)', display: 'block' }}>SL ATR×</label>
+              <input id="sim-sl" type="number" step="0.1" value={simStopMult} onChange={e => setSimStopMult(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }} />
+            </div>
+            <div>
+              <label htmlFor="sim-tp" style={{ color: 'var(--text-muted)', display: 'block' }}>TP ATR×</label>
+              <input id="sim-tp" type="number" step="0.1" value={simTpMult} onChange={e => setSimTpMult(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }} />
+            </div>
+            <button type="submit" disabled={btLoading} className="btn" style={{ padding: '5px 9px', fontSize: '11px' }}>Simulate</button>
+          </form>
+          {simResult && (
+            <div style={{ padding: '8px', background: 'rgba(6,182,212,0.08)', borderRadius: '4px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+              EMA({simResult.params?.fastPeriod}/{simResult.params?.slowPeriod}): {simResult.trades?.length ?? 0} trades • Win {simResult.metrics?.winRate ?? 0}% • PF {simResult.metrics?.profitFactor ?? 0} • Final ${simResult.finalBalance?.toLocaleString?.()}
+            </div>
+          )}
         </div>
       </div>
 
@@ -405,8 +495,27 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           </button>
           {studyResult && (
             <div style={{ padding: '10px', background: 'rgba(0,0,0,0.3)', borderRadius: '6px', fontSize: '12px' }}>
-              <div>Sample n: <strong>{studyResult.n}</strong> • p-value: <strong>{studyResult.pValue}</strong> • Fwd Mean: <strong>{studyResult.meanForward5BarATR} ATR</strong></div>
-              <div style={{ marginTop: '4px', color: studyResult.isEdgeSignificant ? '#10b981' : '#f59e0b' }}>{studyResult.conclusion}</div>
+              {(() => {
+                const hs = studyResult.horizons?.[horizonBars];
+                const sampleN = hs?.n ?? studyResult.n ?? 0;
+                const pVal = hs?.pValue ?? studyResult.pValue ?? 1;
+                const meanAtr = hs?.meanATR ?? studyResult.meanForward5BarATR ?? 0;
+                const isSig = sampleN >= 30 && pVal < 0.05 && meanAtr > 0;
+                const verdictText = sampleN < 30
+                  ? `Insufficient sample at ${horizonBars}-bar horizon (n=${sampleN} < 30). Inconclusive.`
+                  : isSig
+                  ? `Statistically measurable positive ${horizonBars}-bar edge detected (n=${sampleN}, p=${pVal}).`
+                  : `No statistically significant ${horizonBars}-bar edge on this sample (n=${sampleN}, p=${pVal}).`;
+                return (
+                  <>
+                    <div>
+                      Sample n: <strong>{sampleN}</strong> • {horizonBars}-Bar p-value: <strong>{pVal}</strong> • Fwd Mean: <strong>{meanAtr} ATR</strong>
+                      {hs?.winRate != null && <> • Win Rate: <strong>{hs.winRate}%</strong></>}
+                    </div>
+                    <div style={{ marginTop: '4px', color: isSig ? '#10b981' : '#f59e0b' }}>{verdictText}</div>
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>

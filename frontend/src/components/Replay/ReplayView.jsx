@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { AlgoAnalyzer, ReplayEngine } from '@trading-platform/engine';
+import { getSymbolSpec } from '@trading-platform/shared';
 import { Chart } from '../Chart/Chart.jsx';
 
 export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m', onNotice }) {
+  const prec = getSymbolSpec(symbol)?.pricePrecision ?? 2;
   const [replayVersion, setReplayVersion] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -16,7 +18,7 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
     const re = new ReplayEngine(symbol, timeframe, clean, 10000);
     if (clean.length > 35) re.reset(35);
     return re;
-  }, [symbol, timeframe, candles.length > 0 ? candles[0]?.timestamp : 0]);
+  }, [symbol, timeframe, candles.length]);
 
   const activeCandles = useMemo(() => {
     void replayVersion;
@@ -199,8 +201,8 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
                 <div style={{ padding: '8px', background: 'rgba(0,0,0,0.3)', borderRadius: '4px' }}>
                   <div><strong>{openPos.direction}</strong> @ {openPos.entryPrice}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SL: {openPos.stopLoss?.toFixed(2)} | TP: {openPos.takeProfit?.toFixed(2)}</div>
-                  <div style={{ fontSize: '11px' }}>MAE: {openPos.mae?.toFixed(2)} | MFE: {openPos.mfe?.toFixed(2)}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SL: {openPos.stopLoss?.toFixed(prec)} | TP: {openPos.takeProfit?.toFixed(prec)}</div>
+                  <div style={{ fontSize: '11px' }}>MAE: {openPos.mae?.toFixed(prec)} | MFE: {openPos.mfe?.toFixed(prec)}</div>
                 </div>
                 <button onClick={() => handleCloseManual(openPos.id)} className="btn" style={{ background: 'var(--accent-amber)', color: '#000' }}>
                   Close at Market

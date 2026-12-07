@@ -105,7 +105,8 @@ export class AlgoAnalyzer {
     vetoOnHtfConflict = false,
     signalEngine = null,
     correlatedBars = null,
-    correlatedInverse = false
+    correlatedInverse = false,
+    quoteToUsdRate = null
   }) {
     const spec = getSymbolSpec(symbol);
     const precision = spec.pricePrecision || 2;
@@ -563,7 +564,8 @@ export class AlgoAnalyzer {
             entry: exitPlan.entry,
             stopLoss: exitPlan.stopLoss,
             takeProfit: exitPlan.takeProfit,
-            symbol
+            symbol,
+            quoteToUsdRate
           });
         } catch {
           sizing = null;

@@ -78,29 +78,46 @@ export function runEventStudy(candles, events, forwardBars = [1, 3, 5, 10], atrP
 
   const successRate = (reachedPlusOneBeforeMinusOne / validEventsCount) * 100;
 
-  // Average 5-bar return
-  const fwd5 = forwardReturns[5] || [];
-  const meanFwd5ATR = fwd5.length > 0 ? fwd5.reduce((a, b) => a + b, 0) / fwd5.length : 0;
-
-  // Simple t-statistic & p-value approximation against null hypothesis of 0 return
-  let pValue = 0.5;
-  if (fwd5.length > 1) {
-    const variance = fwd5.reduce((acc, v) => acc + Math.pow(v - meanFwd5ATR, 2), 0) / (fwd5.length - 1);
-    const standardError = Math.sqrt(variance) / Math.sqrt(fwd5.length);
-    if (standardError > 0) {
-      const tStat = Math.abs(meanFwd5ATR / standardError);
-      // Rough two-tailed p-value estimate
-      pValue = Number((2 * (1 - normalCDF(tStat))).toFixed(4));
+  const evalSeries = (vals) => {
+    const n = vals.length;
+    if (n === 0) return { n: 0, meanATR: 0, winRate: 0, pValue: 1.0 };
+    const mean = vals.reduce((a, b) => a + b, 0) / n;
+    const wins = vals.filter(v => v > 0).length;
+    let pVal = 0.5;
+    if (n > 1) {
+      const variance = vals.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / (n - 1);
+      const se = Math.sqrt(variance) / Math.sqrt(n);
+      if (se > 0) {
+        const tStat = Math.abs(mean / se);
+        pVal = Number((2 * (1 - normalCDF(tStat))).toFixed(4));
+      }
     }
+    return {
+      n,
+      meanATR: Number(mean.toFixed(3)),
+      winRate: Number(((wins / n) * 100).toFixed(1)),
+      pValue: pVal
+    };
+  };
+
+  const horizons = {};
+  for (const h of forwardBars) {
+    horizons[h] = evalSeries(forwardReturns[h] || []);
   }
+
+  // Average 5-bar return (or first horizon if 5 not requested)
+  const primaryStats = horizons[5] || horizons[forwardBars[0]] || { meanATR: 0, pValue: 0.5 };
+  const meanFwd5ATR = primaryStats.meanATR;
+  const pValue = primaryStats.pValue;
 
   const isEdgeSignificant = validEventsCount >= 30 && pValue < 0.05 && meanFwd5ATR > 0;
 
   return {
     n: validEventsCount,
     successRateOneR: Number(successRate.toFixed(2)),
-    meanForward5BarATR: Number(meanFwd5ATR.toFixed(3)),
+    meanForward5BarATR: meanFwd5ATR,
     pValue,
+    horizons,
     isEdgeSignificant,
     conclusion: validEventsCount < 30
       ? `Insufficient sample (n=${validEventsCount} < 30). Inconclusive.`

@@ -8,12 +8,18 @@ import { PITView } from '../pit/PITView.js';
 import { calculateMetrics } from './Metrics.js';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
-function getQuoteToUsd(spec, price) {
+function getQuoteToUsd(spec, price, explicitRate = null) {
+  if (Number.isFinite(Number(explicitRate)) && Number(explicitRate) > 0) {
+    return Number(explicitRate);
+  }
   if (!spec || !spec.quoteCurrency || spec.quoteCurrency === 'USD' || spec.quoteCurrency === 'USDT' || spec.quoteCurrency === 'USDC') {
     return 1.0;
   }
   if (spec.baseCurrency === 'USD' && Number.isFinite(price) && price > 0) {
     return 1 / price;
+  }
+  if (spec.quoteCurrency === 'JPY') {
+    throw new Error(`MISSING_QUOTE_TO_USD_RATE: Cross-JPY pair ${spec.symbol} requires explicit quoteToUsdRate for accurate USD PnL.`);
   }
   return 1.0;
 }
@@ -26,12 +32,14 @@ export class BacktestEngine {
     initialCapital = 10000,
     spreadPips = 1.0,
     commissionPerLot = 5.0,
-    slippagePips = 0.5
+    slippagePips = 0.5,
+    quoteToUsdRate = null
   }) {
     this.symbol = symbol;
     this.timeframe = timeframe || '1m';
     this.stepMs = TIMEFRAME_MS[this.timeframe] || 60000;
     this.spec = getSymbolSpec(symbol);
+    this.quoteToUsdRate = quoteToUsdRate;
     this.candles = [...candles].sort((a, b) => a.timestamp - b.timestamp);
     this.initialCapital = initialCapital;
     this.spread = spreadPips * this.spec.pipSize;
@@ -93,7 +101,7 @@ export class BacktestEngine {
         if (result && exitPrice !== null) {
           const stopDist = Math.abs(openPosition.entryPrice - sl);
           const profitDist = isLong ? (exitPrice - openPosition.entryPrice) : (openPosition.entryPrice - exitPrice);
-          const quoteToUsd = getQuoteToUsd(this.spec, exitPrice);
+          const quoteToUsd = getQuoteToUsd(this.spec, exitPrice, this.quoteToUsdRate);
           const grossPnl = profitDist * openPosition.lots * this.spec.contractSize * quoteToUsd;
 
           // Equities use contractSize = 1 (shares), so scale commission realistically ($0.005/share min $1, vs FX/CFD per lot)

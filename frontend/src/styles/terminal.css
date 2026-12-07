@@ -26,6 +26,17 @@ html[data-theme="light"] {
   --accent-cyan: #0284c7;
 }
 
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  color: var(--text-main) !important;
+  background-color: var(--bg-secondary) !important;
+}
+
+html[data-theme="light"] .terminal-header {
+  background: rgba(248, 250, 252, 0.96);
+}
+
 * {
   box-sizing: border-box;
   margin: 0;

@@ -102,7 +102,7 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
       <div style={{ flex: 1, overflowY: 'auto' }}>
         {filtered.map((item) => {
           const isSelected = item.symbol === selectedSymbol;
-          const isLive = item.dataMode === 'LIVE';
+          const isHealthyLive = item.dataMode === 'LIVE' && (item.dataHealth ?? 0) >= 60;
           const pct = item.changePct;
           const sigState = item.signalState || 'NO_TRADE';
 
@@ -140,9 +140,9 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
                       width: '6px',
                       height: '6px',
                       borderRadius: '50%',
-                      background: isLive ? '#10b981' : '#f59e0b'
+                      background: isHealthyLive ? '#10b981' : '#f59e0b'
                     }}
-                    title={`${item.dataMode} (Health ${item.dataHealth})`}
+                    title={`${item.dataMode} (Health ${item.dataHealth})${item.isFuturesProxy ? ' • COMEX Futures Proxy' : ''}`}
                   />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

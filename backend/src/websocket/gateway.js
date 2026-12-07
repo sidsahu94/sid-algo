@@ -67,7 +67,8 @@ export class WebSocketGateway {
           return done(false, 403, 'Origin not allowed');
         }
         const secret = process.env.API_AUTH_TOKEN;
-        if (secret && (process.env.REQUIRE_WS_AUTH === 'true' || process.env.NODE_ENV === 'production')) {
+        let isAuthenticated = !secret;
+        if (secret) {
           const authHeader = String(info.req.headers.authorization || '');
           const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
           const headerKey = info.req.headers['x-api-key'];
@@ -78,10 +79,12 @@ export class WebSocketGateway {
           const protoToken = protocols.find(p => p.startsWith('token.'))?.slice(6) || null;
           const cookieOk = verifySessionCookieValue(info.req.headers.cookie, secret);
           const provided = bearer || headerKey || protoToken;
-          if (!cookieOk && !safeEqual(provided, secret)) {
+          isAuthenticated = Boolean(cookieOk || (provided && safeEqual(provided, secret)));
+          if (!isAuthenticated && process.env.REQUIRE_WS_AUTH === 'true') {
             return done(false, 401, 'Unauthorized');
           }
         }
+        info.req._wsAuthenticated = isAuthenticated;
         return done(true);
       }
     });
@@ -92,6 +95,7 @@ export class WebSocketGateway {
 
     this.wss.on('connection', (ws, req) => {
       ws.isAlive = true;
+      ws.isAuthenticated = Boolean(req._wsAuthenticated);
       ws.droppedFrames = 0;
       ws.subscriptions = new Set(DEFAULT_CHANNELS);
       ws.symbolFilter = null; // null = receive all symbols
@@ -230,6 +234,13 @@ export class WebSocketGateway {
   }
 
   _matchesClient(ws, meta) {
+    // Strip private portfolio/execution/autotrader/alert frames on unauthenticated sockets when auth is active
+    if (process.env.API_AUTH_TOKEN && !ws.isAuthenticated) {
+      const privType = meta.type || '';
+      if (privType.startsWith('paper.') || privType.startsWith('execution.') || privType.startsWith('autotrader.') || privType.startsWith('alert.') || privType.startsWith('risk.')) {
+        return false;
+      }
+    }
     if (meta.channel && !ws.subscriptions.has(meta.channel)) return false;
     // Always forward portfolio / status / alert / autotrader frames regardless of chart symbol filter
     if (meta.symbol && ws.symbolFilter && (['ticks', 'candle.forming'].includes(meta.channel) || meta.type === 'analysis.update')) {

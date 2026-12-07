@@ -41,7 +41,61 @@ export function PaperDesk({
 
   const [botDraft, setBotDraft] = useState(null);
   const [strategies, setStrategies] = useState([]);
+  const [stratPerf, setStratPerf] = useState([]);
+  const [exposure, setExposure] = useState(null);
+  const [execQuality, setExecQuality] = useState(null);
+  const [eqCurve, setEqCurve] = useState([]);
   const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
+
+  const loadConfig = async () => {
+    try {
+      const [rcRes, stRes, spRes, exRes, eqRes, crRes] = await Promise.all([
+        fetch('/api/risk/config', { credentials: 'include' }).catch(() => null),
+        fetch('/api/strategies', { credentials: 'include' }).catch(() => null),
+        fetch('/api/strategies/performance', { credentials: 'include' }).catch(() => null),
+        fetch('/api/portfolio/exposure', { credentials: 'include' }).catch(() => null),
+        fetch('/api/analytics/execution-quality', { credentials: 'include' }).catch(() => null),
+        fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null)
+      ]);
+      if (rcRes?.ok) {
+        const j = await rcRes.json();
+        if (j.data) {
+          setRiskConfig(j.data);
+          setCfgDraft(j.data);
+        }
+      }
+      if (stRes?.ok) {
+        const j = await stRes.json();
+        if (j.data) setStrategies(j.data);
+      }
+      if (spRes?.ok) {
+        const j = await spRes.json();
+        if (j.data) setStratPerf(j.data);
+      }
+      if (exRes?.ok) {
+        const j = await exRes.json();
+        if (j.data) setExposure(j.data);
+      }
+      if (eqRes?.ok) {
+        const j = await eqRes.json();
+        if (j.data) setExecQuality(j.data);
+      }
+      if (crRes?.ok) {
+        const j = await crRes.json();
+        if (j.data?.curve) setEqCurve(j.data.curve);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    loadConfig();
+  }, []);
+
+  useEffect(() => {
+    if (autoTraderStatus?.config) {
+      setBotDraft((prev) => prev || { ...autoTraderStatus.config });
+    }
+  }, [autoTraderStatus?.config]);
 
   useEffect(() => {
     setSymbol(selectedSymbol);
@@ -212,9 +266,14 @@ export function PaperDesk({
     try {
       const res = await fetch('/api/risk/config', {
         method: 'PUT',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(cfgDraft)
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Save failed');
       setRiskConfig(json.data);
@@ -229,9 +288,14 @@ export function PaperDesk({
     try {
       const res = await fetch('/api/autotrader/config', {
         method: 'PUT',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(botDraft)
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Save failed');
       onNotice?.('Auto-Algo Bot parameters updated', 'success');
@@ -242,11 +306,16 @@ export function PaperDesk({
 
   const handleClosePos = async (posId) => {
     try {
-      const res = await fetch(`/api/paper/positions/${posId}/close`, { method: 'POST' });
+      const res = await fetch(`/api/paper/positions/${posId}/close`, { method: 'POST', credentials: 'include' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Close failed');
       onNotice?.('Position closed at live mark & saved to Journal', 'success');
       onRefreshPortfolio?.();
+      loadConfig();
     } catch (err) {
       onNotice?.(err.message, 'error');
     }
@@ -254,10 +323,15 @@ export function PaperDesk({
 
   const handleFlattenAll = async () => {
     try {
-      const res = await fetch('/api/paper/flatten', { method: 'POST' });
+      const res = await fetch('/api/paper/flatten', { method: 'POST', credentials: 'include' });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error('Flatten failed');
       onNotice?.('All open paper positions flattened', 'info');
       onRefreshPortfolio?.();
+      loadConfig();
     } catch (err) {
       onNotice?.(err.message, 'error');
     }
@@ -267,9 +341,14 @@ export function PaperDesk({
     try {
       const res = await fetch(`/api/paper/positions/${posId}/partial-close`, {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fraction: 0.5 })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error('Partial close failed');
       onNotice?.('Scaled out 50% of position at live mark', 'success');
       onRefreshPortfolio?.();
@@ -282,7 +361,11 @@ export function PaperDesk({
     try {
       const active = Boolean(portfolio?.killSwitchActive);
       const endpoint = active ? '/api/risk/kill-switch/release' : '/api/risk/kill-switch';
-      const res = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'OPERATOR_PANEL_TRIGGER' }) });
+      const res = await fetch(endpoint, { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: 'OPERATOR_PANEL_TRIGGER' }) });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
       if (!res.ok) throw new Error('Kill switch call failed');
       onNotice?.(active ? 'Kill switch released — risk firewall re-armed' : 'EMERGENCY KILL SWITCH ACTIVATED — Bot paused & positions flattened', active ? 'info' : 'error');
       await loadConfig();
@@ -292,23 +375,66 @@ export function PaperDesk({
     }
   };
 
+  const handleResetAccount = async () => {
+    if (!window.confirm('Reset paper account balance and clear paper orders/positions?')) return;
+    try {
+      const res = await fetch('/api/paper/reset', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        throw new Error('Operator authentication required');
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Reset paper account failed');
+      onNotice?.('Paper account reset cleanly', 'info');
+      onRefreshPortfolio?.();
+      await loadConfig();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
   const handleToggleStrategy = async (strat) => {
     const res = await fetch(`/api/strategies/${strat.id}`, {
       method: 'PATCH',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled: !strat.enabled })
     });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      return;
+    }
     if (res.ok) loadConfig();
+  };
+
+  const handleDeleteStrategy = async (id) => {
+    const res = await fetch(`/api/strategies/${encodeURIComponent(id)}`, { method: 'DELETE', credentials: 'include' });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      return;
+    }
+    if (res.ok) {
+      onNotice?.('Strategy removed from registry', 'info');
+      loadConfig();
+    }
   };
 
   const handleCreateStrategy = async (e) => {
     e.preventDefault();
-    if (!newStrat.name.trim()) return;
+    if (!newStrat.name.trim()) {
+      onNotice?.('Enter a strategy name before saving', 'error');
+      return;
+    }
     const res = await fetch('/api/strategies', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...newStrat, assets: [selectedSymbol || 'BTCUSDT'], timeframes: ['5m', '15m'] })
     });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      return;
+    }
     if (res.ok) {
       setNewStrat({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
       onNotice?.('Strategy saved to Strategy Registry', 'success');
@@ -334,6 +460,9 @@ export function PaperDesk({
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button onClick={() => setConfigOpen(!configOpen)} className="btn">
             ⚙ Risk Rules ({configOpen ? 'Hide' : 'Edit'})
+          </button>
+          <button onClick={handleResetAccount} className="btn" title="Reset paper balance to starting cash">
+            ↺ Reset Account
           </button>
           <button onClick={onToggleAutoTrader} className="btn" style={{ borderColor: botEnabled ? '#10b981' : '#f59e0b', color: botEnabled ? '#34d399' : '#fbbf24' }}>
             🤖 Auto-Algo: {botEnabled ? 'ACTIVE (Pause)' : 'PAUSED (Enable)'}
@@ -742,6 +871,46 @@ export function PaperDesk({
             <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>95% HIST VAR</span><strong style={{ fontFamily: 'var(--font-mono)', color: '#f59e0b' }}>{portfolio.analytics.var95Pct ?? 0}%</strong></div>
             <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>EXPECTANCY</span><strong style={{ fontFamily: 'var(--font-mono)' }}>${portfolio.analytics.expectancy ?? 0}</strong></div>
           </div>
+          {(exposure || execQuality || eqCurve.length > 0) && (
+            <div className="responsive-3col" style={{ marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--border-color)', fontSize: '11px' }}>
+              {exposure && (
+                <div>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>GROSS / NET EXPOSURE</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>${(exposure.grossNotional || 0).toLocaleString()} / ${(exposure.netNotional || 0).toLocaleString()}</strong>
+                </div>
+              )}
+              {execQuality && (
+                <div>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>EXEC QUALITY (SLIPPAGE / FEES)</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>{execQuality.avgSlippageBps ?? 0} bps • ${execQuality.totalCommission ?? 0} ({execQuality.filledOrders ?? 0} fills)</strong>
+                </div>
+              )}
+              {eqCurve.length > 0 && (
+                <div>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>CLOSED EQUITY CURVE</span>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>{eqCurve.length} pts • ${eqCurve[eqCurve.length - 1]?.equity?.toLocaleString?.() ?? '--'}</strong>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {stratPerf.length > 0 && (
+        <div className="card">
+          <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px' }}>
+            Strategy Attribution Performance
+          </h4>
+          <div className="responsive-3col" style={{ fontSize: '11px' }}>
+            {stratPerf.slice(0, 6).map((sp) => (
+              <div key={sp.strategyId || sp.name} style={{ padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
+                <div style={{ fontWeight: 700 }}>{sp.name || sp.strategyId}</div>
+                <div style={{ fontFamily: 'var(--font-mono)', color: (sp.totalPnl || 0) >= 0 ? '#10b981' : '#ef4444' }}>
+                  {sp.trades} trades • Win {sp.winRate}% • ${(sp.totalPnl || 0).toFixed(2)}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -769,9 +938,14 @@ export function PaperDesk({
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)', margin: '3px 0' }}>{st.description}</div>
                 <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}</div>
               </div>
-              <button onClick={() => handleToggleStrategy(st)} className="btn" style={{ padding: '3px 8px', fontSize: '10px', color: st.enabled ? '#34d399' : '#94a3b8' }}>
-                {st.enabled ? 'ENABLED' : 'DISABLED'}
-              </button>
+              <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                <button onClick={() => handleToggleStrategy(st)} className="btn" style={{ padding: '3px 8px', fontSize: '10px', color: st.enabled ? '#34d399' : '#94a3b8' }}>
+                  {st.enabled ? 'ENABLED' : 'DISABLED'}
+                </button>
+                <button onClick={() => handleDeleteStrategy(st.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', color: '#ef4444' }}>
+                  Delete
+                </button>
+              </div>
             </div>
           ))}
         </div>
