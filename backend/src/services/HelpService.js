@@ -104,21 +104,21 @@ export const HELP_TOPICS = [
   {
     id: 'backtesting-replay',
     category: 'Strategies & Backtesting',
-    title: 'Point-in-Time Backtesting, Walk-Forward OOS & Market Replay Studio',
-    summary: 'Build and validate strategies on real historical bars with spread, slippage, and zero future-candle leakage.',
-    keywords: ['backtest', 'backtesting', 'replay', 'walk-forward', 'oos', 'monte carlo', 'cusum', 'drift', 'strategy', 'builder', 'concept edge', 'simulation', 'overfitting'],
+    title: 'Point-in-Time Backtesting, Strategy Comparison, Sensitivity & Replay Studio',
+    summary: 'Build, clone, validate, and compare strategies on real historical bars with spread, slippage, funding, sensitivity sweeps, and zero future leakage.',
+    keywords: ['backtest', 'backtesting', 'replay', 'walk-forward', 'oos', 'monte carlo', 'cusum', 'drift', 'strategy', 'builder', 'compare', 'sensitivity', 'correlation', 'shadow', 'stop_limit', 'backup', 'fibonacci', 'trendline', 'keltner', 'simulation', 'overfitting'],
     imageUrl: '/guides/guide-backtest-replay.svg',
     imageAlt: 'Visual workflow showing Point-in-Time BacktestEngine, 70/30 Walk-Forward Out-of-Sample parity, and Market Replay Studio',
     targetRoute: '/backtesting',
-    whatItDoes: 'Evaluates strategies chronologically bar-by-bar with realistic spread, commission, slippage, OOS validation, and interactive historical candle replay.',
-    inputsRequired: 'Historical market candles (>= 40–60 closed bars), strategy rules or EMA/ATR parameters.',
-    expectedOutput: 'Trades list, Win Rate, Profit Factor, Expectancy, Max Drawdown, 70/30 Walk-Forward parity, and Time Machine session fan.',
+    whatItDoes: 'Evaluates strategies chronologically bar-by-bar with realistic spread, commission, slippage, overnight funding, strategy comparison, sensitivity heatmaps, Shadow Mode tracking, and historical candle replay.',
+    inputsRequired: 'Historical market candles (>= 40–65 closed bars), strategy rules, EMA/ATR grids, or replay setup levels.',
+    expectedOutput: 'Trades list, Equity Curve, Win Rate, Profit Factor, Expectancy, Max Drawdown, 70/30 Walk-Forward parity, Sensitivity matrix, and Time Machine session fan.',
     limitations: 'Historical simulations assume deterministic candle OHLC fills and do not represent live order book queue priority.',
     steps: [
-      'Open Strategies -> Strategy Builder to define confluence threshold, minimum R:R, assets, and timeframes; run strategy validation checks.',
-      'Open Analytics -> Backtesting (Time Machine) to execute real EMA backtests, custom parameter simulations, and 70/30 Walk-Forward OOS checks.',
+      'Open Strategies -> Paper Execution Desk to build, edit, duplicate, or validate strategies, inspect the Portfolio Correlation Matrix, or enable Shadow Mode.',
+      'Open Analytics -> Backtesting (Time Machine) to execute real EMA backtests with equity curves, Compare Variants side-by-side, Sensitivity Grids, and 70/30 Walk-Forward OOS checks.',
       'Inspect Forward vs Backtest CUSUM Drift to verify whether live/paper performance diverges from baseline expectancy.',
-      'Use Market Replay Studio to step candle-by-candle through historical dates and practice discretionary execution with PITView isolation.'
+      'Use Market Replay Studio to step candle-by-candle through historical dates or export PNG charts and JSON configuration backups from Alerts & System Health.'
     ]
   },
   {

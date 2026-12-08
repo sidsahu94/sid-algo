@@ -2,11 +2,11 @@
  * Execution Mode & Environment Controller
  * Strictly enforces:
  *   1) Environment isolation: PAPER vs LIVE (LIVE gated behind verified broker credentials + explicit operator authorization)
- *   2) Operating Mode: ANALYSIS_ONLY | MANUAL | AUTOMATED
+ *   2) Operating Mode: ANALYSIS_ONLY | MANUAL | SHADOW | AUTOMATED
  *   3) Immutable audit logging for every mode switch, environment change, and blocked LIVE attempt
  */
 
-export const OPERATING_MODES = ['ANALYSIS_ONLY', 'MANUAL', 'AUTOMATED'];
+export const OPERATING_MODES = ['ANALYSIS_ONLY', 'MANUAL', 'SHADOW', 'AUTOMATED'];
 export const EXECUTION_ENVIRONMENTS = ['PAPER', 'LIVE'];
 
 export class ExecutionController {
@@ -175,9 +175,9 @@ export class ExecutionController {
   }
 
   assertManualOrderAllowed({ environment = 'PAPER' } = {}) {
-    if (this.operatingMode === 'ANALYSIS_ONLY') {
-      const err = new Error('Order rejected: system is in ANALYSIS_ONLY mode (all order placement disabled).');
-      err.code = 'MODE_ANALYSIS_ONLY';
+    if (this.operatingMode === 'ANALYSIS_ONLY' || this.operatingMode === 'SHADOW') {
+      const err = new Error(`Order rejected: system is in ${this.operatingMode} mode (paper/live order placement disabled).`);
+      err.code = this.operatingMode === 'SHADOW' ? 'MODE_SHADOW' : 'MODE_ANALYSIS_ONLY';
       err.statusCode = 403;
       throw err;
     }
@@ -194,6 +194,14 @@ export class ExecutionController {
   }
 
   assertAutoOrderAllowed({ environment = 'PAPER' } = {}) {
+    if (this.operatingMode === 'SHADOW') {
+      return {
+        allowed: false,
+        shadowMode: true,
+        code: 'MODE_SHADOW',
+        reason: 'Shadow mode active: signals evaluate and log hypothetical fills without touching paper cash'
+      };
+    }
     if (this.operatingMode !== 'AUTOMATED') {
       return {
         allowed: false,

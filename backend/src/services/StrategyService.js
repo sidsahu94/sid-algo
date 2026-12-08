@@ -77,6 +77,44 @@ export class StrategyService {
     return this.db.strategies;
   }
 
+  validateStrategy(input = {}) {
+    const errors = [];
+    const warnings = [];
+    const name = String(input.name || '').trim();
+    if (name.length < 3) errors.push('Strategy name must be at least 3 characters.');
+
+    const assets = Array.isArray(input.assets) ? input.assets.filter(Boolean) : [];
+    if (assets.length === 0) errors.push('At least one target symbol is required.');
+
+    const timeframes = Array.isArray(input.timeframes) ? input.timeframes.filter(Boolean) : [];
+    if (timeframes.length === 0) errors.push('At least one timeframe is required.');
+
+    const minConfluence = Number(input.minConfluence);
+    if (!Number.isFinite(minConfluence) || minConfluence < 40 || minConfluence > 100) {
+      errors.push('minConfluence must be between 40 and 100.');
+    }
+
+    const minRRR = Number(input.minRRR);
+    if (!Number.isFinite(minRRR) || minRRR < 1.0 || minRRR > 10) {
+      errors.push('minRRR must be between 1.0 and 10.0.');
+    }
+
+    if (input.riskPerTradePct !== undefined) {
+      const riskPct = Number(input.riskPerTradePct);
+      if (!Number.isFinite(riskPct) || riskPct <= 0 || riskPct > 5) {
+        errors.push('riskPerTradePct must be between 0.1% and 5.0%.');
+      } else if (riskPct > 2) {
+        warnings.push('Risk per trade exceeds 2% institutional guardrail.');
+      }
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  }
+
   createStrategy(input = {}) {
     const name = String(input.name || '').trim();
     if (!name) throw new Error('Strategy name is required');
@@ -92,6 +130,12 @@ export class StrategyService {
       minConfluence: Math.min(100, Math.max(40, Number(input.minConfluence) || 70)),
       minRRR: Math.min(10, Math.max(1.0, Number(input.minRRR) || 1.5)),
       stopRule: String(input.stopRule || 'ATR_1.5X'),
+      entryRules: Array.isArray(input.entryRules) ? input.entryRules.map(String).slice(0, 12) : ['CONFLUENCE_THRESHOLD'],
+      exitRules: Array.isArray(input.exitRules) ? input.exitRules.map(String).slice(0, 12) : ['STOP_AND_TARGET'],
+      indicators: Array.isArray(input.indicators) ? input.indicators.map(String).slice(0, 12) : ['EMA_20', 'RSI_14'],
+      smcRequired: Boolean(input.smcRequired),
+      sessionFilter: String(input.sessionFilter || 'ALL_SESSIONS').toUpperCase(),
+      riskPerTradePct: Math.min(5, Math.max(0.1, Number(input.riskPerTradePct) || 1.0)),
       description: String(input.description || 'Custom institutional ruleset').slice(0, 300),
       createdAt: Date.now()
     };
@@ -104,14 +148,42 @@ export class StrategyService {
     const list = this.getStrategies();
     const target = list.find(s => s.id === id);
     if (!target) throw new Error('Strategy not found');
+    if (typeof updates.name === 'string' && updates.name.trim()) target.name = updates.name.trim();
+    if (typeof updates.category === 'string' && updates.category.trim()) target.category = updates.category.trim().toUpperCase();
     if (typeof updates.enabled === 'boolean') target.enabled = updates.enabled;
+    if (Array.isArray(updates.assets) && updates.assets.length > 0) {
+      target.assets = updates.assets.map(a => String(a).toUpperCase().trim()).filter(Boolean);
+    }
+    if (Array.isArray(updates.timeframes) && updates.timeframes.length > 0) {
+      target.timeframes = updates.timeframes.map(t => String(t).trim()).filter(Boolean);
+    }
     if (updates.minConfluence !== undefined) target.minConfluence = Math.min(100, Math.max(40, Number(updates.minConfluence) || target.minConfluence));
     if (updates.minRRR !== undefined) target.minRRR = Math.min(10, Math.max(1.0, Number(updates.minRRR) || target.minRRR));
+    if (typeof updates.stopRule === 'string' && updates.stopRule.trim()) target.stopRule = updates.stopRule.trim();
+    if (Array.isArray(updates.entryRules)) target.entryRules = updates.entryRules.map(String).slice(0, 12);
+    if (Array.isArray(updates.exitRules)) target.exitRules = updates.exitRules.map(String).slice(0, 12);
+    if (Array.isArray(updates.indicators)) target.indicators = updates.indicators.map(String).slice(0, 12);
+    if (typeof updates.smcRequired === 'boolean') target.smcRequired = updates.smcRequired;
+    if (typeof updates.sessionFilter === 'string' && updates.sessionFilter.trim()) target.sessionFilter = updates.sessionFilter.trim().toUpperCase();
+    if (updates.riskPerTradePct !== undefined) target.riskPerTradePct = Math.min(5, Math.max(0.1, Number(updates.riskPerTradePct) || 1.0));
     if (typeof updates.version === 'string' && updates.version.trim()) target.version = updates.version.trim();
     if (typeof updates.description === 'string') target.description = updates.description.slice(0, 300);
     target.updatedAt = Date.now();
     this.db._scheduleSnapshotSave?.();
     return target;
+  }
+
+  duplicateStrategy(id) {
+    const source = this.getStrategies().find(s => s.id === id);
+    if (!source) throw new Error('Strategy not found');
+    const copy = this.createStrategy({
+      ...source,
+      id: undefined,
+      name: `${source.name} (Copy)`,
+      version: '1.0.0',
+      enabled: false
+    });
+    return copy;
   }
 
   deleteStrategy(id) {

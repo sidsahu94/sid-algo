@@ -14,6 +14,7 @@ const SYMBOL_MAP = {
   XAUUSD: 'GC=F',
   XAGUSD: 'SI=F',
   USOIL: 'CL=F',
+  BRENT: 'BZ=F',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
@@ -37,6 +38,7 @@ const REVERSE_MAP = Object.fromEntries(
 
 const TIMEFRAME_PARAMS = {
   '1m': { interval: '1m', range: '2d', stepMs: 60000 },
+  '3m': { interval: '1m', range: '2d', stepMs: 180000 },
   '5m': { interval: '5m', range: '5d', stepMs: 300000 },
   '15m': { interval: '15m', range: '1mo', stepMs: 900000 },
   '30m': { interval: '30m', range: '1mo', stepMs: 1800000 },
@@ -78,7 +80,7 @@ export class YahooProvider extends MarketDataProvider {
     return {
       id: this.id,
       assetClasses: ['EQUITY', 'ETF', 'FOREX', 'COMMODITY_METALS'],
-      timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
       realtime: false,
       delayMinutes: 0,
       volumeType: 'real',
@@ -163,7 +165,9 @@ export class YahooProvider extends MarketDataProvider {
       const now = Date.now();
 
       const delayMinutes = Number(meta.exchangeDataDelayedBy || 0);
-      const rawStepMs = interval === '60m' ? 3600000 : (TIMEFRAME_MS[timeframe] || params.stepMs);
+      const rawStepMs = interval === '60m'
+        ? 3600000
+        : (timeframe === '3m' ? 60000 : (TIMEFRAME_MS[timeframe] || params.stepMs));
 
       const rawBars = [];
       for (let i = 0; i < timestamps.length; i++) {
@@ -179,7 +183,7 @@ export class YahooProvider extends MarketDataProvider {
         rawBars.push({
           symbol: canon,
           yahooSymbol: ySym,
-          timeframe: timeframe === '4H' ? '1H' : timeframe,
+          timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
           timestamp: tsMs,
           closeTime,
           open: Number(o),
@@ -200,8 +204,9 @@ export class YahooProvider extends MarketDataProvider {
 
       const gmtOffsetMs = Number.isFinite(Number(meta.gmtoffset)) ? Number(meta.gmtoffset) * 1000 : 0;
       const isContinuous24h = ySym.endsWith('-USD') || ySym.includes('=X') || ySym.includes('=F');
-      const finalBars = timeframe === '4H'
-        ? this._aggregate4H(rawBars, canon, now, isContinuous24h ? 0 : gmtOffsetMs)
+      const aggregateBucketMs = timeframe === '4H' ? 14400000 : (timeframe === '3m' ? 180000 : 0);
+      const finalBars = aggregateBucketMs > 0
+        ? this._aggregateBars(rawBars, canon, timeframe, aggregateBucketMs, now, isContinuous24h ? 0 : gmtOffsetMs)
         : rawBars;
 
       if (this.cache.size >= MAX_CACHE_ENTRIES) {
@@ -216,12 +221,11 @@ export class YahooProvider extends MarketDataProvider {
     }
   }
 
-  _aggregate4H(bars1h, symbol, now = Date.now(), sessionOffsetMs = 0) {
+  _aggregateBars(bars, symbol, targetTimeframe, bucketMs, now = Date.now(), sessionOffsetMs = 0) {
     const out = [];
     let bucket = null;
-    const fourH = 14400000;
-    for (const b of bars1h) {
-      const bucketTs = Math.floor((b.timestamp + sessionOffsetMs) / fourH) * fourH - sessionOffsetMs;
+    for (const b of bars) {
+      const bucketTs = Math.floor((b.timestamp + sessionOffsetMs) / bucketMs) * bucketMs - sessionOffsetMs;
       if (!bucket || bucket.timestamp !== bucketTs) {
         if (bucket) {
           bucket.state = bucket.closeTime > now ? 'FORMING' : 'CLOSED';
@@ -230,9 +234,9 @@ export class YahooProvider extends MarketDataProvider {
         bucket = {
           ...b,
           symbol,
-          timeframe: '4H',
+          timeframe: targetTimeframe,
           timestamp: bucketTs,
-          closeTime: bucketTs + fourH
+          closeTime: bucketTs + bucketMs
         };
       } else {
         bucket.high = Math.max(bucket.high, b.high);

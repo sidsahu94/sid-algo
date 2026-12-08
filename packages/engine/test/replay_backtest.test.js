@@ -166,3 +166,26 @@ test('BacktestEngine & ReplayEngine enforce cross-JPY quoteToUsdRate conversion 
   assert.equal(rpConverted.closedTrades.length, 1);
   assert.ok(rpConverted.closedTrades[0].pnl > 0 && rpConverted.closedTrades[0].pnl < 100);
 });
+
+test('BacktestEngine returns equityCurve and applies fundingRateBpsPerDay across multi-day holds', () => {
+  const dayBars = Array.from({ length: 30 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 2, 1) + i * 86400000,
+    closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 86400000,
+    open: 50000 + i * 250,
+    high: 50300 + i * 250,
+    low: 49900 + i * 250,
+    close: 50200 + i * 250,
+    volume: 500
+  }));
+
+  const btNoFunding = new BacktestEngine({ symbol: 'BTCUSDT', timeframe: '1D', candles: dayBars, initialCapital: 25000, fundingRateBpsPerDay: 0 });
+  const resNoFund = btNoFunding.run((view) => view.length === 22 ? { signal: 'BUY', stopLoss: 48000, takeProfit: 56500, lots: 0.1 } : null);
+
+  const btWithFunding = new BacktestEngine({ symbol: 'BTCUSDT', timeframe: '1D', candles: dayBars, initialCapital: 25000, fundingRateBpsPerDay: 10 });
+  const resWithFund = btWithFunding.run((view) => view.length === 22 ? { signal: 'BUY', stopLoss: 48000, takeProfit: 56500, lots: 0.1 } : null);
+
+  assert.ok(Array.isArray(resWithFund.equityCurve) && resWithFund.equityCurve.length >= 2);
+  assert.equal(resWithFund.trades.length, 1);
+  assert.ok(resWithFund.trades[0].fundingCost > 0);
+  assert.ok(resWithFund.finalBalance < resNoFund.finalBalance);
+});

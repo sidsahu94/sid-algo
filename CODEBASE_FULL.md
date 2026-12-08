@@ -1,6 +1,6 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-07T19:54:02.047Z`
+Generated at: `2026-12-07T20:16:53.171Z`
 Total source/doc files included: **216**
 
 ## Repository File Tree
@@ -442,6 +442,7 @@ class MemoryStore {
     this.autoTraderConfig = null;
     this.autoTraderDecisions = [];
     this.autoTraderStats = null;
+    this.shadowTrades = [];
     this.executionConfig = null;
     this.paperAccount = {
       startingBalance: 25000,
@@ -514,6 +515,7 @@ class MemoryStore {
     if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
     if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
+    if (Array.isArray(raw.shadowTrades)) this.shadowTrades = raw.shadowTrades.slice(0, 500);
     if (raw.executionConfig) this.executionConfig = raw.executionConfig;
     if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
     if (Array.isArray(raw.users)) this.users = raw.users;
@@ -545,6 +547,7 @@ class MemoryStore {
       autoTraderConfig: this.autoTraderConfig,
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
+      shadowTrades: (this.shadowTrades || []).slice(0, 500),
       executionConfig: this.executionConfig,
       encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : [],
       users: Array.isArray(this.users) ? this.users.slice(0, 500) : []
@@ -3224,6 +3227,7 @@ const SYMBOL_MAP = {
   XAUUSD: 'GC=F',
   XAGUSD: 'SI=F',
   USOIL: 'CL=F',
+  BRENT: 'BZ=F',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
@@ -3247,6 +3251,7 @@ const REVERSE_MAP = Object.fromEntries(
 
 const TIMEFRAME_PARAMS = {
   '1m': { interval: '1m', range: '2d', stepMs: 60000 },
+  '3m': { interval: '1m', range: '2d', stepMs: 180000 },
   '5m': { interval: '5m', range: '5d', stepMs: 300000 },
   '15m': { interval: '15m', range: '1mo', stepMs: 900000 },
   '30m': { interval: '30m', range: '1mo', stepMs: 1800000 },
@@ -3288,7 +3293,7 @@ export class YahooProvider extends MarketDataProvider {
     return {
       id: this.id,
       assetClasses: ['EQUITY', 'ETF', 'FOREX', 'COMMODITY_METALS'],
-      timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
       realtime: false,
       delayMinutes: 0,
       volumeType: 'real',
@@ -3373,7 +3378,9 @@ export class YahooProvider extends MarketDataProvider {
       const now = Date.now();
 
       const delayMinutes = Number(meta.exchangeDataDelayedBy || 0);
-      const rawStepMs = interval === '60m' ? 3600000 : (TIMEFRAME_MS[timeframe] || params.stepMs);
+      const rawStepMs = interval === '60m'
+        ? 3600000
+        : (timeframe === '3m' ? 60000 : (TIMEFRAME_MS[timeframe] || params.stepMs));
 
       const rawBars = [];
       for (let i = 0; i < timestamps.length; i++) {
@@ -3389,7 +3396,7 @@ export class YahooProvider extends MarketDataProvider {
         rawBars.push({
           symbol: canon,
           yahooSymbol: ySym,
-          timeframe: timeframe === '4H' ? '1H' : timeframe,
+          timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
           timestamp: tsMs,
           closeTime,
           open: Number(o),
@@ -3410,8 +3417,9 @@ export class YahooProvider extends MarketDataProvider {
 
       const gmtOffsetMs = Number.isFinite(Number(meta.gmtoffset)) ? Number(meta.gmtoffset) * 1000 : 0;
       const isContinuous24h = ySym.endsWith('-USD') || ySym.includes('=X') || ySym.includes('=F');
-      const finalBars = timeframe === '4H'
-        ? this._aggregate4H(rawBars, canon, now, isContinuous24h ? 0 : gmtOffsetMs)
+      const aggregateBucketMs = timeframe === '4H' ? 14400000 : (timeframe === '3m' ? 180000 : 0);
+      const finalBars = aggregateBucketMs > 0
+        ? this._aggregateBars(rawBars, canon, timeframe, aggregateBucketMs, now, isContinuous24h ? 0 : gmtOffsetMs)
         : rawBars;
 
       if (this.cache.size >= MAX_CACHE_ENTRIES) {
@@ -3426,12 +3434,11 @@ export class YahooProvider extends MarketDataProvider {
     }
   }
 
-  _aggregate4H(bars1h, symbol, now = Date.now(), sessionOffsetMs = 0) {
+  _aggregateBars(bars, symbol, targetTimeframe, bucketMs, now = Date.now(), sessionOffsetMs = 0) {
     const out = [];
     let bucket = null;
-    const fourH = 14400000;
-    for (const b of bars1h) {
-      const bucketTs = Math.floor((b.timestamp + sessionOffsetMs) / fourH) * fourH - sessionOffsetMs;
+    for (const b of bars) {
+      const bucketTs = Math.floor((b.timestamp + sessionOffsetMs) / bucketMs) * bucketMs - sessionOffsetMs;
       if (!bucket || bucket.timestamp !== bucketTs) {
         if (bucket) {
           bucket.state = bucket.closeTime > now ? 'FORMING' : 'CLOSED';
@@ -3440,9 +3447,9 @@ export class YahooProvider extends MarketDataProvider {
         bucket = {
           ...b,
           symbol,
-          timeframe: '4H',
+          timeframe: targetTimeframe,
           timestamp: bucketTs,
-          closeTime: bucketTs + fourH
+          closeTime: bucketTs + bucketMs
         };
       } else {
         bucket.high = Math.max(bucket.high, b.high);
@@ -3787,6 +3794,18 @@ function requireOperatorAuth(req, res, next) {
     error: {
       code: 'UNAUTHORIZED',
       message: 'Valid operator API token or session required.'
+    }
+  });
+}
+
+function requireStrictOperatorAuth(req, res, next) {
+  if (hasStrictOperatorAuth(req)) {
+    return next();
+  }
+  return res.status(403).json({
+    error: {
+      code: 'OPERATOR_TOKEN_REQUIRED',
+      message: 'Operator API token authorization required for this administrative operation.'
     }
   });
 }
@@ -4525,7 +4544,7 @@ apiRouter.post('/risk/size', requireOperatorAuth, (req, res) => {
 function pickAllowedOrderFields(body = {}) {
   const allowed = [
     'symbol', 'side', 'orderType', 'timeInForce', 'qty',
-    'limitPrice', 'stopLoss', 'takeProfit', 'trailingStop',
+    'limitPrice', 'stopPrice', 'triggerPrice', 'stopLoss', 'takeProfit', 'trailingStop',
     'confirmed', 'environment', 'fingerprint', 'idempotencyKey',
     'source', 'setupContext', 'signalHash', 'confluenceScore',
     'strategyId', 'bracket'
@@ -4662,6 +4681,10 @@ apiRouter.get('/portfolio/exposure', requireOperatorAuth, (req, res) => {
 apiRouter.get('/audit-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   res.json({ data: (db.auditLog || []).slice(0, limit) });
+});
+
+apiRouter.get('/shadow/trades', requireOperatorAuth, (req, res) => {
+  res.json({ data: Array.isArray(db.shadowTrades) ? db.shadowTrades : [] });
 });
 
 // Institutional Blueprint Readiness Audit (Computed dynamically from live runtime state)
@@ -4813,12 +4836,36 @@ apiRouter.get('/strategies/performance', requireOperatorAuth, (req, res) => {
   res.json({ data: summary });
 });
 
+apiRouter.post('/strategies/validate', requireOperatorAuth, (req, res) => {
+  res.json({ data: strategyService.validateStrategy(req.body || {}) });
+});
+
 apiRouter.post('/strategies', requireOperatorAuth, (req, res) => {
   try {
+    const validation = strategyService.validateStrategy({
+      name: req.body?.name,
+      assets: req.body?.assets || ['BTCUSDT'],
+      timeframes: req.body?.timeframes || ['5m'],
+      minConfluence: req.body?.minConfluence ?? 70,
+      minRRR: req.body?.minRRR ?? 1.5,
+      riskPerTradePct: req.body?.riskPerTradePct
+    });
+    if (!validation.valid) {
+      return res.status(400).json({ error: { code: 'STRATEGY_INVALID', message: validation.errors.join(' ') } });
+    }
     const created = strategyService.createStrategy(req.body || {});
     res.status(201).json({ data: created });
   } catch (err) {
     res.status(400).json({ error: { code: 'STRATEGY_INVALID', message: err.message } });
+  }
+});
+
+apiRouter.post('/strategies/:id/duplicate', requireOperatorAuth, (req, res) => {
+  try {
+    const copy = strategyService.duplicateStrategy(req.params.id);
+    res.status(201).json({ data: copy });
+  } catch (err) {
+    res.status(404).json({ error: { code: 'STRATEGY_NOT_FOUND', message: err.message } });
   }
 });
 
@@ -5102,6 +5149,70 @@ apiRouter.get('/analytics/execution-quality', requireOperatorAuth, (req, res) =>
   });
 });
 
+apiRouter.get('/analytics/correlation', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const openSyms = (paperBroker.getPortfolio()?.positions || []).map(p => p.symbol);
+  const rawSyms = req.query.symbols
+    ? String(req.query.symbols).split(',').map(validateSymbolParam).filter(Boolean)
+    : Array.from(new Set([...openSyms, ...db.getWatchlist()])).slice(0, 6);
+  const syms = rawSyms.length > 0 ? rawSyms.slice(0, 8) : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAUUSD', 'EURUSD'];
+  const tf = VALID_TIMEFRAMES.has(String(req.query.timeframe)) ? String(req.query.timeframe) : '1H';
+  const returnSeries = {};
+
+  for (const sym of syms) {
+    let bars = db.getCandles(sym, tf, 120);
+    if (bars.length < 25) {
+      bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 80 }).catch(() => []);
+    }
+    const returns = [];
+    for (let i = 1; i < bars.length; i++) {
+      const prevClose = Number(bars[i - 1]?.close);
+      const currClose = Number(bars[i]?.close);
+      if (prevClose > 0 && currClose > 0) {
+        returns.push(Math.log(currClose / prevClose));
+      }
+    }
+    returnSeries[sym] = returns;
+  }
+
+  const computePearson = (a = [], b = []) => {
+    const n = Math.min(a.length, b.length);
+    if (n < 10) return null;
+    const xs = a.slice(-n);
+    const ys = b.slice(-n);
+    const meanX = xs.reduce((s, v) => s + v, 0) / n;
+    const meanY = ys.reduce((s, v) => s + v, 0) / n;
+    let num = 0;
+    let denX = 0;
+    let denY = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX;
+      const dy = ys[i] - meanY;
+      num += dx * dy;
+      denX += dx * dx;
+      denY += dy * dy;
+    }
+    const den = Math.sqrt(denX * denY);
+    return den > 0 ? Number((num / den).toFixed(3)) : null;
+  };
+
+  const matrix = syms.map(rowSym => ({
+    symbol: rowSym,
+    correlations: syms.map(colSym => ({
+      symbol: colSym,
+      value: rowSym === colSym ? 1 : computePearson(returnSeries[rowSym], returnSeries[colSym])
+    }))
+  }));
+
+  res.json({
+    data: {
+      symbols: syms,
+      timeframe: tf,
+      sampleBars: Object.fromEntries(syms.map(s => [s, returnSeries[s]?.length || 0])),
+      matrix
+    }
+  });
+}));
+
 // 6. Macro Intelligence & Real Intermarket Correlations
 apiRouter.get('/macro/xauusd-dashboard', (req, res) => {
   const latestXau = db.getLatestTick('XAUUSD');
@@ -5380,6 +5491,127 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
   res.json({ data: { params: { symbol: sym, timeframe: tf, fastPeriod, slowPeriod, stopMult, tpMult, lots }, ...result } });
 }));
 
+apiRouter.post('/research/compare-strategies', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
+  const lots = Math.min(10, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const fundingRateBpsPerDay = Math.max(0, Number(req.body?.fundingRateBpsPerDay) || 0);
+
+  let candles = db.getCandles(sym, tf, 500);
+  if (candles.length < 80) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 });
+  }
+  if (candles.length < 50) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 50 real candles for ${sym} ${tf}` } });
+  }
+
+  const candidates = Array.isArray(req.body?.variants) && req.body.variants.length > 0
+    ? req.body.variants.slice(0, 6)
+    : [
+        { name: 'EMA Cross 9/21 (Momentum)', fastEma: 9, slowEma: 21, stopAtrMult: 1.5, tpAtrMult: 3.0 },
+        { name: 'EMA Cross 12/26 (Swing)', fastEma: 12, slowEma: 26, stopAtrMult: 1.5, tpAtrMult: 2.5 },
+        { name: 'EMA Cross 20/50 (Trend)', fastEma: 20, slowEma: 50, stopAtrMult: 2.0, tpAtrMult: 4.0 }
+      ];
+
+  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const comparisons = candidates.map(cfg => {
+    const fastP = Math.min(50, Math.max(4, Number(cfg.fastEma) || 12));
+    const slowP = Math.min(200, Math.max(fastP + 2, Number(cfg.slowEma) || 26));
+    const slMult = Math.min(5, Math.max(0.5, Number(cfg.stopAtrMult) || 1.5));
+    const tpMult = Math.min(10, Math.max(1.0, Number(cfg.tpAtrMult) || 3.0));
+    const bt = new BacktestEngine({
+      symbol: sym,
+      timeframe: tf,
+      candles,
+      initialCapital: 25000,
+      fundingRateBpsPerDay,
+      quoteToUsdRate: quoteRate
+    });
+    const out = bt.run((view) => {
+      const bars = view.getBars();
+      if (bars.length <= slowP + 2) return null;
+      const closes = bars.map(b => b.close);
+      const fast = calculateEMA(closes, fastP);
+      const slow = calculateEMA(closes, slowP);
+      const atr = calculateATR(bars, 14);
+      const idx = closes.length - 1;
+      const prev = idx - 1;
+      if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev] || !atr[idx]) return null;
+      if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr[idx], takeProfit: closes[idx] + tpMult * atr[idx], lots };
+      }
+      if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr[idx], takeProfit: closes[idx] - tpMult * atr[idx], lots };
+      }
+      return null;
+    });
+    return {
+      name: String(cfg.name || `EMA ${fastP}/${slowP}`),
+      params: { fastEma: fastP, slowEma: slowP, stopAtrMult: slMult, tpAtrMult: tpMult },
+      finalBalance: out.finalBalance,
+      metrics: out.metrics,
+      equityCurve: out.equityCurve.slice(-60)
+    };
+  });
+
+  res.json({ data: { symbol: sym, timeframe: tf, candleCount: candles.length, comparisons } });
+}));
+
+apiRouter.post('/research/sensitivity', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
+  const lots = Math.min(10, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const fastGrid = Array.isArray(req.body?.fastGrid) ? req.body.fastGrid.map(Number).filter(n => n >= 4 && n <= 40).slice(0, 5) : [8, 12, 16, 20];
+  const slowGrid = Array.isArray(req.body?.slowGrid) ? req.body.slowGrid.map(Number).filter(n => n >= 12 && n <= 120).slice(0, 5) : [21, 26, 34, 50];
+
+  let candles = db.getCandles(sym, tf, 500);
+  if (candles.length < 80) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 });
+  }
+  if (candles.length < 65) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 65 real candles for sensitivity grid on ${sym} ${tf}` } });
+  }
+
+  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const cells = [];
+  for (const fastP of fastGrid) {
+    for (const slowP of slowGrid) {
+      if (slowP <= fastP + 2) continue;
+      const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000, quoteToUsdRate: quoteRate });
+      const resBt = bt.run((view) => {
+        const bars = view.getBars();
+        if (bars.length <= slowP + 2) return null;
+        const closes = bars.map(b => b.close);
+        const fast = calculateEMA(closes, fastP);
+        const slow = calculateEMA(closes, slowP);
+        const atr = calculateATR(bars, 14);
+        const idx = closes.length - 1;
+        const prev = idx - 1;
+        if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev] || !atr[idx]) return null;
+        if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+          return { signal: 'BUY', stopLoss: closes[idx] - 1.5 * atr[idx], takeProfit: closes[idx] + 3.0 * atr[idx], lots };
+        }
+        if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+          return { signal: 'SELL', stopLoss: closes[idx] + 1.5 * atr[idx], takeProfit: closes[idx] - 3.0 * atr[idx], lots };
+        }
+        return null;
+      });
+      cells.push({
+        fastPeriod: fastP,
+        slowPeriod: slowP,
+        trades: resBt.trades.length,
+        winRate: resBt.metrics.winRate,
+        profitFactor: resBt.metrics.profitFactor,
+        sharpeRatio: resBt.metrics.sharpeRatio,
+        maxDrawdownPct: resBt.metrics.maxDrawdownPct,
+        netPnl: Number((resBt.finalBalance - 25000).toFixed(2))
+      });
+    }
+  }
+
+  res.json({ data: { symbol: sym, timeframe: tf, candleCount: candles.length, grid: cells } });
+}));
+
 apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
   const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
@@ -5538,6 +5770,46 @@ apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
   } catch (err) {
     res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });
   }
+});
+
+// 11. System Backup Export & Strict Operator Restore
+apiRouter.get('/system/backup', requireStrictOperatorAuth, (req, res) => {
+  const snapshot = db._buildSnapshotPayload();
+  const sanitized = {
+    version: '2.2.0',
+    exportedAt: Date.now(),
+    watchlists: snapshot.watchlists,
+    strategies: snapshot.strategies,
+    riskConfig: snapshot.riskConfig,
+    paperAccount: snapshot.paperAccount,
+    trades: snapshot.trades,
+    alertRules: snapshot.alertRules,
+    autoTraderConfig: snapshot.autoTraderConfig,
+    shadowTrades: snapshot.shadowTrades,
+    executionConfig: snapshot.executionConfig
+  };
+  res.json({ data: sanitized });
+});
+
+apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
+  const backup = req.body?.backup || req.body;
+  if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
+    return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'Valid JSON backup payload object is required.' } });
+  }
+  const safePayload = {};
+  const allowedRestoreKeys = [
+    'watchlists', 'strategies', 'riskConfig', 'paperAccount',
+    'trades', 'alertRules', 'autoTraderConfig', 'shadowTrades', 'executionConfig'
+  ];
+  for (const key of allowedRestoreKeys) {
+    if (backup[key] !== undefined) safePayload[key] = backup[key];
+  }
+  db._applySnapshotPayload(safePayload);
+  executionController.restoreFromDb();
+  strategyService.getStrategies();
+  db.recordAudit?.('operator', 'SYSTEM_BACKUP_RESTORED', { keys: Object.keys(safePayload) });
+  db.flushSnapshot?.();
+  res.json({ data: { restored: true, keys: Object.keys(safePayload), restoredAt: Date.now() } });
 });
 ```
 
@@ -7170,7 +7442,8 @@ export class AuthService {
       'preferredMarket', 'experienceLevel', 'tradingStyle', 'chartLayout',
       'executionPreference', 'riskProfile', 'signalPreference', 'accentColor',
       'density', 'bullColor', 'bearColor', 'showGrid', 'showVolume',
-      'sidebarCollapsed', 'favoriteSymbols'
+      'sidebarCollapsed', 'favoriteSymbols',
+      'currency', 'timezone', 'language', 'numberFormat'
     ];
     const cleanPatch = {};
     for (const k of allowedKeys) {
@@ -7352,7 +7625,8 @@ export class AutoTraderService {
     const { symbol, timeframe, dataHealth, dataMode, structure, smc, dayTrader, signal } = analysis;
     const plan = signal.tradePlan;
 
-    if (!this.config.enabled) {
+    let isShadowMode = this.executionController?.operatingMode === 'SHADOW';
+    if (!this.config.enabled && !isShadowMode) {
       return null;
     }
 
@@ -7367,7 +7641,8 @@ export class AutoTraderService {
 
     if (this.executionController) {
       const gate = this.executionController.assertAutoOrderAllowed({ environment: 'PAPER' });
-      if (!gate.allowed) {
+      isShadowMode = Boolean(gate.shadowMode);
+      if (!gate.allowed && !isShadowMode) {
         this.stats.skippedSignals += 1;
         return this._recordDecision({
           symbol, timeframe, action: 'SKIPPED_MODE',
@@ -7516,6 +7791,47 @@ export class AutoTraderService {
         smc?.killzone?.name
       ].filter(Boolean);
 
+      if (isShadowMode) {
+        if (!Array.isArray(this.db.shadowTrades)) this.db.shadowTrades = [];
+        const shadowTrade = {
+          id: `shd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          symbol,
+          timeframe,
+          side: plan.side,
+          qty,
+          entryPrice: plan.entry,
+          stopLoss: plan.stopLoss,
+          takeProfit: plan.takeProfit,
+          score: signal.score,
+          confidence: signal.confidence,
+          strategyId: matchedStrategy?.id || null,
+          setupContext: setupTags.join(' • '),
+          status: 'SHADOW_OPEN',
+          pnlR: 0,
+          openedAt: Date.now()
+        };
+        this.db.shadowTrades.unshift(shadowTrade);
+        if (this.db.shadowTrades.length > 500) this.db.shadowTrades.pop();
+        this.lastTradeBySymbol.set(symbol, Date.now());
+        this.db._scheduleSnapshotSave?.();
+        return this._recordDecision({
+          symbol,
+          timeframe,
+          action: 'SHADOW_LOGGED',
+          side: plan.side,
+          qty,
+          entry: plan.entry,
+          stopLoss: plan.stopLoss,
+          takeProfit: plan.takeProfit,
+          trend: structure?.trend,
+          setup: setupTags[0] || 'Multi-Factor Confluence',
+          score: signal.score,
+          confidence: signal.confidence,
+          state: signal.state,
+          reason: `Shadow-logged ${plan.side} ${qty} ${symbol} without touching paper balance`
+        });
+      }
+
       const submitted = this.paperBroker.submitOrder({
         symbol,
         side: plan.side,
@@ -7582,7 +7898,31 @@ export class AutoTraderService {
    * Manages +1R breakeven lock (with spread/commission buffer) AND dynamic monotonic Trailing Stop Loss beyond entry!
    */
   onTick(tick) {
-    if (!this.config.enabled || !tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
+    if (!tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
+
+    // Resolve hypothetical SHADOW_OPEN trades against live price ticks (never affects paper cash)
+    if (Array.isArray(this.db.shadowTrades) && this.db.shadowTrades.length > 0) {
+      let shadowChanged = false;
+      for (const st of this.db.shadowTrades) {
+        if (st.symbol !== tick.symbol || st.status !== 'SHADOW_OPEN') continue;
+        const isLong = st.side === 'BUY';
+        const hitSL = st.stopLoss && (isLong ? tick.price <= st.stopLoss : tick.price >= st.stopLoss);
+        const hitTP = st.takeProfit && (isLong ? tick.price >= st.takeProfit : tick.price <= st.takeProfit);
+        if (hitSL || hitTP) {
+          const risk = Math.abs(st.entryPrice - (st.stopLoss || st.entryPrice));
+          const exitPx = hitSL ? st.stopLoss : st.takeProfit;
+          const diff = isLong ? (exitPx - st.entryPrice) : (st.entryPrice - exitPx);
+          st.status = hitTP && !hitSL ? 'SHADOW_WIN' : 'SHADOW_LOSS';
+          st.exitPrice = exitPx;
+          st.pnlR = risk > 0 ? Number((diff / risk).toFixed(2)) : 0;
+          st.closedAt = Date.now();
+          shadowChanged = true;
+        }
+      }
+      if (shadowChanged) this.db._scheduleSnapshotSave?.();
+    }
+
+    if (!this.config.enabled) return;
     if (this.config.moveToBreakevenAtR <= 0 && !this.config.trailingEnabled) return;
 
     const sym = tick.symbol;
@@ -7845,11 +8185,11 @@ export class CalendarService {
  * Execution Mode & Environment Controller
  * Strictly enforces:
  *   1) Environment isolation: PAPER vs LIVE (LIVE gated behind verified broker credentials + explicit operator authorization)
- *   2) Operating Mode: ANALYSIS_ONLY | MANUAL | AUTOMATED
+ *   2) Operating Mode: ANALYSIS_ONLY | MANUAL | SHADOW | AUTOMATED
  *   3) Immutable audit logging for every mode switch, environment change, and blocked LIVE attempt
  */
 
-export const OPERATING_MODES = ['ANALYSIS_ONLY', 'MANUAL', 'AUTOMATED'];
+export const OPERATING_MODES = ['ANALYSIS_ONLY', 'MANUAL', 'SHADOW', 'AUTOMATED'];
 export const EXECUTION_ENVIRONMENTS = ['PAPER', 'LIVE'];
 
 export class ExecutionController {
@@ -8018,9 +8358,9 @@ export class ExecutionController {
   }
 
   assertManualOrderAllowed({ environment = 'PAPER' } = {}) {
-    if (this.operatingMode === 'ANALYSIS_ONLY') {
-      const err = new Error('Order rejected: system is in ANALYSIS_ONLY mode (all order placement disabled).');
-      err.code = 'MODE_ANALYSIS_ONLY';
+    if (this.operatingMode === 'ANALYSIS_ONLY' || this.operatingMode === 'SHADOW') {
+      const err = new Error(`Order rejected: system is in ${this.operatingMode} mode (paper/live order placement disabled).`);
+      err.code = this.operatingMode === 'SHADOW' ? 'MODE_SHADOW' : 'MODE_ANALYSIS_ONLY';
       err.statusCode = 403;
       throw err;
     }
@@ -8037,6 +8377,14 @@ export class ExecutionController {
   }
 
   assertAutoOrderAllowed({ environment = 'PAPER' } = {}) {
+    if (this.operatingMode === 'SHADOW') {
+      return {
+        allowed: false,
+        shadowMode: true,
+        code: 'MODE_SHADOW',
+        reason: 'Shadow mode active: signals evaluate and log hypothetical fills without touching paper cash'
+      };
+    }
     if (this.operatingMode !== 'AUTOMATED') {
       return {
         allowed: false,
@@ -8165,21 +8513,21 @@ export const HELP_TOPICS = [
   {
     id: 'backtesting-replay',
     category: 'Strategies & Backtesting',
-    title: 'Point-in-Time Backtesting, Walk-Forward OOS & Market Replay Studio',
-    summary: 'Build and validate strategies on real historical bars with spread, slippage, and zero future-candle leakage.',
-    keywords: ['backtest', 'backtesting', 'replay', 'walk-forward', 'oos', 'monte carlo', 'cusum', 'drift', 'strategy', 'builder', 'concept edge', 'simulation', 'overfitting'],
+    title: 'Point-in-Time Backtesting, Strategy Comparison, Sensitivity & Replay Studio',
+    summary: 'Build, clone, validate, and compare strategies on real historical bars with spread, slippage, funding, sensitivity sweeps, and zero future leakage.',
+    keywords: ['backtest', 'backtesting', 'replay', 'walk-forward', 'oos', 'monte carlo', 'cusum', 'drift', 'strategy', 'builder', 'compare', 'sensitivity', 'correlation', 'shadow', 'stop_limit', 'backup', 'fibonacci', 'trendline', 'keltner', 'simulation', 'overfitting'],
     imageUrl: '/guides/guide-backtest-replay.svg',
     imageAlt: 'Visual workflow showing Point-in-Time BacktestEngine, 70/30 Walk-Forward Out-of-Sample parity, and Market Replay Studio',
     targetRoute: '/backtesting',
-    whatItDoes: 'Evaluates strategies chronologically bar-by-bar with realistic spread, commission, slippage, OOS validation, and interactive historical candle replay.',
-    inputsRequired: 'Historical market candles (>= 40–60 closed bars), strategy rules or EMA/ATR parameters.',
-    expectedOutput: 'Trades list, Win Rate, Profit Factor, Expectancy, Max Drawdown, 70/30 Walk-Forward parity, and Time Machine session fan.',
+    whatItDoes: 'Evaluates strategies chronologically bar-by-bar with realistic spread, commission, slippage, overnight funding, strategy comparison, sensitivity heatmaps, Shadow Mode tracking, and historical candle replay.',
+    inputsRequired: 'Historical market candles (>= 40–65 closed bars), strategy rules, EMA/ATR grids, or replay setup levels.',
+    expectedOutput: 'Trades list, Equity Curve, Win Rate, Profit Factor, Expectancy, Max Drawdown, 70/30 Walk-Forward parity, Sensitivity matrix, and Time Machine session fan.',
     limitations: 'Historical simulations assume deterministic candle OHLC fills and do not represent live order book queue priority.',
     steps: [
-      'Open Strategies -> Strategy Builder to define confluence threshold, minimum R:R, assets, and timeframes; run strategy validation checks.',
-      'Open Analytics -> Backtesting (Time Machine) to execute real EMA backtests, custom parameter simulations, and 70/30 Walk-Forward OOS checks.',
+      'Open Strategies -> Paper Execution Desk to build, edit, duplicate, or validate strategies, inspect the Portfolio Correlation Matrix, or enable Shadow Mode.',
+      'Open Analytics -> Backtesting (Time Machine) to execute real EMA backtests with equity curves, Compare Variants side-by-side, Sensitivity Grids, and 70/30 Walk-Forward OOS checks.',
       'Inspect Forward vs Backtest CUSUM Drift to verify whether live/paper performance diverges from baseline expectancy.',
-      'Use Market Replay Studio to step candle-by-candle through historical dates and practice discretionary execution with PITView isolation.'
+      'Use Market Replay Studio to step candle-by-candle through historical dates or export PNG charts and JSON configuration backups from Alerts & System Health.'
     ]
   },
   {
@@ -10253,10 +10601,25 @@ export class PaperBrokerService {
           } else {
             fillPrice = srv.fill; // Marketable limit fills at authoritative server book + slippage
           }
-        } else if (orderType === 'STOP_MARKET') {
-          if ((side === 'BUY' && reqLimit > liveTick.price) || (side === 'SELL' && reqLimit < liveTick.price)) {
+        } else if (orderType === 'STOP_MARKET' || orderType === 'STOP_LIMIT') {
+          const stopTrigger = Number(orderRequest.stopPrice || orderRequest.triggerPrice || reqLimit);
+          const limitCap = orderType === 'STOP_LIMIT'
+            ? Number(orderRequest.limitPrice || stopTrigger)
+            : stopTrigger;
+          if ((side === 'BUY' && stopTrigger > liveTick.price) || (side === 'SELL' && stopTrigger < liveTick.price)) {
             shouldRestPending = true;
-            fillPrice = reqLimit;
+            fillPrice = stopTrigger;
+            orderRequest._resolvedLimitCap = limitCap;
+          } else if (orderType === 'STOP_LIMIT') {
+            // Stop already triggered; execute immediately only if current book is within limitCap
+            if ((side === 'BUY' && srv.ask <= limitCap) || (side === 'SELL' && srv.bid >= limitCap)) {
+              fillPrice = srv.fill;
+            } else {
+              shouldRestPending = true;
+              fillPrice = limitCap;
+              orderRequest._resolvedLimitCap = limitCap;
+              orderRequest._convertedLimitOnTrigger = true;
+            }
           } else {
             fillPrice = srv.fill; // Already-triggered stop fills at authoritative server book + slippage
           }
@@ -10367,10 +10730,13 @@ export class PaperBrokerService {
           id: `pnd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           symbol: sym,
           side,
-          orderType,
+          orderType: orderRequest._convertedLimitOnTrigger ? 'LIMIT' : orderType,
           timeInForce,
           qty,
           triggerPrice: entryPrice,
+          limitPrice: orderType === 'STOP_LIMIT'
+            ? (snapPriceToTick(Number(orderRequest._resolvedLimitCap ?? orderRequest.limitPrice ?? entryPrice), spec) ?? entryPrice)
+            : entryPrice,
           stopLoss,
           takeProfit: bracket?.tp2 || takeProfit,
           trailingStop,
@@ -10545,7 +10911,7 @@ export class PaperBrokerService {
 
     const newlyFilledIds = new Set();
 
-    // 1. Evaluate Resting LIMIT / STOP_MARKET Pending Orders
+    // 1. Evaluate Resting LIMIT / STOP_MARKET / STOP_LIMIT Pending Orders
     const pendingList = Array.isArray(this.db.paperAccount?.pendingOrders) ? [...this.db.paperAccount.pendingOrders] : [];
     for (const p of pendingList) {
       if (p.symbol !== tick.symbol) continue;
@@ -10553,11 +10919,25 @@ export class PaperBrokerService {
         (p.side === 'BUY' && tick.price <= p.triggerPrice) ||
         (p.side === 'SELL' && tick.price >= p.triggerPrice)
       );
-      const hitStop = p.orderType === 'STOP_MARKET' && (
+      const hitStop = (p.orderType === 'STOP_MARKET' || p.orderType === 'STOP_LIMIT') && (
         (p.side === 'BUY' && tick.price >= p.triggerPrice) ||
         (p.side === 'SELL' && tick.price <= p.triggerPrice)
       );
       if (hitLimit || hitStop) {
+        if (p.orderType === 'STOP_LIMIT') {
+          const cap = Number(p.limitPrice || p.triggerPrice);
+          const askPx = (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price;
+          const bidPx = (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price;
+          const withinLimit = (p.side === 'BUY' && askPx <= cap) || (p.side === 'SELL' && bidPx >= cap);
+          if (!withinLimit) {
+            // Stop triggered, convert into resting LIMIT order at limitPrice until price re-enters cap
+            p.orderType = 'LIMIT';
+            p.triggerPrice = cap;
+            p.triggeredAt = Date.now();
+            this.db.recordAudit?.('PaperBroker', 'STOP_LIMIT_CONVERTED_TO_LIMIT', { id: p.id, symbol: p.symbol, limitPrice: cap });
+            continue;
+          }
+        }
         this.db.paperAccount.pendingOrders = this.db.paperAccount.pendingOrders.filter(x => x.id !== p.id);
         const histOrder = this.db.paperAccount.orders?.find(o => o.id === p.id);
         if (histOrder) {
@@ -11843,6 +12223,44 @@ export class StrategyService {
     return this.db.strategies;
   }
 
+  validateStrategy(input = {}) {
+    const errors = [];
+    const warnings = [];
+    const name = String(input.name || '').trim();
+    if (name.length < 3) errors.push('Strategy name must be at least 3 characters.');
+
+    const assets = Array.isArray(input.assets) ? input.assets.filter(Boolean) : [];
+    if (assets.length === 0) errors.push('At least one target symbol is required.');
+
+    const timeframes = Array.isArray(input.timeframes) ? input.timeframes.filter(Boolean) : [];
+    if (timeframes.length === 0) errors.push('At least one timeframe is required.');
+
+    const minConfluence = Number(input.minConfluence);
+    if (!Number.isFinite(minConfluence) || minConfluence < 40 || minConfluence > 100) {
+      errors.push('minConfluence must be between 40 and 100.');
+    }
+
+    const minRRR = Number(input.minRRR);
+    if (!Number.isFinite(minRRR) || minRRR < 1.0 || minRRR > 10) {
+      errors.push('minRRR must be between 1.0 and 10.0.');
+    }
+
+    if (input.riskPerTradePct !== undefined) {
+      const riskPct = Number(input.riskPerTradePct);
+      if (!Number.isFinite(riskPct) || riskPct <= 0 || riskPct > 5) {
+        errors.push('riskPerTradePct must be between 0.1% and 5.0%.');
+      } else if (riskPct > 2) {
+        warnings.push('Risk per trade exceeds 2% institutional guardrail.');
+      }
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      warnings
+    };
+  }
+
   createStrategy(input = {}) {
     const name = String(input.name || '').trim();
     if (!name) throw new Error('Strategy name is required');
@@ -11858,6 +12276,12 @@ export class StrategyService {
       minConfluence: Math.min(100, Math.max(40, Number(input.minConfluence) || 70)),
       minRRR: Math.min(10, Math.max(1.0, Number(input.minRRR) || 1.5)),
       stopRule: String(input.stopRule || 'ATR_1.5X'),
+      entryRules: Array.isArray(input.entryRules) ? input.entryRules.map(String).slice(0, 12) : ['CONFLUENCE_THRESHOLD'],
+      exitRules: Array.isArray(input.exitRules) ? input.exitRules.map(String).slice(0, 12) : ['STOP_AND_TARGET'],
+      indicators: Array.isArray(input.indicators) ? input.indicators.map(String).slice(0, 12) : ['EMA_20', 'RSI_14'],
+      smcRequired: Boolean(input.smcRequired),
+      sessionFilter: String(input.sessionFilter || 'ALL_SESSIONS').toUpperCase(),
+      riskPerTradePct: Math.min(5, Math.max(0.1, Number(input.riskPerTradePct) || 1.0)),
       description: String(input.description || 'Custom institutional ruleset').slice(0, 300),
       createdAt: Date.now()
     };
@@ -11870,14 +12294,42 @@ export class StrategyService {
     const list = this.getStrategies();
     const target = list.find(s => s.id === id);
     if (!target) throw new Error('Strategy not found');
+    if (typeof updates.name === 'string' && updates.name.trim()) target.name = updates.name.trim();
+    if (typeof updates.category === 'string' && updates.category.trim()) target.category = updates.category.trim().toUpperCase();
     if (typeof updates.enabled === 'boolean') target.enabled = updates.enabled;
+    if (Array.isArray(updates.assets) && updates.assets.length > 0) {
+      target.assets = updates.assets.map(a => String(a).toUpperCase().trim()).filter(Boolean);
+    }
+    if (Array.isArray(updates.timeframes) && updates.timeframes.length > 0) {
+      target.timeframes = updates.timeframes.map(t => String(t).trim()).filter(Boolean);
+    }
     if (updates.minConfluence !== undefined) target.minConfluence = Math.min(100, Math.max(40, Number(updates.minConfluence) || target.minConfluence));
     if (updates.minRRR !== undefined) target.minRRR = Math.min(10, Math.max(1.0, Number(updates.minRRR) || target.minRRR));
+    if (typeof updates.stopRule === 'string' && updates.stopRule.trim()) target.stopRule = updates.stopRule.trim();
+    if (Array.isArray(updates.entryRules)) target.entryRules = updates.entryRules.map(String).slice(0, 12);
+    if (Array.isArray(updates.exitRules)) target.exitRules = updates.exitRules.map(String).slice(0, 12);
+    if (Array.isArray(updates.indicators)) target.indicators = updates.indicators.map(String).slice(0, 12);
+    if (typeof updates.smcRequired === 'boolean') target.smcRequired = updates.smcRequired;
+    if (typeof updates.sessionFilter === 'string' && updates.sessionFilter.trim()) target.sessionFilter = updates.sessionFilter.trim().toUpperCase();
+    if (updates.riskPerTradePct !== undefined) target.riskPerTradePct = Math.min(5, Math.max(0.1, Number(updates.riskPerTradePct) || 1.0));
     if (typeof updates.version === 'string' && updates.version.trim()) target.version = updates.version.trim();
     if (typeof updates.description === 'string') target.description = updates.description.slice(0, 300);
     target.updatedAt = Date.now();
     this.db._scheduleSnapshotSave?.();
     return target;
+  }
+
+  duplicateStrategy(id) {
+    const source = this.getStrategies().find(s => s.id === id);
+    if (!source) throw new Error('Strategy not found');
+    const copy = this.createStrategy({
+      ...source,
+      id: undefined,
+      name: `${source.name} (Copy)`,
+      version: '1.0.0',
+      enabled: false
+    });
+    return copy;
   }
 
   deleteStrategy(id) {
@@ -16123,6 +16575,45 @@ export function AlertsLedgerView({ onNotice }) {
     if (json.data) setExplained(json.data);
   };
 
+  const handleDownloadBackup = async () => {
+    try {
+      const res = await fetch('/api/system/backup', { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backup export failed');
+      const blob = new Blob([JSON.stringify(json.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sid-algo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotice?.('System snapshot backup downloaded', 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleRestoreBackup = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch('/api/system/restore', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: parsed })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backup restore failed');
+      onNotice?.(`Backup restored (${json.data?.keys?.length || 0} sections)`, 'success');
+      loadAll();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
@@ -16134,8 +16625,13 @@ export function AlertsLedgerView({ onNotice }) {
             Manage real-time alert rules, verify cryptographic signal transitions, and monitor live feed provider latency.
           </span>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button onClick={handleVerifyChain} className="btn btn-primary">🔐 Verify SHA-256 Ledger</button>
+          <button onClick={handleDownloadBackup} className="btn">⬇ Export Backup JSON</button>
+          <label className="btn" style={{ cursor: 'pointer' }}>
+            ⬆ Restore Backup
+            <input type="file" accept=".json" onChange={handleRestoreBackup} style={{ display: 'none' }} />
+          </label>
           <button onClick={loadAll} className="btn">↻ Refresh</button>
         </div>
       </div>
@@ -16697,8 +17193,21 @@ export function UnauthorizedView({ intendedPath, onNavigate, onExplorePlatform }
 ## File: `frontend/src/components/Chart/Chart.jsx`
 ```jsx
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
+import { calculateEMA, calculateBollingerBands, calculateRSI, calculateKeltnerChannels } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
+
+const DRAWINGS_STORAGE_KEY = 'sid_algo_drawings_v1';
+
+function loadPersistedDrawings() {
+  try {
+    const raw = localStorage.getItem(DRAWINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
 
 export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [] }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
@@ -16710,19 +17219,27 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
   const [hoverState, setHoverState] = useState({ idx: null, pos: null });
   const [sizeRev, setSizeRev] = useState(0);
-  const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | LINE
-  const [drawMode, setDrawMode] = useState(false);
-  const [drawnLines, setDrawnLines] = useState({}); // { [symbol]: [price, ...] }
+  const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | BAR | LINE | AREA
+  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | TRENDLINE | FIB | RECT
+  const [pendingAnchor, setPendingAnchor] = useState(null);
+  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings); // { [symbol]: [{ type, p1, t1, p2, t2 }, ...] }
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
 
   const specPrecision = getSymbolSpec(symbol || '')?.pricePrecision ?? 2;
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAWINGS_STORAGE_KEY, JSON.stringify(drawnLines));
+    } catch {}
+  }, [drawnLines]);
+
   // Reset pan when symbol/timeframe changes
   useEffect(() => {
     setViewState({ count: 90, offset: 0 });
     setHoverState({ idx: null, pos: null });
+    setPendingAnchor(null);
   }, [symbol, timeframe]);
 
   // ResizeObserver for crisp High-DPI scaling across orientation & desktop resize
@@ -16777,15 +17294,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   // BUG-15 fix: Memoize expensive indicators separately from crosshair movement
   const showRsi = Boolean(overlays.rsi);
   const indicatorsMemo = useMemo(() => {
-    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], rsi: [] };
+    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], keltner: [], rsi: [] };
     const closes = candles.map((c) => c.close);
     return {
       ema20: overlays.ema ? calculateEMA(closes, 20) : [],
       ema50: overlays.ema ? calculateEMA(closes, Math.min(50, closes.length)) : [],
       bb: overlays.bollinger ? calculateBollingerBands(closes, 20, 2) : [],
+      keltner: overlays.keltner ? calculateKeltnerChannels(candles, 20, 10, 1.5) : [],
       rsi: showRsi ? calculateRSI(closes, 14) : []
     };
-  }, [candles, overlays.ema, overlays.bollinger, showRsi]);
+  }, [candles, overlays.ema, overlays.bollinger, overlays.keltner, showRsi]);
 
   // Guard stale analysis from another symbol/timeframe
   const scopedAnalysis = (analysis && analysis.symbol === symbol && analysis.timeframe === timeframe) ? analysis : null;
@@ -16890,23 +17408,85 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       return base;
     };
 
-    // Custom User Drawn Horizontal Levels
-    const symLines = drawnLines[symbol] || [];
-    for (const lvl of symLines) {
-      const y = priceToY(lvl);
-      if (y < 0 || y > chartHeight) continue;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartWidth, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const ly = reserveLeftY(y - 3);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 9px JetBrains Mono, monospace';
-      ctx.fillText(`USER ${lvl.toFixed(precision)}`, 6, ly);
+    // Custom User Drawings (H-Line, Trendline, Fibonacci Retracement, Zone Rectangle)
+    const timeToX = (ts) => {
+      if (!Number.isFinite(ts) || visibleCandles.length < 2) return chartWidth * 0.5;
+      const firstTs = visibleCandles[0].timestamp;
+      const lastTs = visibleCandles[visibleCandles.length - 1].timestamp;
+      if (lastTs <= firstTs) return chartWidth * 0.5;
+      const ratio = (ts - firstTs) / (lastTs - firstTs);
+      return ratio * (chartWidth - stepX) + stepX / 2;
+    };
+
+    const symDrawings = Array.isArray(drawnLines[symbol]) ? drawnLines[symbol] : [];
+    for (const item of symDrawings) {
+      const obj = typeof item === 'number' ? { type: 'HLINE', p1: item } : item;
+      if (!obj || !Number.isFinite(obj.p1)) continue;
+      if (obj.type === 'HLINE') {
+        const y = priceToY(obj.p1);
+        if (y < 0 || y > chartHeight) continue;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const ly = reserveLeftY(y - 3);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.fillText(`H ${obj.p1.toFixed(precision)}`, 6, ly);
+      } else if (obj.type === 'TRENDLINE' && Number.isFinite(obj.p2)) {
+        const x1 = timeToX(obj.t1);
+        const y1 = priceToY(obj.p1);
+        const x2 = timeToX(obj.t2);
+        const y2 = priceToY(obj.p2);
+        ctx.strokeStyle = '#d6b46a';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      } else if (obj.type === 'RECT' && Number.isFinite(obj.p2)) {
+        const x1 = timeToX(obj.t1);
+        const y1 = priceToY(obj.p1);
+        const x2 = timeToX(obj.t2);
+        const y2 = priceToY(obj.p2);
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(4, Math.abs(x2 - x1));
+        const rh = Math.max(4, Math.abs(y2 - y1));
+        ctx.fillStyle = 'rgba(32, 201, 166, 0.12)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = 'rgba(32, 201, 166, 0.7)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(rx, ry, rw, rh);
+      } else if (obj.type === 'FIB' && Number.isFinite(obj.p2)) {
+        const high = Math.max(obj.p1, obj.p2);
+        const low = Math.min(obj.p1, obj.p2);
+        const span = high - low;
+        if (span > 0) {
+          const levels = [0, 0.382, 0.5, 0.618, 1];
+          const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
+          const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 80));
+          ctx.font = '9px JetBrains Mono, monospace';
+          for (const ratio of levels) {
+            const lvlPrice = high - span * ratio;
+            const y = priceToY(lvlPrice);
+            if (y < 0 || y > chartHeight) continue;
+            ctx.strokeStyle = ratio === 0.618 ? '#d6b46a' : 'rgba(56, 189, 248, 0.55)';
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xLeft, y);
+            ctx.lineTo(xRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#d6b46a';
+            ctx.fillText(`${(ratio * 100).toFixed(1)}% (${lvlPrice.toFixed(precision)})`, xLeft + 4, Math.max(10, y - 2));
+          }
+        }
+      }
     }
 
     // Support & Resistance Lines
@@ -17109,9 +17689,9 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
     }
 
-    // Candlesticks or Continuous Line Mode
-    if (chartType === 'LINE') {
-      ctx.strokeStyle = '#06b6d4';
+    // Candlesticks, OHLC Bars, Area, or Continuous Line Mode
+    if (chartType === 'LINE' || chartType === 'AREA') {
+      ctx.strokeStyle = '#20C9A6';
       ctx.lineWidth = 2;
       ctx.beginPath();
       visibleCandles.forEach((c, i) => {
@@ -17121,6 +17701,38 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
+      if (chartType === 'AREA' && visibleCandles.length > 1) {
+        const lastX = (visibleCandles.length - 1) * stepX + stepX / 2;
+        const firstX = stepX / 2;
+        ctx.lineTo(lastX, chartHeight);
+        ctx.lineTo(firstX, chartHeight);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, 0, 0, chartHeight);
+        grad.addColorStop(0, 'rgba(32, 201, 166, 0.28)');
+        grad.addColorStop(1, 'rgba(32, 201, 166, 0.01)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+    } else if (chartType === 'BAR') {
+      const tickArm = Math.max(2, candleWidth * 0.45);
+      visibleCandles.forEach((c, i) => {
+        const x = i * stepX + stepX / 2;
+        const isUp = c.close >= c.open;
+        ctx.strokeStyle = isUp ? bullColor : bearColor;
+        ctx.lineWidth = 1.5;
+        const yH = priceToY(c.high);
+        const yL = priceToY(c.low);
+        const yO = priceToY(c.open);
+        const yC = priceToY(c.close);
+        ctx.beginPath();
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
+        ctx.moveTo(x - tickArm, yO);
+        ctx.lineTo(x, yO);
+        ctx.moveTo(x, yC);
+        ctx.lineTo(x + tickArm, yC);
+        ctx.stroke();
+      });
     } else {
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
@@ -17175,6 +17787,27 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         let started = false;
         for (let i = 0; i < visibleCandles.length; i++) {
           const val = indicatorsMemo.bb[startIndex + i]?.[bandKey];
+          if (val !== null && val !== undefined) {
+            const x = i * stepX + stepX / 2;
+            const y = priceToY(val);
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+    }
+
+    if (overlays.keltner) {
+      ctx.strokeStyle = 'rgba(214, 180, 106, 0.72)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([2, 3]);
+      ['upper', 'lower'].forEach((bandKey) => {
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const val = indicatorsMemo.keltner[startIndex + i]?.[bandKey];
           if (val !== null && val !== undefined) {
             const x = i * stepX + stepX / 2;
             const y = priceToY(val);
@@ -17411,25 +18044,50 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           >
             <option value="CANDLES">Candles</option>
             <option value="HEIKIN_ASHI">Heikin Ashi</option>
+            <option value="BAR">OHLC Bars</option>
             <option value="LINE">Line</option>
+            <option value="AREA">Area</option>
           </select>
-          <button
-            className="btn"
-            style={{ padding: '2px 7px', fontSize: '10px', borderColor: drawMode ? 'var(--accent-cyan)' : undefined, color: drawMode ? 'var(--accent-cyan)' : undefined }}
-            onClick={() => setDrawMode(!drawMode)}
-            title="Click on chart to place horizontal level"
+          <select
+            aria-label="Drawing tool"
+            value={drawTool}
+            onChange={(e) => { setDrawTool(e.target.value); setPendingAnchor(null); }}
+            style={{ padding: '2px 6px', fontSize: '10px', background: drawTool !== 'NONE' ? 'rgba(32,201,166,0.16)' : 'var(--bg-card)', color: drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--text-main)', border: `1px solid ${drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '4px' }}
+            title="Click on chart to place H-Line, Trendline, Fibonacci or Rectangle (persisted per symbol)"
           >
-            {drawMode ? '✓ Drawing H-Line' : '+ H-Line'}
-          </button>
+            <option value="NONE">✎ Draw Tool</option>
+            <option value="HLINE">+ H-Line</option>
+            <option value="TRENDLINE">+ Trendline (2 clicks)</option>
+            <option value="FIB">+ Fibonacci (2 clicks)</option>
+            <option value="RECT">+ Zone Box (2 clicks)</option>
+          </select>
+          {pendingAnchor && (
+            <span style={{ fontSize: '9px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point...</span>
+          )}
           {(drawnLines[symbol]?.length || 0) > 0 && (
             <button
               className="btn"
               style={{ padding: '2px 6px', fontSize: '10px', color: '#f87171' }}
-              onClick={() => setDrawnLines(prev => ({ ...prev, [symbol]: [] }))}
+              onClick={() => { setDrawnLines(prev => ({ ...prev, [symbol]: [] })); setPendingAnchor(null); }}
             >
-              Clear Lines
+              Clear Drawings
             </button>
           )}
+          <button
+            className="btn"
+            style={{ padding: '2px 6px', fontSize: '10px' }}
+            onClick={() => {
+              const canvas = baseCanvasRef.current;
+              if (!canvas) return;
+              const a = document.createElement('a');
+              a.download = `${symbol}_${timeframe}_chart.png`;
+              a.href = canvas.toDataURL('image/png');
+              a.click();
+            }}
+            title="Export chart snapshot as PNG"
+          >
+            PNG
+          </button>
           {safeOffset > 0 && (
             <button
               className="btn"
@@ -17467,15 +18125,36 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         <canvas
           ref={overlayCanvasRef}
           onMouseDown={(e) => {
-            if (drawMode && geometry && overlayCanvasRef.current) {
+            if (drawTool !== 'NONE' && geometry && overlayCanvasRef.current && visibleCandles.length > 0) {
               const rect = overlayCanvasRef.current.getBoundingClientRect();
+              const x = e.clientX - rect.left;
               const y = e.clientY - rect.top;
+              const chartW = rect.width - 76;
               const rsiH = showRsi ? Math.min(110, Math.floor(rect.height * 0.22)) : 0;
               const chartH = Math.max(120, rect.height - 26 - rsiH - (showRsi ? 12 : 0));
-              if (y >= 0 && y <= chartH) {
+              if (y >= 0 && y <= chartH && x >= 0 && x <= chartW) {
                 const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
-                setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), priceAtClick] }));
-                setDrawMode(false);
+                const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)));
+                const tsAtClick = visibleCandles[barIdx]?.timestamp || Date.now();
+                if (drawTool === 'HLINE') {
+                  setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), { type: 'HLINE', p1: priceAtClick, t1: tsAtClick }] }));
+                  setDrawTool('NONE');
+                  setPendingAnchor(null);
+                  return;
+                }
+                if (!pendingAnchor) {
+                  setPendingAnchor({ price: priceAtClick, timestamp: tsAtClick });
+                  return;
+                }
+                setDrawnLines(prev => ({
+                  ...prev,
+                  [symbol]: [
+                    ...(prev[symbol] || []),
+                    { type: drawTool, p1: pendingAnchor.price, t1: pendingAnchor.timestamp, p2: priceAtClick, t2: tsAtClick }
+                  ]
+                }));
+                setPendingAnchor(null);
+                setDrawTool('NONE');
                 return;
               }
             }
@@ -19512,6 +20191,7 @@ export function PaperDesk({
   const [symbol, setSymbol] = useState(selectedSymbol || 'BTCUSDT');
   const [side, setSide] = useState(plan?.side || 'BUY');
   const [orderType, setOrderType] = useState('MARKET');
+  const [stopPrice, setStopPrice] = useState('');
   const [timeInForce, setTimeInForce] = useState('GTC');
   const [entryPrice, setEntryPrice] = useState(initEntry);
   const [stopLoss, setStopLoss] = useState(plan?.stopLoss || (initEntry > 0 ? Number((initEntry - initAtr * 1.5).toFixed(specPrec)) : 0));
@@ -19535,18 +20215,31 @@ export function PaperDesk({
   const [exposure, setExposure] = useState(null);
   const [execQuality, setExecQuality] = useState(null);
   const [eqCurve, setEqCurve] = useState([]);
+  const [shadowTrades, setShadowTrades] = useState([]);
+  const [corrMatrix, setCorrMatrix] = useState(null);
+  const [editingStrat, setEditingStrat] = useState(null);
   const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
 
   const loadConfig = async () => {
     try {
-      const [rcRes, stRes, spRes, exRes, eqRes, crRes] = await Promise.all([
+      const [rcRes, stRes, spRes, exRes, eqRes, crRes, shRes, corRes] = await Promise.all([
         fetch('/api/risk/config', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies/performance', { credentials: 'include' }).catch(() => null),
         fetch('/api/portfolio/exposure', { credentials: 'include' }).catch(() => null),
         fetch('/api/analytics/execution-quality', { credentials: 'include' }).catch(() => null),
-        fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null)
+        fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null),
+        fetch('/api/shadow/trades', { credentials: 'include' }).catch(() => null),
+        fetch('/api/analytics/correlation', { credentials: 'include' }).catch(() => null)
       ]);
+      if (shRes?.ok) {
+        const j = await shRes.json();
+        if (Array.isArray(j.data)) setShadowTrades(j.data);
+      }
+      if (corRes?.ok) {
+        const j = await corRes.json();
+        if (j.data) setCorrMatrix(j.data);
+      }
       if (rcRes?.ok) {
         const j = await rcRes.json();
         if (j.data) {
@@ -19678,6 +20371,7 @@ export function PaperDesk({
           orderType,
           timeInForce,
           limitPrice: orderType === 'MARKET' ? undefined : sizedResult.entry,
+          stopPrice: orderType === 'STOP_LIMIT' && Number(stopPrice) > 0 ? Number(stopPrice) : undefined,
           qty: sizedResult.qty,
           stopLoss: sizedResult.stopLoss,
           takeProfit: sizedResult.takeProfit,
@@ -19929,6 +20623,46 @@ export function PaperDesk({
       setNewStrat({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
       onNotice?.('Strategy saved to Strategy Registry', 'success');
       loadConfig();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      onNotice?.(json.error?.message || 'Strategy validation failed', 'error');
+    }
+  };
+
+  const handleDuplicateStrategy = async (id) => {
+    const res = await fetch(`/api/strategies/${encodeURIComponent(id)}/duplicate`, { method: 'POST', credentials: 'include' });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      return;
+    }
+    if (res.ok) {
+      onNotice?.('Strategy duplicated', 'success');
+      loadConfig();
+    }
+  };
+
+  const handleSaveEditedStrategy = async (e) => {
+    e.preventDefault();
+    if (!editingStrat?.id) return;
+    const res = await fetch(`/api/strategies/${encodeURIComponent(editingStrat.id)}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: editingStrat.name,
+        minConfluence: Number(editingStrat.minConfluence),
+        minRRR: Number(editingStrat.minRRR),
+        stopRule: editingStrat.stopRule,
+        riskPerTradePct: Number(editingStrat.riskPerTradePct || 1.0),
+        sessionFilter: editingStrat.sessionFilter || 'ALL_SESSIONS',
+        smcRequired: Boolean(editingStrat.smcRequired),
+        description: editingStrat.description
+      })
+    });
+    if (res.ok) {
+      setEditingStrat(null);
+      onNotice?.('Strategy parameters updated', 'success');
+      loadConfig();
     }
   };
 
@@ -20079,16 +20813,26 @@ export function PaperDesk({
           </h3>
           {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
-              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) to unlock execution.</span>
+              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) or SHADOW mode.</span>
               {onSetOperatingMode && (
-                <button
-                  type="button"
-                  onClick={() => onSetOperatingMode('MANUAL')}
-                  className="btn"
-                  style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
-                >
-                  Switch to MANUAL (PAPER)
-                </button>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => onSetOperatingMode('MANUAL')}
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
+                  >
+                    Switch to MANUAL (PAPER)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetOperatingMode('SHADOW')}
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: '11px', borderColor: '#20C9A6', color: '#20C9A6' }}
+                  >
+                    Shadow Mode
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -20110,8 +20854,15 @@ export function PaperDesk({
                 <option value="MARKET">MARKET</option>
                 <option value="LIMIT">LIMIT</option>
                 <option value="STOP_MARKET">STOP MARKET</option>
+                <option value="STOP_LIMIT">STOP LIMIT</option>
               </select>
             </div>
+            {orderType === 'STOP_LIMIT' && (
+              <div>
+                <label htmlFor="po-stop-px" style={{ fontSize: '10px', color: 'var(--accent-gold)' }}>STOP TRIGGER PRICE</label>
+                <input id="po-stop-px" type="number" step="any" placeholder={String(entryPrice)} value={stopPrice} onChange={e => setStopPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--accent-gold)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              </div>
+            )}
             <div>
               <label htmlFor="po-tif" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TIME IN FORCE</label>
               <select id="po-tif" value={timeInForce} onChange={e => setTimeInForce(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
@@ -20426,9 +21177,15 @@ export function PaperDesk({
               <div>
                 <div style={{ fontSize: '12px', fontWeight: 700 }}>{st.name} <span style={{ fontSize: '10px', color: 'var(--accent-cyan)' }}>v{st.version}</span></div>
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)', margin: '3px 0' }}>{st.description}</div>
-                <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}</div>
+                <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
+                  Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}
+                  {st.smcRequired ? ' • SMC Guard' : ''}
+                  {st.sessionFilter ? ` • ${st.sessionFilter}` : ''}
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button onClick={() => setEditingStrat({ ...st })} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Edit</button>
+                <button onClick={() => handleDuplicateStrategy(st.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Clone</button>
                 <button onClick={() => handleToggleStrategy(st)} className="btn" style={{ padding: '3px 8px', fontSize: '10px', color: st.enabled ? '#34d399' : '#94a3b8' }}>
                   {st.enabled ? 'ENABLED' : 'DISABLED'}
                 </button>
@@ -20438,6 +21195,107 @@ export function PaperDesk({
               </div>
             </div>
           ))}
+        </div>
+        {editingStrat && (
+          <form onSubmit={handleSaveEditedStrategy} style={{ marginTop: '8px', padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', border: '1px solid var(--accent-cyan)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', fontSize: '11px' }}>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>NAME</label>
+              <input value={editingStrat.name} onChange={e => setEditingStrat({ ...editingStrat, name: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN SCORE</label>
+              <input type="number" min="40" max="100" value={editingStrat.minConfluence} onChange={e => setEditingStrat({ ...editingStrat, minConfluence: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN R:R</label>
+              <input type="number" step="0.1" min="1" max="10" value={editingStrat.minRRR} onChange={e => setEditingStrat({ ...editingStrat, minRRR: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SESSION FILTER</label>
+              <select value={editingStrat.sessionFilter || 'ALL_SESSIONS'} onChange={e => setEditingStrat({ ...editingStrat, sessionFilter: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL_SESSIONS">ALL SESSIONS</option>
+                <option value="LONDON_NY">LONDON + NY</option>
+                <option value="NY_ONLY">NY KILLZONE</option>
+              </select>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <input type="checkbox" checked={Boolean(editingStrat.smcRequired)} onChange={e => setEditingStrat({ ...editingStrat, smcRequired: e.target.checked })} />
+              Require SMC Confluence
+            </label>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button type="submit" className="btn btn-primary" style={{ padding: '5px 10px', fontSize: '11px' }}>Save Rules</button>
+              <button type="button" onClick={() => setEditingStrat(null)} className="btn" style={{ padding: '5px 8px', fontSize: '11px' }}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Portfolio Correlation Matrix + Shadow Mode Execution Ledger */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+            Portfolio Return Correlation Matrix ({corrMatrix?.timeframe || '1H'})
+          </h3>
+          {corrMatrix?.matrix?.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Asset</th>
+                    {corrMatrix.symbols.map(s => <th key={s}>{s}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {corrMatrix.matrix.map(row => (
+                    <tr key={row.symbol}>
+                      <td><strong>{row.symbol}</strong></td>
+                      {row.correlations.map(cell => (
+                        <td key={cell.symbol} className="mono" style={{ color: cell.value == null ? 'var(--text-muted)' : cell.value > 0.65 ? '#F06464' : cell.value < -0.35 ? '#20C997' : 'var(--text-main)' }}>
+                          {cell.value == null ? '--' : cell.value.toFixed(2)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Loading live multi-asset Pearson correlation matrix...</div>
+          )}
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+              Shadow Execution Ledger ({shadowTrades.length})
+            </h3>
+            {onSetOperatingMode && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 8px', fontSize: '10px', borderColor: executionState?.operatingMode === 'SHADOW' ? '#20C9A6' : undefined }}
+                onClick={() => onSetOperatingMode(executionState?.operatingMode === 'SHADOW' ? 'MANUAL' : 'SHADOW')}
+              >
+                {executionState?.operatingMode === 'SHADOW' ? 'Exit Shadow Mode' : 'Activate Shadow Mode'}
+              </button>
+            )}
+          </div>
+          {shadowTrades.length === 0 ? (
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Shadow Mode evaluates closed-bar strategy signals in real time without modifying paper cash or equity.
+            </div>
+          ) : (
+            <div style={{ maxHeight: '180px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
+              {shadowTrades.slice(0, 12).map(st => (
+                <div key={st.id} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between' }}>
+                  <span><strong>{st.symbol}</strong> {st.side} @ {st.entryPrice} (Score {st.score})</span>
+                  <span className="mono" style={{ color: st.status === 'SHADOW_WIN' ? '#20C997' : st.status === 'SHADOW_LOSS' ? '#F06464' : '#D6B46A' }}>
+                    {st.status} {st.pnlR ? `(${st.pnlR}R)` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -20721,6 +21579,9 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [simStopMult, setSimStopMult] = useState(1.5);
   const [simTpMult, setSimTpMult] = useState(3.0);
   const [simResult, setSimResult] = useState(null);
+  const [compareResults, setCompareResults] = useState(null);
+  const [sensitivityGrid, setSensitivityGrid] = useState(null);
+  const [quantLoading, setQuantLoading] = useState(false);
 
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
@@ -20988,6 +21849,54 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     }
   };
 
+  const handleRunCompare = async () => {
+    setQuantLoading(true);
+    try {
+      const res = await fetch('/api/research/compare-strategies', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Strategy comparison failed');
+      setCompareResults(json.data);
+      onNotice?.(`Compared ${json.data.comparisons?.length || 0} variants on real ${symbol} bars`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setQuantLoading(false);
+    }
+  };
+
+  const handleRunSensitivity = async () => {
+    setQuantLoading(true);
+    try {
+      const res = await fetch('/api/research/sensitivity', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Sensitivity sweep failed');
+      setSensitivityGrid(json.data);
+      onNotice?.(`Sensitivity grid completed (${json.data.grid?.length || 0} combinations)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setQuantLoading(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
@@ -21005,6 +21914,12 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           </button>
           <button onClick={handleRunWalkForward} disabled={btLoading} className="btn">
             🔀 Walk-Forward 70/30 OOS ({symbol})
+          </button>
+          <button onClick={handleRunCompare} disabled={quantLoading} className="btn">
+            ⚖ Compare Variants
+          </button>
+          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn">
+            ⊞ Sensitivity Grid
           </button>
         </div>
       </div>
@@ -21112,12 +22027,33 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             Historical BacktestEngine Result ({symbol})
           </h3>
           {btResult ? (
-            <div className="responsive-4col" style={{ fontSize: '12px' }}>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Trades: <strong>{btResult.trades.length}</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Win Rate: <strong>{btResult.metrics?.winRate ?? 0}%</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Final $: <strong>${btResult.finalBalance?.toLocaleString()}</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>PF: <strong>{btResult.metrics?.profitFactor ?? 0}</strong></div>
-            </div>
+            <>
+              <div className="responsive-4col" style={{ fontSize: '12px' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Trades: <strong>{btResult.trades.length}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Win Rate: <strong>{btResult.metrics?.winRate ?? 0}%</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Final $: <strong>${btResult.finalBalance?.toLocaleString()}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>PF: <strong>{btResult.metrics?.profitFactor ?? 0}</strong></div>
+              </div>
+              {Array.isArray(btResult.equityCurve) && btResult.equityCurve.length > 1 && (() => {
+                const pts = btResult.equityCurve;
+                const minB = Math.min(...pts.map(p => p.balance));
+                const maxB = Math.max(...pts.map(p => p.balance));
+                const span = maxB - minB || 1;
+                const d = pts.map((p, idx) => {
+                  const x = (idx / (pts.length - 1)) * 300;
+                  const y = 44 - ((p.balance - minB) / span) * 38;
+                  return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                }).join(' ');
+                return (
+                  <div style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '3px' }}>Backtest Equity Curve ({pts.length} points)</div>
+                    <svg viewBox="0 0 300 48" style={{ width: '100%', height: '48px', display: 'block' }}>
+                      <path d={d} fill="none" stroke={btResult.finalBalance >= btResult.initialCapital ? '#20C997' : '#F06464'} strokeWidth="1.8" />
+                    </svg>
+                  </div>
+                );
+              })()}
+            </>
           ) : (
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Click "Run Real EMA Backtest" above to evaluate real historical bars with spread, slippage &amp; commission.</div>
           )}
@@ -21224,6 +22160,65 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           )}
         </div>
       </div>
+
+      {/* STRATEGY COMPARISON & PARAMETER SENSITIVITY MATRIX */}
+      {(compareResults || sensitivityGrid) && (
+        <div className="responsive-2col">
+          {compareResults && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+                Strategy Variant Comparison ({compareResults.symbol} · {compareResults.candleCount} bars)
+              </h3>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Variant</th><th>Trades</th><th>Win %</th><th>PF</th><th>Max DD</th><th>Final $</th></tr>
+                  </thead>
+                  <tbody>
+                    {compareResults.comparisons.map((row) => (
+                      <tr key={row.name}>
+                        <td><strong>{row.name}</strong></td>
+                        <td className="mono">{row.metrics?.totalTrades ?? 0}</td>
+                        <td className="mono">{row.metrics?.winRate ?? 0}%</td>
+                        <td className="mono">{row.metrics?.profitFactor ?? 0}</td>
+                        <td className="mono">{row.metrics?.maxDrawdownPct ?? 0}%</td>
+                        <td className="mono" style={{ color: row.finalBalance >= 25000 ? '#20C997' : '#F06464' }}>${row.finalBalance?.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {sensitivityGrid && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+                EMA Parameter Sensitivity Matrix ({sensitivityGrid.symbol})
+              </h3>
+              <div style={{ overflowX: 'auto', maxHeight: '240px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Fast / Slow</th><th>Trades</th><th>Win %</th><th>PF</th><th>Sharpe</th><th>Net P&amp;L</th></tr>
+                  </thead>
+                  <tbody>
+                    {sensitivityGrid.grid.map((cell) => (
+                      <tr key={`${cell.fastPeriod}-${cell.slowPeriod}`}>
+                        <td className="mono"><strong>EMA {cell.fastPeriod}/{cell.slowPeriod}</strong></td>
+                        <td className="mono">{cell.trades}</td>
+                        <td className="mono">{cell.winRate}%</td>
+                        <td className="mono">{cell.profitFactor}</td>
+                        <td className="mono">{cell.sharpeRatio}</td>
+                        <td className="mono" style={{ color: cell.netPnl >= 0 ? '#20C997' : '#F06464' }}>${cell.netPnl}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -21551,6 +22546,39 @@ export function SettingsView({
               Show Volume Bars
             </label>
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Display Currency</span>
+              <select aria-label="Display Currency" value={userPrefs.currency || 'USD'} onChange={(e) => onUpdatePrefs({ currency: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="USD">USD ($)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="INR">INR (₹)</option>
+                <option value="GBP">GBP (£)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Timezone</span>
+              <select aria-label="Display Timezone" value={userPrefs.timezone || 'UTC'} onChange={(e) => onUpdatePrefs({ timezone: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">New York (ET)</option>
+                <option value="Europe/London">London (UK)</option>
+                <option value="Asia/Kolkata">Mumbai (IST)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Language</span>
+              <select aria-label="Interface Language" value={userPrefs.language || 'en'} onChange={(e) => onUpdatePrefs({ language: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="en">English (Global)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Number Format</span>
+              <select aria-label="Number Format" value={userPrefs.numberFormat || 'en-US'} onChange={(e) => onUpdatePrefs({ numberFormat: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="en-US">1,234.56 (International)</option>
+                <option value="en-IN">1,23,456.78 (Indian)</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         {/* Analysis Profile & Execution Safety */}
@@ -21633,6 +22661,7 @@ export function SettingsView({
                 >
                   <option value="ANALYSIS_ONLY">ANALYSIS ONLY (No Orders)</option>
                   <option value="MANUAL">MANUAL PAPER DESK</option>
+                  <option value="SHADOW">SHADOW MODE (Zero Balance Impact)</option>
                   <option value="AUTOMATED">AUTOMATED PAPER ALGO</option>
                 </select>
               </div>
@@ -22296,17 +23325,19 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
 ## File: `frontend/src/components/Workspace/TradingWorkspace.jsx`
 ```jsx
 import React, { useState, useRef, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
 
-const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
+const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
 const MARKET_CATEGORIES = [
   { id: 'ALL', label: 'All Markets', match: () => true },
   { id: 'CRYPTO', label: 'Crypto', match: (w) => w.assetClass === 'CRYPTO' },
   { id: 'FOREX', label: 'Forex', match: (w) => w.assetClass === 'FOREX' },
-  { id: 'COMMODITIES', label: 'Commodities', match: (w) => w.assetClass === 'COMMODITY_METALS' },
-  { id: 'INDICES', label: 'Indices & Equities', match: (w) => w.assetClass === 'EQUITY' || w.assetClass === 'ETF' }
+  { id: 'COMMODITIES', label: 'Commodities', match: (w) => w.assetClass === 'COMMODITY_METALS' || w.assetClass === 'COMMODITY_ENERGY' },
+  { id: 'INDICES', label: 'Indices', match: (w) => w.assetClass === 'INDEX' },
+  { id: 'EQUITIES', label: 'Equities & ETFs', match: (w) => w.assetClass === 'EQUITY' || w.assetClass === 'ETF' }
 ];
 
 export function TradingWorkspace({
@@ -22614,6 +23645,36 @@ export function TradingWorkspace({
             </div>
           </details>
         )}
+
+        {(() => {
+          const spec = getSymbolSpec(selectedSymbol);
+          if (!spec) return null;
+          return (
+            <details style={{ marginTop: '6px' }}>
+              <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '5px 0' }}>
+                Instrument Contract Specs ({spec.assetClass})
+              </summary>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>TICK / PIP</span>
+                  {spec.tickSize} / {spec.pipSize}
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>CONTRACT / STEP</span>
+                  {spec.contractSize} / {spec.lotStep}
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>MARGIN / LEV</span>
+                  {(spec.marginRate * 100).toFixed(1)}% ({spec.defaultLeverage}x)
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>CLOSE / VOL</span>
+                  {spec.dailyCloseHourUTC}:00Z ({spec.volumeType})
+                </div>
+              </div>
+            </details>
+          );
+        })()}
       </div>
 
       {!isBeginner && microstructure?.available && (
@@ -22764,6 +23825,7 @@ export function TradingWorkspace({
                 { key: 'ema', label: 'EMA (20/50)' },
                 { key: 'sr', label: 'Support / Resistance' },
                 { key: 'bollinger', label: 'Bollinger Bands' },
+                { key: 'keltner', label: 'Keltner Channels' },
                 { key: 'rsi', label: 'RSI Pane' },
                 { key: 'smc', label: 'SMC / OrderBlocks' },
                 { key: 'orb', label: 'Opening Range (ORB)' },
@@ -24834,6 +25896,7 @@ export class BacktestEngine {
     spreadPips = 1.0,
     commissionPerLot = 5.0,
     slippagePips = 0.5,
+    fundingRateBpsPerDay = 0,
     quoteToUsdRate = null
   }) {
     this.symbol = symbol;
@@ -24846,8 +25909,10 @@ export class BacktestEngine {
     this.spread = spreadPips * this.spec.pipSize;
     this.commissionPerLot = commissionPerLot;
     this.slippage = slippagePips * this.spec.pipSize;
+    this.fundingRateBpsPerDay = Math.max(0, Number(fundingRateBpsPerDay) || 0);
 
     this.trades = [];
+    this.equityCurve = [];
     this.ambiguousTradesCount = 0;
   }
 
@@ -24855,6 +25920,9 @@ export class BacktestEngine {
     let openPosition = null;
     let pendingOrder = null;
     let balance = this.initialCapital;
+    this.equityCurve = this.candles.length > 20
+      ? [{ time: this.candles[20].timestamp, balance: Number(balance.toFixed(2)) }]
+      : [];
 
     for (let i = 20; i < this.candles.length; i++) {
       const currentBar = this.candles[i];
@@ -24910,10 +25978,16 @@ export class BacktestEngine {
             ? Math.max(0.5, Number((openPosition.lots * 0.005).toFixed(2)))
             : Number((openPosition.lots * this.commissionPerLot).toFixed(2));
 
-          const netPnl = Number((grossPnl - commissionCost).toFixed(2));
+          const holdingDays = Math.max(0, (currentBar.timestamp - openPosition.entryTime) / 86400000);
+          const positionNotionalUsd = openPosition.entryPrice * openPosition.lots * this.spec.contractSize * quoteToUsd;
+          const fundingCost = Number((positionNotionalUsd * (this.fundingRateBpsPerDay / 10000) * holdingDays).toFixed(2));
+
+          const netPnl = Number((grossPnl - commissionCost - fundingCost).toFixed(2));
           const rMultiple = stopDist > 0 ? Number((profitDist / stopDist).toFixed(2)) : 0;
 
           balance += netPnl;
+          const roundedBal = Number(balance.toFixed(2));
+          this.equityCurve.push({ time: currentBar.timestamp, balance: roundedBal });
 
           this.trades.push({
             id: `bt_${this.trades.length + 1}`,
@@ -24930,7 +26004,8 @@ export class BacktestEngine {
             pnl: netPnl,
             rMultiple,
             commission: commissionCost,
-            balanceAfter: Number(balance.toFixed(2))
+            fundingCost,
+            balanceAfter: roundedBal
           });
 
           openPosition = null;
@@ -24959,6 +26034,7 @@ export class BacktestEngine {
       finalBalance: Number(balance.toFixed(2)),
       ambiguousTradesCount: this.ambiguousTradesCount,
       trades: this.trades,
+      equityCurve: this.equityCurve,
       metrics
     };
   }
@@ -31935,6 +33011,29 @@ test('BacktestEngine & ReplayEngine enforce cross-JPY quoteToUsdRate conversion 
   assert.equal(rpConverted.closedTrades.length, 1);
   assert.ok(rpConverted.closedTrades[0].pnl > 0 && rpConverted.closedTrades[0].pnl < 100);
 });
+
+test('BacktestEngine returns equityCurve and applies fundingRateBpsPerDay across multi-day holds', () => {
+  const dayBars = Array.from({ length: 30 }, (_, i) => ({
+    timestamp: Date.UTC(2026, 2, 1) + i * 86400000,
+    closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 86400000,
+    open: 50000 + i * 250,
+    high: 50300 + i * 250,
+    low: 49900 + i * 250,
+    close: 50200 + i * 250,
+    volume: 500
+  }));
+
+  const btNoFunding = new BacktestEngine({ symbol: 'BTCUSDT', timeframe: '1D', candles: dayBars, initialCapital: 25000, fundingRateBpsPerDay: 0 });
+  const resNoFund = btNoFunding.run((view) => view.length === 22 ? { signal: 'BUY', stopLoss: 48000, takeProfit: 56500, lots: 0.1 } : null);
+
+  const btWithFunding = new BacktestEngine({ symbol: 'BTCUSDT', timeframe: '1D', candles: dayBars, initialCapital: 25000, fundingRateBpsPerDay: 10 });
+  const resWithFund = btWithFunding.run((view) => view.length === 22 ? { signal: 'BUY', stopLoss: 48000, takeProfit: 56500, lots: 0.1 } : null);
+
+  assert.ok(Array.isArray(resWithFund.equityCurve) && resWithFund.equityCurve.length >= 2);
+  assert.equal(resWithFund.trades.length, 1);
+  assert.ok(resWithFund.trades[0].fundingCost > 0);
+  assert.ok(resWithFund.finalBalance < resNoFund.finalBalance);
+});
 ```
 
 ## File: `packages/engine/test/smc.test.js`
@@ -32222,6 +33321,7 @@ export function assertNoBannedWording(text, context = "") {
 
 export const TIMEFRAMES = {
   M1: '1m',
+  M3: '3m',
   M5: '5m',
   M15: '15m',
   M30: '30m',
@@ -32233,6 +33333,7 @@ export const TIMEFRAMES = {
 
 export const TIMEFRAME_MS = {
   '1m': 60 * 1000,
+  '3m': 3 * 60 * 1000,
   '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
   '30m': 30 * 60 * 1000,
@@ -32949,6 +34050,69 @@ export const SYMBOL_SPECS = {
     marginRate: 1.0,
     volumeType: 'TICK',
     dailyCloseHourUTC: 10,
+    weekendGaps: true
+  },
+  'BRENT': {
+    symbol: 'BRENT',
+    name: 'Brent Crude Oil',
+    assetClass: 'COMMODITY_ENERGY',
+    quoteCurrency: 'USD',
+    baseCurrency: 'BRENT',
+    contractSize: 100,
+    tickSize: 0.01,
+    tickValuePerLot: 1.0,
+    pipSize: 0.01,
+    pipValuePerLot: 1.0,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 100.0,
+    pricePrecision: 2,
+    defaultLeverage: 20,
+    marginRate: 0.05,
+    volumeType: 'TICK',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'SPX500': {
+    symbol: 'SPX500',
+    name: 'S&P 500 Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'USD',
+    baseCurrency: 'SPX',
+    contractSize: 1,
+    tickSize: 0.25,
+    tickValuePerLot: 0.25,
+    pipSize: 1.0,
+    pipValuePerLot: 1.0,
+    minLot: 0.1,
+    lotStep: 0.1,
+    maxLot: 500,
+    pricePrecision: 2,
+    defaultLeverage: 20,
+    marginRate: 0.05,
+    volumeType: 'REAL',
+    dailyCloseHourUTC: 21,
+    weekendGaps: true
+  },
+  'NAS100': {
+    symbol: 'NAS100',
+    name: 'Nasdaq 100 Index',
+    assetClass: 'INDEX',
+    quoteCurrency: 'USD',
+    baseCurrency: 'NDX',
+    contractSize: 1,
+    tickSize: 0.25,
+    tickValuePerLot: 0.25,
+    pipSize: 1.0,
+    pipValuePerLot: 1.0,
+    minLot: 0.1,
+    lotStep: 0.1,
+    maxLot: 500,
+    pricePrecision: 2,
+    defaultLeverage: 20,
+    marginRate: 0.05,
+    volumeType: 'REAL',
+    dailyCloseHourUTC: 21,
     weekendGaps: true
   }
 };
@@ -53430,6 +54594,153 @@ test('Regression REG-28..30: User Registration/Login/Verification/Reset, Onboard
       body: JSON.stringify({ email: 'trader@sidalgo.test', password: 'NewStrongPassword999!' })
     });
     assert.equal(loginRes.status, 200);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation & Operator Backup/Restore', async () => {
+  const { getSymbolSpec, TIMEFRAME_MS } = await import('@trading-platform/shared');
+  const { StrategyService } = await import('../../backend/src/services/StrategyService.js');
+  const { AutoTraderService } = await import('../../backend/src/services/AutoTraderService.js');
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+
+  // REG-31: BRENT, SPX500, NAS100 & 3m timeframe
+  assert.equal(TIMEFRAME_MS['3m'], 180000);
+  assert.equal(getSymbolSpec('BRENT').assetClass, 'COMMODITY_ENERGY');
+  assert.equal(getSymbolSpec('SPX500').assetClass, 'INDEX');
+  assert.equal(getSymbolSpec('NAS100').assetClass, 'INDEX');
+
+  // REG-32: Strategy validation & duplication
+  const stratSvc = new StrategyService(db);
+  const badCheck = stratSvc.validateStrategy({ name: 'X', assets: [], timeframes: [], minConfluence: 10, minRRR: 0.2, riskPerTradePct: 12 });
+  assert.equal(badCheck.valid, false);
+  assert.ok(badCheck.errors.length >= 4);
+  const firstId = stratSvc.getStrategies()[0].id;
+  const dup = stratSvc.duplicateStrategy(firstId);
+  assert.ok(dup.name.endsWith('(Copy)'));
+  assert.equal(dup.enabled, false);
+  stratSvc.deleteStrategy(dup.id);
+
+  // REG-33: SHADOW operating mode logs hypothetical trade without touching paper cash, and STOP_LIMIT protects fill price
+  const { dataHealthTracker } = await import('../../backend/src/ingest/DataHealthTracker.js');
+  const execCtrl = new ExecutionController({ db });
+  execCtrl.setOperatingMode('SHADOW');
+  db.shadowTrades = [];
+  const rf = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  rf.updateConfig({ kill_switch_active: false });
+  const cashBefore = db.paperAccount.cash;
+  const pb = new PaperBrokerService({ db, riskFirewall: rf, journalService: new JournalService(db), executionController: execCtrl });
+  const at = new AutoTraderService({ db, paperBroker: pb, riskFirewall: rf, executionController: execCtrl, strategyService: stratSvc });
+  const now = Date.now();
+  dataHealthTracker.recordTick('BTCUSDT', 95000, now, 'WS');
+  db.saveTick({ symbol: 'BTCUSDT', price: 95000, bid: 94995, ask: 95005, timestamp: now, dataMode: 'LIVE', isSynthetic: false });
+  at.onClosedAnalysis({
+    symbol: 'BTCUSDT',
+    timeframe: '5m',
+    dataHealth: 95,
+    dataMode: 'LIVE',
+    structure: { trend: 'UPTREND' },
+    signal: {
+      direction: 'buy',
+      state: 'CONFIRMED',
+      score: 84,
+      confidence: 80,
+      eventHash: `shd_${now}`,
+      tradePlan: { valid: true, side: 'BUY', entry: 95000, stopLoss: 94000, takeProfit: 97000, targetR: 2.0, sizing: { rejected: false, lots: 0.05, rrr: 2.0 } }
+    }
+  });
+  assert.equal(db.paperAccount.cash, cashBefore);
+  assert.equal(db.shadowTrades.length, 1);
+  assert.equal(db.shadowTrades[0].status, 'SHADOW_OPEN');
+
+  execCtrl.setOperatingMode('MANUAL');
+  pb.db.paperAccount.pendingOrders = [];
+  const slOrder = pb.submitOrder({
+    symbol: 'BTCUSDT',
+    side: 'BUY',
+    orderType: 'STOP_LIMIT',
+    timeInForce: 'GTC',
+    qty: 0.02,
+    stopPrice: 95200,
+    limitPrice: 95300,
+    stopLoss: 94200,
+    takeProfit: 97200,
+    confirmed: true,
+    environment: 'PAPER'
+  });
+  assert.equal(slOrder.pendingOrder.orderType, 'STOP_LIMIT');
+  // Gap past limitPrice (95500 > 95300): converts to resting LIMIT @ 95300 instead of adverse fill!
+  pb.onTick({ symbol: 'BTCUSDT', price: 95500, bid: 95495, ask: 95505, timestamp: Date.now(), isSynthetic: false });
+  const afterGap = db.paperAccount.pendingOrders.find(o => o.id === slOrder.pendingOrder.id);
+  assert.ok(afterGap);
+  assert.equal(afterGap.orderType, 'LIMIT');
+  assert.equal(afterGap.triggerPrice, 95300);
+
+  // REG-34 & REG-35: Endpoints compare-strategies, sensitivity, correlation, and operator-only backup/restore
+  const token = 'op-secret-token-for-auth-suite!';
+  const srv = await startIsolatedTestServer({ authToken: token });
+  try {
+    const tfBars = Array.from({ length: 120 }, (_, i) => ({
+      symbol: 'BTCUSDT',
+      timeframe: '5m',
+      timestamp: Date.UTC(2026, 2, 1) + i * 300000,
+      closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 300000,
+      open: 90000 + Math.sin(i / 4) * 800,
+      high: 90500 + Math.sin(i / 4) * 800,
+      low: 89500 + Math.sin(i / 4) * 800,
+      close: 90100 + Math.sin((i + 1) / 4) * 800,
+      volume: 200,
+      state: 'CLOSED'
+    }));
+    for (const c of tfBars) db.saveCandle(c);
+
+    const cmpRes = await fetch(`${srv.baseUrl}/api/research/compare-strategies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m' })
+    });
+    assert.equal(cmpRes.status, 200);
+    const cmpJson = await cmpRes.json();
+    assert.equal(cmpJson.data.comparisons.length, 3);
+
+    const sensRes = await fetch(`${srv.baseUrl}/api/research/sensitivity`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m' })
+    });
+    assert.equal(sensRes.status, 200);
+    assert.ok((await sensRes.json()).data.grid.length > 0);
+
+    const corrRes = await fetch(`${srv.baseUrl}/api/analytics/correlation?symbols=BTCUSDT&timeframe=5m`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(corrRes.status, 200);
+    assert.equal((await corrRes.json()).data.matrix[0].correlations[0].value, 1);
+
+    // Backup requires strict operator token (end-user cookie denied, operator Bearer allowed)
+    db.users = [];
+    const reg = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'viewer@sidalgo.test', name: 'Viewer', password: 'ViewerPassword123!' })
+    });
+    const viewerCookie = reg.headers.get('set-cookie').split(';')[0];
+    const deniedBackup = await fetch(`${srv.baseUrl}/api/system/backup`, { headers: { Cookie: viewerCookie } });
+    assert.equal(deniedBackup.status, 403);
+
+    const opBackup = await fetch(`${srv.baseUrl}/api/system/backup`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(opBackup.status, 200);
+    const backupJson = await opBackup.json();
+    assert.ok(Array.isArray(backupJson.data.strategies));
+
+    const restoreRes = await fetch(`${srv.baseUrl}/api/system/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ backup: backupJson.data })
+    });
+    assert.equal(restoreRes.status, 200);
+    assert.equal((await restoreRes.json()).data.restored, true);
   } finally {
     await srv.close();
   }

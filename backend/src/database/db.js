@@ -33,6 +33,7 @@ class MemoryStore {
     this.autoTraderConfig = null;
     this.autoTraderDecisions = [];
     this.autoTraderStats = null;
+    this.shadowTrades = [];
     this.executionConfig = null;
     this.paperAccount = {
       startingBalance: 25000,
@@ -105,6 +106,7 @@ class MemoryStore {
     if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
     if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
+    if (Array.isArray(raw.shadowTrades)) this.shadowTrades = raw.shadowTrades.slice(0, 500);
     if (raw.executionConfig) this.executionConfig = raw.executionConfig;
     if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
     if (Array.isArray(raw.users)) this.users = raw.users;
@@ -136,6 +138,7 @@ class MemoryStore {
       autoTraderConfig: this.autoTraderConfig,
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
+      shadowTrades: (this.shadowTrades || []).slice(0, 500),
       executionConfig: this.executionConfig,
       encryptedVault: Array.isArray(this.encryptedVault) ? this.encryptedVault : [],
       users: Array.isArray(this.users) ? this.users.slice(0, 500) : []

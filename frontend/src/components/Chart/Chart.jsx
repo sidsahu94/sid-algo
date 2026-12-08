@@ -1,6 +1,19 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
-import { calculateEMA, calculateBollingerBands, calculateRSI } from '@trading-platform/engine';
+import { calculateEMA, calculateBollingerBands, calculateRSI, calculateKeltnerChannels } from '@trading-platform/engine';
 import { getSymbolSpec } from '@trading-platform/shared';
+
+const DRAWINGS_STORAGE_KEY = 'sid_algo_drawings_v1';
+
+function loadPersistedDrawings() {
+  try {
+    const raw = localStorage.getItem(DRAWINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {}
+  return {};
+}
 
 export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [] }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
@@ -12,19 +25,27 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
   const [hoverState, setHoverState] = useState({ idx: null, pos: null });
   const [sizeRev, setSizeRev] = useState(0);
-  const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | LINE
-  const [drawMode, setDrawMode] = useState(false);
-  const [drawnLines, setDrawnLines] = useState({}); // { [symbol]: [price, ...] }
+  const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | BAR | LINE | AREA
+  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | TRENDLINE | FIB | RECT
+  const [pendingAnchor, setPendingAnchor] = useState(null);
+  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings); // { [symbol]: [{ type, p1, t1, p2, t2 }, ...] }
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
 
   const specPrecision = getSymbolSpec(symbol || '')?.pricePrecision ?? 2;
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAWINGS_STORAGE_KEY, JSON.stringify(drawnLines));
+    } catch {}
+  }, [drawnLines]);
+
   // Reset pan when symbol/timeframe changes
   useEffect(() => {
     setViewState({ count: 90, offset: 0 });
     setHoverState({ idx: null, pos: null });
+    setPendingAnchor(null);
   }, [symbol, timeframe]);
 
   // ResizeObserver for crisp High-DPI scaling across orientation & desktop resize
@@ -79,15 +100,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   // BUG-15 fix: Memoize expensive indicators separately from crosshair movement
   const showRsi = Boolean(overlays.rsi);
   const indicatorsMemo = useMemo(() => {
-    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], rsi: [] };
+    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], keltner: [], rsi: [] };
     const closes = candles.map((c) => c.close);
     return {
       ema20: overlays.ema ? calculateEMA(closes, 20) : [],
       ema50: overlays.ema ? calculateEMA(closes, Math.min(50, closes.length)) : [],
       bb: overlays.bollinger ? calculateBollingerBands(closes, 20, 2) : [],
+      keltner: overlays.keltner ? calculateKeltnerChannels(candles, 20, 10, 1.5) : [],
       rsi: showRsi ? calculateRSI(closes, 14) : []
     };
-  }, [candles, overlays.ema, overlays.bollinger, showRsi]);
+  }, [candles, overlays.ema, overlays.bollinger, overlays.keltner, showRsi]);
 
   // Guard stale analysis from another symbol/timeframe
   const scopedAnalysis = (analysis && analysis.symbol === symbol && analysis.timeframe === timeframe) ? analysis : null;
@@ -192,23 +214,85 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       return base;
     };
 
-    // Custom User Drawn Horizontal Levels
-    const symLines = drawnLines[symbol] || [];
-    for (const lvl of symLines) {
-      const y = priceToY(lvl);
-      if (y < 0 || y > chartHeight) continue;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.4;
-      ctx.setLineDash([5, 3]);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(chartWidth, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-      const ly = reserveLeftY(y - 3);
-      ctx.fillStyle = '#38bdf8';
-      ctx.font = 'bold 9px JetBrains Mono, monospace';
-      ctx.fillText(`USER ${lvl.toFixed(precision)}`, 6, ly);
+    // Custom User Drawings (H-Line, Trendline, Fibonacci Retracement, Zone Rectangle)
+    const timeToX = (ts) => {
+      if (!Number.isFinite(ts) || visibleCandles.length < 2) return chartWidth * 0.5;
+      const firstTs = visibleCandles[0].timestamp;
+      const lastTs = visibleCandles[visibleCandles.length - 1].timestamp;
+      if (lastTs <= firstTs) return chartWidth * 0.5;
+      const ratio = (ts - firstTs) / (lastTs - firstTs);
+      return ratio * (chartWidth - stepX) + stepX / 2;
+    };
+
+    const symDrawings = Array.isArray(drawnLines[symbol]) ? drawnLines[symbol] : [];
+    for (const item of symDrawings) {
+      const obj = typeof item === 'number' ? { type: 'HLINE', p1: item } : item;
+      if (!obj || !Number.isFinite(obj.p1)) continue;
+      if (obj.type === 'HLINE') {
+        const y = priceToY(obj.p1);
+        if (y < 0 || y > chartHeight) continue;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(chartWidth, y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const ly = reserveLeftY(y - 3);
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.fillText(`H ${obj.p1.toFixed(precision)}`, 6, ly);
+      } else if (obj.type === 'TRENDLINE' && Number.isFinite(obj.p2)) {
+        const x1 = timeToX(obj.t1);
+        const y1 = priceToY(obj.p1);
+        const x2 = timeToX(obj.t2);
+        const y2 = priceToY(obj.p2);
+        ctx.strokeStyle = '#d6b46a';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      } else if (obj.type === 'RECT' && Number.isFinite(obj.p2)) {
+        const x1 = timeToX(obj.t1);
+        const y1 = priceToY(obj.p1);
+        const x2 = timeToX(obj.t2);
+        const y2 = priceToY(obj.p2);
+        const rx = Math.min(x1, x2);
+        const ry = Math.min(y1, y2);
+        const rw = Math.max(4, Math.abs(x2 - x1));
+        const rh = Math.max(4, Math.abs(y2 - y1));
+        ctx.fillStyle = 'rgba(32, 201, 166, 0.12)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = 'rgba(32, 201, 166, 0.7)';
+        ctx.lineWidth = 1.2;
+        ctx.strokeRect(rx, ry, rw, rh);
+      } else if (obj.type === 'FIB' && Number.isFinite(obj.p2)) {
+        const high = Math.max(obj.p1, obj.p2);
+        const low = Math.min(obj.p1, obj.p2);
+        const span = high - low;
+        if (span > 0) {
+          const levels = [0, 0.382, 0.5, 0.618, 1];
+          const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
+          const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 80));
+          ctx.font = '9px JetBrains Mono, monospace';
+          for (const ratio of levels) {
+            const lvlPrice = high - span * ratio;
+            const y = priceToY(lvlPrice);
+            if (y < 0 || y > chartHeight) continue;
+            ctx.strokeStyle = ratio === 0.618 ? '#d6b46a' : 'rgba(56, 189, 248, 0.55)';
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xLeft, y);
+            ctx.lineTo(xRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#d6b46a';
+            ctx.fillText(`${(ratio * 100).toFixed(1)}% (${lvlPrice.toFixed(precision)})`, xLeft + 4, Math.max(10, y - 2));
+          }
+        }
+      }
     }
 
     // Support & Resistance Lines
@@ -411,9 +495,9 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
     }
 
-    // Candlesticks or Continuous Line Mode
-    if (chartType === 'LINE') {
-      ctx.strokeStyle = '#06b6d4';
+    // Candlesticks, OHLC Bars, Area, or Continuous Line Mode
+    if (chartType === 'LINE' || chartType === 'AREA') {
+      ctx.strokeStyle = '#20C9A6';
       ctx.lineWidth = 2;
       ctx.beginPath();
       visibleCandles.forEach((c, i) => {
@@ -423,6 +507,38 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         else ctx.lineTo(x, y);
       });
       ctx.stroke();
+      if (chartType === 'AREA' && visibleCandles.length > 1) {
+        const lastX = (visibleCandles.length - 1) * stepX + stepX / 2;
+        const firstX = stepX / 2;
+        ctx.lineTo(lastX, chartHeight);
+        ctx.lineTo(firstX, chartHeight);
+        ctx.closePath();
+        const grad = ctx.createLinearGradient(0, 0, 0, chartHeight);
+        grad.addColorStop(0, 'rgba(32, 201, 166, 0.28)');
+        grad.addColorStop(1, 'rgba(32, 201, 166, 0.01)');
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+    } else if (chartType === 'BAR') {
+      const tickArm = Math.max(2, candleWidth * 0.45);
+      visibleCandles.forEach((c, i) => {
+        const x = i * stepX + stepX / 2;
+        const isUp = c.close >= c.open;
+        ctx.strokeStyle = isUp ? bullColor : bearColor;
+        ctx.lineWidth = 1.5;
+        const yH = priceToY(c.high);
+        const yL = priceToY(c.low);
+        const yO = priceToY(c.open);
+        const yC = priceToY(c.close);
+        ctx.beginPath();
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
+        ctx.moveTo(x - tickArm, yO);
+        ctx.lineTo(x, yO);
+        ctx.moveTo(x, yC);
+        ctx.lineTo(x + tickArm, yC);
+        ctx.stroke();
+      });
     } else {
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
@@ -477,6 +593,27 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         let started = false;
         for (let i = 0; i < visibleCandles.length; i++) {
           const val = indicatorsMemo.bb[startIndex + i]?.[bandKey];
+          if (val !== null && val !== undefined) {
+            const x = i * stepX + stepX / 2;
+            const y = priceToY(val);
+            if (!started) { ctx.moveTo(x, y); started = true; }
+            else ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+    }
+
+    if (overlays.keltner) {
+      ctx.strokeStyle = 'rgba(214, 180, 106, 0.72)';
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([2, 3]);
+      ['upper', 'lower'].forEach((bandKey) => {
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < visibleCandles.length; i++) {
+          const val = indicatorsMemo.keltner[startIndex + i]?.[bandKey];
           if (val !== null && val !== undefined) {
             const x = i * stepX + stepX / 2;
             const y = priceToY(val);
@@ -713,25 +850,50 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           >
             <option value="CANDLES">Candles</option>
             <option value="HEIKIN_ASHI">Heikin Ashi</option>
+            <option value="BAR">OHLC Bars</option>
             <option value="LINE">Line</option>
+            <option value="AREA">Area</option>
           </select>
-          <button
-            className="btn"
-            style={{ padding: '2px 7px', fontSize: '10px', borderColor: drawMode ? 'var(--accent-cyan)' : undefined, color: drawMode ? 'var(--accent-cyan)' : undefined }}
-            onClick={() => setDrawMode(!drawMode)}
-            title="Click on chart to place horizontal level"
+          <select
+            aria-label="Drawing tool"
+            value={drawTool}
+            onChange={(e) => { setDrawTool(e.target.value); setPendingAnchor(null); }}
+            style={{ padding: '2px 6px', fontSize: '10px', background: drawTool !== 'NONE' ? 'rgba(32,201,166,0.16)' : 'var(--bg-card)', color: drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--text-main)', border: `1px solid ${drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '4px' }}
+            title="Click on chart to place H-Line, Trendline, Fibonacci or Rectangle (persisted per symbol)"
           >
-            {drawMode ? '✓ Drawing H-Line' : '+ H-Line'}
-          </button>
+            <option value="NONE">✎ Draw Tool</option>
+            <option value="HLINE">+ H-Line</option>
+            <option value="TRENDLINE">+ Trendline (2 clicks)</option>
+            <option value="FIB">+ Fibonacci (2 clicks)</option>
+            <option value="RECT">+ Zone Box (2 clicks)</option>
+          </select>
+          {pendingAnchor && (
+            <span style={{ fontSize: '9px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point...</span>
+          )}
           {(drawnLines[symbol]?.length || 0) > 0 && (
             <button
               className="btn"
               style={{ padding: '2px 6px', fontSize: '10px', color: '#f87171' }}
-              onClick={() => setDrawnLines(prev => ({ ...prev, [symbol]: [] }))}
+              onClick={() => { setDrawnLines(prev => ({ ...prev, [symbol]: [] })); setPendingAnchor(null); }}
             >
-              Clear Lines
+              Clear Drawings
             </button>
           )}
+          <button
+            className="btn"
+            style={{ padding: '2px 6px', fontSize: '10px' }}
+            onClick={() => {
+              const canvas = baseCanvasRef.current;
+              if (!canvas) return;
+              const a = document.createElement('a');
+              a.download = `${symbol}_${timeframe}_chart.png`;
+              a.href = canvas.toDataURL('image/png');
+              a.click();
+            }}
+            title="Export chart snapshot as PNG"
+          >
+            PNG
+          </button>
           {safeOffset > 0 && (
             <button
               className="btn"
@@ -769,15 +931,36 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         <canvas
           ref={overlayCanvasRef}
           onMouseDown={(e) => {
-            if (drawMode && geometry && overlayCanvasRef.current) {
+            if (drawTool !== 'NONE' && geometry && overlayCanvasRef.current && visibleCandles.length > 0) {
               const rect = overlayCanvasRef.current.getBoundingClientRect();
+              const x = e.clientX - rect.left;
               const y = e.clientY - rect.top;
+              const chartW = rect.width - 76;
               const rsiH = showRsi ? Math.min(110, Math.floor(rect.height * 0.22)) : 0;
               const chartH = Math.max(120, rect.height - 26 - rsiH - (showRsi ? 12 : 0));
-              if (y >= 0 && y <= chartH) {
+              if (y >= 0 && y <= chartH && x >= 0 && x <= chartW) {
                 const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
-                setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), priceAtClick] }));
-                setDrawMode(false);
+                const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)));
+                const tsAtClick = visibleCandles[barIdx]?.timestamp || Date.now();
+                if (drawTool === 'HLINE') {
+                  setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), { type: 'HLINE', p1: priceAtClick, t1: tsAtClick }] }));
+                  setDrawTool('NONE');
+                  setPendingAnchor(null);
+                  return;
+                }
+                if (!pendingAnchor) {
+                  setPendingAnchor({ price: priceAtClick, timestamp: tsAtClick });
+                  return;
+                }
+                setDrawnLines(prev => ({
+                  ...prev,
+                  [symbol]: [
+                    ...(prev[symbol] || []),
+                    { type: drawTool, p1: pendingAnchor.price, t1: pendingAnchor.timestamp, p2: priceAtClick, t2: tsAtClick }
+                  ]
+                }));
+                setPendingAnchor(null);
+                setDrawTool('NONE');
                 return;
               }
             }

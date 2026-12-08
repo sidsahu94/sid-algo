@@ -146,7 +146,8 @@ export class AutoTraderService {
     const { symbol, timeframe, dataHealth, dataMode, structure, smc, dayTrader, signal } = analysis;
     const plan = signal.tradePlan;
 
-    if (!this.config.enabled) {
+    let isShadowMode = this.executionController?.operatingMode === 'SHADOW';
+    if (!this.config.enabled && !isShadowMode) {
       return null;
     }
 
@@ -161,7 +162,8 @@ export class AutoTraderService {
 
     if (this.executionController) {
       const gate = this.executionController.assertAutoOrderAllowed({ environment: 'PAPER' });
-      if (!gate.allowed) {
+      isShadowMode = Boolean(gate.shadowMode);
+      if (!gate.allowed && !isShadowMode) {
         this.stats.skippedSignals += 1;
         return this._recordDecision({
           symbol, timeframe, action: 'SKIPPED_MODE',
@@ -310,6 +312,47 @@ export class AutoTraderService {
         smc?.killzone?.name
       ].filter(Boolean);
 
+      if (isShadowMode) {
+        if (!Array.isArray(this.db.shadowTrades)) this.db.shadowTrades = [];
+        const shadowTrade = {
+          id: `shd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          symbol,
+          timeframe,
+          side: plan.side,
+          qty,
+          entryPrice: plan.entry,
+          stopLoss: plan.stopLoss,
+          takeProfit: plan.takeProfit,
+          score: signal.score,
+          confidence: signal.confidence,
+          strategyId: matchedStrategy?.id || null,
+          setupContext: setupTags.join(' • '),
+          status: 'SHADOW_OPEN',
+          pnlR: 0,
+          openedAt: Date.now()
+        };
+        this.db.shadowTrades.unshift(shadowTrade);
+        if (this.db.shadowTrades.length > 500) this.db.shadowTrades.pop();
+        this.lastTradeBySymbol.set(symbol, Date.now());
+        this.db._scheduleSnapshotSave?.();
+        return this._recordDecision({
+          symbol,
+          timeframe,
+          action: 'SHADOW_LOGGED',
+          side: plan.side,
+          qty,
+          entry: plan.entry,
+          stopLoss: plan.stopLoss,
+          takeProfit: plan.takeProfit,
+          trend: structure?.trend,
+          setup: setupTags[0] || 'Multi-Factor Confluence',
+          score: signal.score,
+          confidence: signal.confidence,
+          state: signal.state,
+          reason: `Shadow-logged ${plan.side} ${qty} ${symbol} without touching paper balance`
+        });
+      }
+
       const submitted = this.paperBroker.submitOrder({
         symbol,
         side: plan.side,
@@ -376,7 +419,31 @@ export class AutoTraderService {
    * Manages +1R breakeven lock (with spread/commission buffer) AND dynamic monotonic Trailing Stop Loss beyond entry!
    */
   onTick(tick) {
-    if (!this.config.enabled || !tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
+    if (!tick || !Number.isFinite(tick.price) || tick.isSynthetic) return;
+
+    // Resolve hypothetical SHADOW_OPEN trades against live price ticks (never affects paper cash)
+    if (Array.isArray(this.db.shadowTrades) && this.db.shadowTrades.length > 0) {
+      let shadowChanged = false;
+      for (const st of this.db.shadowTrades) {
+        if (st.symbol !== tick.symbol || st.status !== 'SHADOW_OPEN') continue;
+        const isLong = st.side === 'BUY';
+        const hitSL = st.stopLoss && (isLong ? tick.price <= st.stopLoss : tick.price >= st.stopLoss);
+        const hitTP = st.takeProfit && (isLong ? tick.price >= st.takeProfit : tick.price <= st.takeProfit);
+        if (hitSL || hitTP) {
+          const risk = Math.abs(st.entryPrice - (st.stopLoss || st.entryPrice));
+          const exitPx = hitSL ? st.stopLoss : st.takeProfit;
+          const diff = isLong ? (exitPx - st.entryPrice) : (st.entryPrice - exitPx);
+          st.status = hitTP && !hitSL ? 'SHADOW_WIN' : 'SHADOW_LOSS';
+          st.exitPrice = exitPx;
+          st.pnlR = risk > 0 ? Number((diff / risk).toFixed(2)) : 0;
+          st.closedAt = Date.now();
+          shadowChanged = true;
+        }
+      }
+      if (shadowChanged) this.db._scheduleSnapshotSave?.();
+    }
+
+    if (!this.config.enabled) return;
     if (this.config.moveToBreakevenAtR <= 0 && !this.config.trailingEnabled) return;
 
     const sym = tick.symbol;

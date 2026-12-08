@@ -348,7 +348,8 @@ export class AuthService {
       'preferredMarket', 'experienceLevel', 'tradingStyle', 'chartLayout',
       'executionPreference', 'riskProfile', 'signalPreference', 'accentColor',
       'density', 'bullColor', 'bearColor', 'showGrid', 'showVolume',
-      'sidebarCollapsed', 'favoriteSymbols'
+      'sidebarCollapsed', 'favoriteSymbols',
+      'currency', 'timezone', 'language', 'numberFormat'
     ];
     const cleanPatch = {};
     for (const k of allowedKeys) {

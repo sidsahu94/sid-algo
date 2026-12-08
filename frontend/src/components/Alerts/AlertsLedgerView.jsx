@@ -126,6 +126,45 @@ export function AlertsLedgerView({ onNotice }) {
     if (json.data) setExplained(json.data);
   };
 
+  const handleDownloadBackup = async () => {
+    try {
+      const res = await fetch('/api/system/backup', { credentials: 'include' });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backup export failed');
+      const blob = new Blob([JSON.stringify(json.data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `sid-algo-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      onNotice?.('System snapshot backup downloaded', 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const handleRestoreBackup = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch('/api/system/restore', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup: parsed })
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backup restore failed');
+      onNotice?.(`Backup restored (${json.data?.keys?.length || 0} sections)`, 'success');
+      loadAll();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
@@ -137,8 +176,13 @@ export function AlertsLedgerView({ onNotice }) {
             Manage real-time alert rules, verify cryptographic signal transitions, and monitor live feed provider latency.
           </span>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button onClick={handleVerifyChain} className="btn btn-primary">🔐 Verify SHA-256 Ledger</button>
+          <button onClick={handleDownloadBackup} className="btn">⬇ Export Backup JSON</button>
+          <label className="btn" style={{ cursor: 'pointer' }}>
+            ⬆ Restore Backup
+            <input type="file" accept=".json" onChange={handleRestoreBackup} style={{ display: 'none' }} />
+          </label>
           <button onClick={loadAll} className="btn">↻ Refresh</button>
         </div>
       </div>

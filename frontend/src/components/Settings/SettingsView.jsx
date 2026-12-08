@@ -151,6 +151,39 @@ export function SettingsView({
               Show Volume Bars
             </label>
           </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Display Currency</span>
+              <select aria-label="Display Currency" value={userPrefs.currency || 'USD'} onChange={(e) => onUpdatePrefs({ currency: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="USD">USD ($)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="INR">INR (₹)</option>
+                <option value="GBP">GBP (£)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Timezone</span>
+              <select aria-label="Display Timezone" value={userPrefs.timezone || 'UTC'} onChange={(e) => onUpdatePrefs({ timezone: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">New York (ET)</option>
+                <option value="Europe/London">London (UK)</option>
+                <option value="Asia/Kolkata">Mumbai (IST)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Language</span>
+              <select aria-label="Interface Language" value={userPrefs.language || 'en'} onChange={(e) => onUpdatePrefs({ language: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="en">English (Global)</option>
+              </select>
+            </div>
+            <div>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>Number Format</span>
+              <select aria-label="Number Format" value={userPrefs.numberFormat || 'en-US'} onChange={(e) => onUpdatePrefs({ numberFormat: e.target.value })} style={{ width: '100%', padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+                <option value="en-US">1,234.56 (International)</option>
+                <option value="en-IN">1,23,456.78 (Indian)</option>
+              </select>
+            </div>
+          </div>
         </div>
 
         {/* Analysis Profile & Execution Safety */}
@@ -233,6 +266,7 @@ export function SettingsView({
                 >
                   <option value="ANALYSIS_ONLY">ANALYSIS ONLY (No Orders)</option>
                   <option value="MANUAL">MANUAL PAPER DESK</option>
+                  <option value="SHADOW">SHADOW MODE (Zero Balance Impact)</option>
                   <option value="AUTOMATED">AUTOMATED PAPER ALGO</option>
                 </select>
               </div>

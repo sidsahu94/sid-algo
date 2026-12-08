@@ -344,10 +344,25 @@ export class PaperBrokerService {
           } else {
             fillPrice = srv.fill; // Marketable limit fills at authoritative server book + slippage
           }
-        } else if (orderType === 'STOP_MARKET') {
-          if ((side === 'BUY' && reqLimit > liveTick.price) || (side === 'SELL' && reqLimit < liveTick.price)) {
+        } else if (orderType === 'STOP_MARKET' || orderType === 'STOP_LIMIT') {
+          const stopTrigger = Number(orderRequest.stopPrice || orderRequest.triggerPrice || reqLimit);
+          const limitCap = orderType === 'STOP_LIMIT'
+            ? Number(orderRequest.limitPrice || stopTrigger)
+            : stopTrigger;
+          if ((side === 'BUY' && stopTrigger > liveTick.price) || (side === 'SELL' && stopTrigger < liveTick.price)) {
             shouldRestPending = true;
-            fillPrice = reqLimit;
+            fillPrice = stopTrigger;
+            orderRequest._resolvedLimitCap = limitCap;
+          } else if (orderType === 'STOP_LIMIT') {
+            // Stop already triggered; execute immediately only if current book is within limitCap
+            if ((side === 'BUY' && srv.ask <= limitCap) || (side === 'SELL' && srv.bid >= limitCap)) {
+              fillPrice = srv.fill;
+            } else {
+              shouldRestPending = true;
+              fillPrice = limitCap;
+              orderRequest._resolvedLimitCap = limitCap;
+              orderRequest._convertedLimitOnTrigger = true;
+            }
           } else {
             fillPrice = srv.fill; // Already-triggered stop fills at authoritative server book + slippage
           }
@@ -458,10 +473,13 @@ export class PaperBrokerService {
           id: `pnd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           symbol: sym,
           side,
-          orderType,
+          orderType: orderRequest._convertedLimitOnTrigger ? 'LIMIT' : orderType,
           timeInForce,
           qty,
           triggerPrice: entryPrice,
+          limitPrice: orderType === 'STOP_LIMIT'
+            ? (snapPriceToTick(Number(orderRequest._resolvedLimitCap ?? orderRequest.limitPrice ?? entryPrice), spec) ?? entryPrice)
+            : entryPrice,
           stopLoss,
           takeProfit: bracket?.tp2 || takeProfit,
           trailingStop,
@@ -636,7 +654,7 @@ export class PaperBrokerService {
 
     const newlyFilledIds = new Set();
 
-    // 1. Evaluate Resting LIMIT / STOP_MARKET Pending Orders
+    // 1. Evaluate Resting LIMIT / STOP_MARKET / STOP_LIMIT Pending Orders
     const pendingList = Array.isArray(this.db.paperAccount?.pendingOrders) ? [...this.db.paperAccount.pendingOrders] : [];
     for (const p of pendingList) {
       if (p.symbol !== tick.symbol) continue;
@@ -644,11 +662,25 @@ export class PaperBrokerService {
         (p.side === 'BUY' && tick.price <= p.triggerPrice) ||
         (p.side === 'SELL' && tick.price >= p.triggerPrice)
       );
-      const hitStop = p.orderType === 'STOP_MARKET' && (
+      const hitStop = (p.orderType === 'STOP_MARKET' || p.orderType === 'STOP_LIMIT') && (
         (p.side === 'BUY' && tick.price >= p.triggerPrice) ||
         (p.side === 'SELL' && tick.price <= p.triggerPrice)
       );
       if (hitLimit || hitStop) {
+        if (p.orderType === 'STOP_LIMIT') {
+          const cap = Number(p.limitPrice || p.triggerPrice);
+          const askPx = (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price;
+          const bidPx = (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price;
+          const withinLimit = (p.side === 'BUY' && askPx <= cap) || (p.side === 'SELL' && bidPx >= cap);
+          if (!withinLimit) {
+            // Stop triggered, convert into resting LIMIT order at limitPrice until price re-enters cap
+            p.orderType = 'LIMIT';
+            p.triggerPrice = cap;
+            p.triggeredAt = Date.now();
+            this.db.recordAudit?.('PaperBroker', 'STOP_LIMIT_CONVERTED_TO_LIMIT', { id: p.id, symbol: p.symbol, limitPrice: cap });
+            continue;
+          }
+        }
         this.db.paperAccount.pendingOrders = this.db.paperAccount.pendingOrders.filter(x => x.id !== p.id);
         const histOrder = this.db.paperAccount.orders?.find(o => o.id === p.id);
         if (histOrder) {

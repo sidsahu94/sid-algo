@@ -4,6 +4,7 @@
 
 export const TIMEFRAMES = {
   M1: '1m',
+  M3: '3m',
   M5: '5m',
   M15: '15m',
   M30: '30m',
@@ -15,6 +16,7 @@ export const TIMEFRAMES = {
 
 export const TIMEFRAME_MS = {
   '1m': 60 * 1000,
+  '3m': 3 * 60 * 1000,
   '5m': 5 * 60 * 1000,
   '15m': 15 * 60 * 1000,
   '30m': 30 * 60 * 1000,

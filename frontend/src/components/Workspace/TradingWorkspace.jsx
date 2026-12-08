@@ -1,15 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
 
-const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
+const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
 const MARKET_CATEGORIES = [
   { id: 'ALL', label: 'All Markets', match: () => true },
   { id: 'CRYPTO', label: 'Crypto', match: (w) => w.assetClass === 'CRYPTO' },
   { id: 'FOREX', label: 'Forex', match: (w) => w.assetClass === 'FOREX' },
-  { id: 'COMMODITIES', label: 'Commodities', match: (w) => w.assetClass === 'COMMODITY_METALS' },
-  { id: 'INDICES', label: 'Indices & Equities', match: (w) => w.assetClass === 'EQUITY' || w.assetClass === 'ETF' }
+  { id: 'COMMODITIES', label: 'Commodities', match: (w) => w.assetClass === 'COMMODITY_METALS' || w.assetClass === 'COMMODITY_ENERGY' },
+  { id: 'INDICES', label: 'Indices', match: (w) => w.assetClass === 'INDEX' },
+  { id: 'EQUITIES', label: 'Equities & ETFs', match: (w) => w.assetClass === 'EQUITY' || w.assetClass === 'ETF' }
 ];
 
 export function TradingWorkspace({
@@ -317,6 +319,36 @@ export function TradingWorkspace({
             </div>
           </details>
         )}
+
+        {(() => {
+          const spec = getSymbolSpec(selectedSymbol);
+          if (!spec) return null;
+          return (
+            <details style={{ marginTop: '6px' }}>
+              <summary style={{ cursor: 'pointer', fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', padding: '5px 0' }}>
+                Instrument Contract Specs ({spec.assetClass})
+              </summary>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>TICK / PIP</span>
+                  {spec.tickSize} / {spec.pipSize}
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>CONTRACT / STEP</span>
+                  {spec.contractSize} / {spec.lotStep}
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>MARGIN / LEV</span>
+                  {(spec.marginRate * 100).toFixed(1)}% ({spec.defaultLeverage}x)
+                </div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '5px 7px', borderRadius: '4px' }}>
+                  <span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '9px' }}>CLOSE / VOL</span>
+                  {spec.dailyCloseHourUTC}:00Z ({spec.volumeType})
+                </div>
+              </div>
+            </details>
+          );
+        })()}
       </div>
 
       {!isBeginner && microstructure?.available && (
@@ -467,6 +499,7 @@ export function TradingWorkspace({
                 { key: 'ema', label: 'EMA (20/50)' },
                 { key: 'sr', label: 'Support / Resistance' },
                 { key: 'bollinger', label: 'Bollinger Bands' },
+                { key: 'keltner', label: 'Keltner Channels' },
                 { key: 'rsi', label: 'RSI Pane' },
                 { key: 'smc', label: 'SMC / OrderBlocks' },
                 { key: 'orb', label: 'Opening Range (ORB)' },

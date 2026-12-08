@@ -176,6 +176,18 @@ function requireOperatorAuth(req, res, next) {
   });
 }
 
+function requireStrictOperatorAuth(req, res, next) {
+  if (hasStrictOperatorAuth(req)) {
+    return next();
+  }
+  return res.status(403).json({
+    error: {
+      code: 'OPERATOR_TOKEN_REQUIRED',
+      message: 'Operator API token authorization required for this administrative operation.'
+    }
+  });
+}
+
 // Operator & Account Auth Session Endpoints (HttpOnly Cookie + Token / Password Authentication)
 apiRouter.get('/auth/session', (req, res) => {
   const authRequired = Boolean(process.env.API_AUTH_TOKEN);
@@ -910,7 +922,7 @@ apiRouter.post('/risk/size', requireOperatorAuth, (req, res) => {
 function pickAllowedOrderFields(body = {}) {
   const allowed = [
     'symbol', 'side', 'orderType', 'timeInForce', 'qty',
-    'limitPrice', 'stopLoss', 'takeProfit', 'trailingStop',
+    'limitPrice', 'stopPrice', 'triggerPrice', 'stopLoss', 'takeProfit', 'trailingStop',
     'confirmed', 'environment', 'fingerprint', 'idempotencyKey',
     'source', 'setupContext', 'signalHash', 'confluenceScore',
     'strategyId', 'bracket'
@@ -1047,6 +1059,10 @@ apiRouter.get('/portfolio/exposure', requireOperatorAuth, (req, res) => {
 apiRouter.get('/audit-logs', requireOperatorAuth, (req, res) => {
   const limit = Math.min(200, Number(req.query.limit) || 50);
   res.json({ data: (db.auditLog || []).slice(0, limit) });
+});
+
+apiRouter.get('/shadow/trades', requireOperatorAuth, (req, res) => {
+  res.json({ data: Array.isArray(db.shadowTrades) ? db.shadowTrades : [] });
 });
 
 // Institutional Blueprint Readiness Audit (Computed dynamically from live runtime state)
@@ -1198,12 +1214,36 @@ apiRouter.get('/strategies/performance', requireOperatorAuth, (req, res) => {
   res.json({ data: summary });
 });
 
+apiRouter.post('/strategies/validate', requireOperatorAuth, (req, res) => {
+  res.json({ data: strategyService.validateStrategy(req.body || {}) });
+});
+
 apiRouter.post('/strategies', requireOperatorAuth, (req, res) => {
   try {
+    const validation = strategyService.validateStrategy({
+      name: req.body?.name,
+      assets: req.body?.assets || ['BTCUSDT'],
+      timeframes: req.body?.timeframes || ['5m'],
+      minConfluence: req.body?.minConfluence ?? 70,
+      minRRR: req.body?.minRRR ?? 1.5,
+      riskPerTradePct: req.body?.riskPerTradePct
+    });
+    if (!validation.valid) {
+      return res.status(400).json({ error: { code: 'STRATEGY_INVALID', message: validation.errors.join(' ') } });
+    }
     const created = strategyService.createStrategy(req.body || {});
     res.status(201).json({ data: created });
   } catch (err) {
     res.status(400).json({ error: { code: 'STRATEGY_INVALID', message: err.message } });
+  }
+});
+
+apiRouter.post('/strategies/:id/duplicate', requireOperatorAuth, (req, res) => {
+  try {
+    const copy = strategyService.duplicateStrategy(req.params.id);
+    res.status(201).json({ data: copy });
+  } catch (err) {
+    res.status(404).json({ error: { code: 'STRATEGY_NOT_FOUND', message: err.message } });
   }
 });
 
@@ -1487,6 +1527,70 @@ apiRouter.get('/analytics/execution-quality', requireOperatorAuth, (req, res) =>
   });
 });
 
+apiRouter.get('/analytics/correlation', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const openSyms = (paperBroker.getPortfolio()?.positions || []).map(p => p.symbol);
+  const rawSyms = req.query.symbols
+    ? String(req.query.symbols).split(',').map(validateSymbolParam).filter(Boolean)
+    : Array.from(new Set([...openSyms, ...db.getWatchlist()])).slice(0, 6);
+  const syms = rawSyms.length > 0 ? rawSyms.slice(0, 8) : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAUUSD', 'EURUSD'];
+  const tf = VALID_TIMEFRAMES.has(String(req.query.timeframe)) ? String(req.query.timeframe) : '1H';
+  const returnSeries = {};
+
+  for (const sym of syms) {
+    let bars = db.getCandles(sym, tf, 120);
+    if (bars.length < 25) {
+      bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 80 }).catch(() => []);
+    }
+    const returns = [];
+    for (let i = 1; i < bars.length; i++) {
+      const prevClose = Number(bars[i - 1]?.close);
+      const currClose = Number(bars[i]?.close);
+      if (prevClose > 0 && currClose > 0) {
+        returns.push(Math.log(currClose / prevClose));
+      }
+    }
+    returnSeries[sym] = returns;
+  }
+
+  const computePearson = (a = [], b = []) => {
+    const n = Math.min(a.length, b.length);
+    if (n < 10) return null;
+    const xs = a.slice(-n);
+    const ys = b.slice(-n);
+    const meanX = xs.reduce((s, v) => s + v, 0) / n;
+    const meanY = ys.reduce((s, v) => s + v, 0) / n;
+    let num = 0;
+    let denX = 0;
+    let denY = 0;
+    for (let i = 0; i < n; i++) {
+      const dx = xs[i] - meanX;
+      const dy = ys[i] - meanY;
+      num += dx * dy;
+      denX += dx * dx;
+      denY += dy * dy;
+    }
+    const den = Math.sqrt(denX * denY);
+    return den > 0 ? Number((num / den).toFixed(3)) : null;
+  };
+
+  const matrix = syms.map(rowSym => ({
+    symbol: rowSym,
+    correlations: syms.map(colSym => ({
+      symbol: colSym,
+      value: rowSym === colSym ? 1 : computePearson(returnSeries[rowSym], returnSeries[colSym])
+    }))
+  }));
+
+  res.json({
+    data: {
+      symbols: syms,
+      timeframe: tf,
+      sampleBars: Object.fromEntries(syms.map(s => [s, returnSeries[s]?.length || 0])),
+      matrix
+    }
+  });
+}));
+
 // 6. Macro Intelligence & Real Intermarket Correlations
 apiRouter.get('/macro/xauusd-dashboard', (req, res) => {
   const latestXau = db.getLatestTick('XAUUSD');
@@ -1765,6 +1869,127 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
   res.json({ data: { params: { symbol: sym, timeframe: tf, fastPeriod, slowPeriod, stopMult, tpMult, lots }, ...result } });
 }));
 
+apiRouter.post('/research/compare-strategies', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
+  const lots = Math.min(10, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const fundingRateBpsPerDay = Math.max(0, Number(req.body?.fundingRateBpsPerDay) || 0);
+
+  let candles = db.getCandles(sym, tf, 500);
+  if (candles.length < 80) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 });
+  }
+  if (candles.length < 50) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 50 real candles for ${sym} ${tf}` } });
+  }
+
+  const candidates = Array.isArray(req.body?.variants) && req.body.variants.length > 0
+    ? req.body.variants.slice(0, 6)
+    : [
+        { name: 'EMA Cross 9/21 (Momentum)', fastEma: 9, slowEma: 21, stopAtrMult: 1.5, tpAtrMult: 3.0 },
+        { name: 'EMA Cross 12/26 (Swing)', fastEma: 12, slowEma: 26, stopAtrMult: 1.5, tpAtrMult: 2.5 },
+        { name: 'EMA Cross 20/50 (Trend)', fastEma: 20, slowEma: 50, stopAtrMult: 2.0, tpAtrMult: 4.0 }
+      ];
+
+  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const comparisons = candidates.map(cfg => {
+    const fastP = Math.min(50, Math.max(4, Number(cfg.fastEma) || 12));
+    const slowP = Math.min(200, Math.max(fastP + 2, Number(cfg.slowEma) || 26));
+    const slMult = Math.min(5, Math.max(0.5, Number(cfg.stopAtrMult) || 1.5));
+    const tpMult = Math.min(10, Math.max(1.0, Number(cfg.tpAtrMult) || 3.0));
+    const bt = new BacktestEngine({
+      symbol: sym,
+      timeframe: tf,
+      candles,
+      initialCapital: 25000,
+      fundingRateBpsPerDay,
+      quoteToUsdRate: quoteRate
+    });
+    const out = bt.run((view) => {
+      const bars = view.getBars();
+      if (bars.length <= slowP + 2) return null;
+      const closes = bars.map(b => b.close);
+      const fast = calculateEMA(closes, fastP);
+      const slow = calculateEMA(closes, slowP);
+      const atr = calculateATR(bars, 14);
+      const idx = closes.length - 1;
+      const prev = idx - 1;
+      if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev] || !atr[idx]) return null;
+      if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr[idx], takeProfit: closes[idx] + tpMult * atr[idx], lots };
+      }
+      if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr[idx], takeProfit: closes[idx] - tpMult * atr[idx], lots };
+      }
+      return null;
+    });
+    return {
+      name: String(cfg.name || `EMA ${fastP}/${slowP}`),
+      params: { fastEma: fastP, slowEma: slowP, stopAtrMult: slMult, tpAtrMult: tpMult },
+      finalBalance: out.finalBalance,
+      metrics: out.metrics,
+      equityCurve: out.equityCurve.slice(-60)
+    };
+  });
+
+  res.json({ data: { symbol: sym, timeframe: tf, candleCount: candles.length, comparisons } });
+}));
+
+apiRouter.post('/research/sensitivity', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
+  const lots = Math.min(10, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const fastGrid = Array.isArray(req.body?.fastGrid) ? req.body.fastGrid.map(Number).filter(n => n >= 4 && n <= 40).slice(0, 5) : [8, 12, 16, 20];
+  const slowGrid = Array.isArray(req.body?.slowGrid) ? req.body.slowGrid.map(Number).filter(n => n >= 12 && n <= 120).slice(0, 5) : [21, 26, 34, 50];
+
+  let candles = db.getCandles(sym, tf, 500);
+  if (candles.length < 80) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 });
+  }
+  if (candles.length < 65) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 65 real candles for sensitivity grid on ${sym} ${tf}` } });
+  }
+
+  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const cells = [];
+  for (const fastP of fastGrid) {
+    for (const slowP of slowGrid) {
+      if (slowP <= fastP + 2) continue;
+      const bt = new BacktestEngine({ symbol: sym, timeframe: tf, candles, initialCapital: 25000, quoteToUsdRate: quoteRate });
+      const resBt = bt.run((view) => {
+        const bars = view.getBars();
+        if (bars.length <= slowP + 2) return null;
+        const closes = bars.map(b => b.close);
+        const fast = calculateEMA(closes, fastP);
+        const slow = calculateEMA(closes, slowP);
+        const atr = calculateATR(bars, 14);
+        const idx = closes.length - 1;
+        const prev = idx - 1;
+        if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev] || !atr[idx]) return null;
+        if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+          return { signal: 'BUY', stopLoss: closes[idx] - 1.5 * atr[idx], takeProfit: closes[idx] + 3.0 * atr[idx], lots };
+        }
+        if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+          return { signal: 'SELL', stopLoss: closes[idx] + 1.5 * atr[idx], takeProfit: closes[idx] - 3.0 * atr[idx], lots };
+        }
+        return null;
+      });
+      cells.push({
+        fastPeriod: fastP,
+        slowPeriod: slowP,
+        trades: resBt.trades.length,
+        winRate: resBt.metrics.winRate,
+        profitFactor: resBt.metrics.profitFactor,
+        sharpeRatio: resBt.metrics.sharpeRatio,
+        maxDrawdownPct: resBt.metrics.maxDrawdownPct,
+        netPnl: Number((resBt.finalBalance - 25000).toFixed(2))
+      });
+    }
+  }
+
+  res.json({ data: { symbol: sym, timeframe: tf, candleCount: candles.length, grid: cells } });
+}));
+
 apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.body?.symbol || 'BTCUSDT') || 'BTCUSDT';
   const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m';
@@ -1923,4 +2148,44 @@ apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
   } catch (err) {
     res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });
   }
+});
+
+// 11. System Backup Export & Strict Operator Restore
+apiRouter.get('/system/backup', requireStrictOperatorAuth, (req, res) => {
+  const snapshot = db._buildSnapshotPayload();
+  const sanitized = {
+    version: '2.2.0',
+    exportedAt: Date.now(),
+    watchlists: snapshot.watchlists,
+    strategies: snapshot.strategies,
+    riskConfig: snapshot.riskConfig,
+    paperAccount: snapshot.paperAccount,
+    trades: snapshot.trades,
+    alertRules: snapshot.alertRules,
+    autoTraderConfig: snapshot.autoTraderConfig,
+    shadowTrades: snapshot.shadowTrades,
+    executionConfig: snapshot.executionConfig
+  };
+  res.json({ data: sanitized });
+});
+
+apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
+  const backup = req.body?.backup || req.body;
+  if (!backup || typeof backup !== 'object' || Array.isArray(backup)) {
+    return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'Valid JSON backup payload object is required.' } });
+  }
+  const safePayload = {};
+  const allowedRestoreKeys = [
+    'watchlists', 'strategies', 'riskConfig', 'paperAccount',
+    'trades', 'alertRules', 'autoTraderConfig', 'shadowTrades', 'executionConfig'
+  ];
+  for (const key of allowedRestoreKeys) {
+    if (backup[key] !== undefined) safePayload[key] = backup[key];
+  }
+  db._applySnapshotPayload(safePayload);
+  executionController.restoreFromDb();
+  strategyService.getStrategies();
+  db.recordAudit?.('operator', 'SYSTEM_BACKUP_RESTORED', { keys: Object.keys(safePayload) });
+  db.flushSnapshot?.();
+  res.json({ data: { restored: true, keys: Object.keys(safePayload), restoredAt: Date.now() } });
 });

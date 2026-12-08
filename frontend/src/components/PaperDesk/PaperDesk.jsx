@@ -22,6 +22,7 @@ export function PaperDesk({
   const [symbol, setSymbol] = useState(selectedSymbol || 'BTCUSDT');
   const [side, setSide] = useState(plan?.side || 'BUY');
   const [orderType, setOrderType] = useState('MARKET');
+  const [stopPrice, setStopPrice] = useState('');
   const [timeInForce, setTimeInForce] = useState('GTC');
   const [entryPrice, setEntryPrice] = useState(initEntry);
   const [stopLoss, setStopLoss] = useState(plan?.stopLoss || (initEntry > 0 ? Number((initEntry - initAtr * 1.5).toFixed(specPrec)) : 0));
@@ -45,18 +46,31 @@ export function PaperDesk({
   const [exposure, setExposure] = useState(null);
   const [execQuality, setExecQuality] = useState(null);
   const [eqCurve, setEqCurve] = useState([]);
+  const [shadowTrades, setShadowTrades] = useState([]);
+  const [corrMatrix, setCorrMatrix] = useState(null);
+  const [editingStrat, setEditingStrat] = useState(null);
   const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
 
   const loadConfig = async () => {
     try {
-      const [rcRes, stRes, spRes, exRes, eqRes, crRes] = await Promise.all([
+      const [rcRes, stRes, spRes, exRes, eqRes, crRes, shRes, corRes] = await Promise.all([
         fetch('/api/risk/config', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies/performance', { credentials: 'include' }).catch(() => null),
         fetch('/api/portfolio/exposure', { credentials: 'include' }).catch(() => null),
         fetch('/api/analytics/execution-quality', { credentials: 'include' }).catch(() => null),
-        fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null)
+        fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null),
+        fetch('/api/shadow/trades', { credentials: 'include' }).catch(() => null),
+        fetch('/api/analytics/correlation', { credentials: 'include' }).catch(() => null)
       ]);
+      if (shRes?.ok) {
+        const j = await shRes.json();
+        if (Array.isArray(j.data)) setShadowTrades(j.data);
+      }
+      if (corRes?.ok) {
+        const j = await corRes.json();
+        if (j.data) setCorrMatrix(j.data);
+      }
       if (rcRes?.ok) {
         const j = await rcRes.json();
         if (j.data) {
@@ -188,6 +202,7 @@ export function PaperDesk({
           orderType,
           timeInForce,
           limitPrice: orderType === 'MARKET' ? undefined : sizedResult.entry,
+          stopPrice: orderType === 'STOP_LIMIT' && Number(stopPrice) > 0 ? Number(stopPrice) : undefined,
           qty: sizedResult.qty,
           stopLoss: sizedResult.stopLoss,
           takeProfit: sizedResult.takeProfit,
@@ -439,6 +454,46 @@ export function PaperDesk({
       setNewStrat({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
       onNotice?.('Strategy saved to Strategy Registry', 'success');
       loadConfig();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      onNotice?.(json.error?.message || 'Strategy validation failed', 'error');
+    }
+  };
+
+  const handleDuplicateStrategy = async (id) => {
+    const res = await fetch(`/api/strategies/${encodeURIComponent(id)}/duplicate`, { method: 'POST', credentials: 'include' });
+    if (res.status === 401) {
+      window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      return;
+    }
+    if (res.ok) {
+      onNotice?.('Strategy duplicated', 'success');
+      loadConfig();
+    }
+  };
+
+  const handleSaveEditedStrategy = async (e) => {
+    e.preventDefault();
+    if (!editingStrat?.id) return;
+    const res = await fetch(`/api/strategies/${encodeURIComponent(editingStrat.id)}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: editingStrat.name,
+        minConfluence: Number(editingStrat.minConfluence),
+        minRRR: Number(editingStrat.minRRR),
+        stopRule: editingStrat.stopRule,
+        riskPerTradePct: Number(editingStrat.riskPerTradePct || 1.0),
+        sessionFilter: editingStrat.sessionFilter || 'ALL_SESSIONS',
+        smcRequired: Boolean(editingStrat.smcRequired),
+        description: editingStrat.description
+      })
+    });
+    if (res.ok) {
+      setEditingStrat(null);
+      onNotice?.('Strategy parameters updated', 'success');
+      loadConfig();
     }
   };
 
@@ -589,16 +644,26 @@ export function PaperDesk({
           </h3>
           {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
-              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) to unlock execution.</span>
+              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) or SHADOW mode.</span>
               {onSetOperatingMode && (
-                <button
-                  type="button"
-                  onClick={() => onSetOperatingMode('MANUAL')}
-                  className="btn"
-                  style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
-                >
-                  Switch to MANUAL (PAPER)
-                </button>
+                <div style={{ display: 'flex', gap: '6px' }}>
+                  <button
+                    type="button"
+                    onClick={() => onSetOperatingMode('MANUAL')}
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
+                  >
+                    Switch to MANUAL (PAPER)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSetOperatingMode('SHADOW')}
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: '11px', borderColor: '#20C9A6', color: '#20C9A6' }}
+                  >
+                    Shadow Mode
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -620,8 +685,15 @@ export function PaperDesk({
                 <option value="MARKET">MARKET</option>
                 <option value="LIMIT">LIMIT</option>
                 <option value="STOP_MARKET">STOP MARKET</option>
+                <option value="STOP_LIMIT">STOP LIMIT</option>
               </select>
             </div>
+            {orderType === 'STOP_LIMIT' && (
+              <div>
+                <label htmlFor="po-stop-px" style={{ fontSize: '10px', color: 'var(--accent-gold)' }}>STOP TRIGGER PRICE</label>
+                <input id="po-stop-px" type="number" step="any" placeholder={String(entryPrice)} value={stopPrice} onChange={e => setStopPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--accent-gold)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              </div>
+            )}
             <div>
               <label htmlFor="po-tif" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TIME IN FORCE</label>
               <select id="po-tif" value={timeInForce} onChange={e => setTimeInForce(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
@@ -936,9 +1008,15 @@ export function PaperDesk({
               <div>
                 <div style={{ fontSize: '12px', fontWeight: 700 }}>{st.name} <span style={{ fontSize: '10px', color: 'var(--accent-cyan)' }}>v{st.version}</span></div>
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)', margin: '3px 0' }}>{st.description}</div>
-                <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}</div>
+                <div style={{ fontSize: '10px', fontFamily: 'var(--font-mono)' }}>
+                  Min Score: {st.minConfluence} • Min R:R {st.minRRR} • {st.stopRule}
+                  {st.smcRequired ? ' • SMC Guard' : ''}
+                  {st.sessionFilter ? ` • ${st.sessionFilter}` : ''}
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' }}>
+                <button onClick={() => setEditingStrat({ ...st })} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Edit</button>
+                <button onClick={() => handleDuplicateStrategy(st.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Clone</button>
                 <button onClick={() => handleToggleStrategy(st)} className="btn" style={{ padding: '3px 8px', fontSize: '10px', color: st.enabled ? '#34d399' : '#94a3b8' }}>
                   {st.enabled ? 'ENABLED' : 'DISABLED'}
                 </button>
@@ -948,6 +1026,107 @@ export function PaperDesk({
               </div>
             </div>
           ))}
+        </div>
+        {editingStrat && (
+          <form onSubmit={handleSaveEditedStrategy} style={{ marginTop: '8px', padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', border: '1px solid var(--accent-cyan)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', fontSize: '11px' }}>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>NAME</label>
+              <input value={editingStrat.name} onChange={e => setEditingStrat({ ...editingStrat, name: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN SCORE</label>
+              <input type="number" min="40" max="100" value={editingStrat.minConfluence} onChange={e => setEditingStrat({ ...editingStrat, minConfluence: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN R:R</label>
+              <input type="number" step="0.1" min="1" max="10" value={editingStrat.minRRR} onChange={e => setEditingStrat({ ...editingStrat, minRRR: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SESSION FILTER</label>
+              <select value={editingStrat.sessionFilter || 'ALL_SESSIONS'} onChange={e => setEditingStrat({ ...editingStrat, sessionFilter: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL_SESSIONS">ALL SESSIONS</option>
+                <option value="LONDON_NY">LONDON + NY</option>
+                <option value="NY_ONLY">NY KILLZONE</option>
+              </select>
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <input type="checkbox" checked={Boolean(editingStrat.smcRequired)} onChange={e => setEditingStrat({ ...editingStrat, smcRequired: e.target.checked })} />
+              Require SMC Confluence
+            </label>
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+              <button type="submit" className="btn btn-primary" style={{ padding: '5px 10px', fontSize: '11px' }}>Save Rules</button>
+              <button type="button" onClick={() => setEditingStrat(null)} className="btn" style={{ padding: '5px 8px', fontSize: '11px' }}>Cancel</button>
+            </div>
+          </form>
+        )}
+      </div>
+
+      {/* Portfolio Correlation Matrix + Shadow Mode Execution Ledger */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+            Portfolio Return Correlation Matrix ({corrMatrix?.timeframe || '1H'})
+          </h3>
+          {corrMatrix?.matrix?.length > 0 ? (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Asset</th>
+                    {corrMatrix.symbols.map(s => <th key={s}>{s}</th>)}
+                  </tr>
+                </thead>
+                <tbody>
+                  {corrMatrix.matrix.map(row => (
+                    <tr key={row.symbol}>
+                      <td><strong>{row.symbol}</strong></td>
+                      {row.correlations.map(cell => (
+                        <td key={cell.symbol} className="mono" style={{ color: cell.value == null ? 'var(--text-muted)' : cell.value > 0.65 ? '#F06464' : cell.value < -0.35 ? '#20C997' : 'var(--text-main)' }}>
+                          {cell.value == null ? '--' : cell.value.toFixed(2)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Loading live multi-asset Pearson correlation matrix...</div>
+          )}
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+              Shadow Execution Ledger ({shadowTrades.length})
+            </h3>
+            {onSetOperatingMode && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 8px', fontSize: '10px', borderColor: executionState?.operatingMode === 'SHADOW' ? '#20C9A6' : undefined }}
+                onClick={() => onSetOperatingMode(executionState?.operatingMode === 'SHADOW' ? 'MANUAL' : 'SHADOW')}
+              >
+                {executionState?.operatingMode === 'SHADOW' ? 'Exit Shadow Mode' : 'Activate Shadow Mode'}
+              </button>
+            )}
+          </div>
+          {shadowTrades.length === 0 ? (
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Shadow Mode evaluates closed-bar strategy signals in real time without modifying paper cash or equity.
+            </div>
+          ) : (
+            <div style={{ maxHeight: '180px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11px' }}>
+              {shadowTrades.slice(0, 12).map(st => (
+                <div key={st.id} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between' }}>
+                  <span><strong>{st.symbol}</strong> {st.side} @ {st.entryPrice} (Score {st.score})</span>
+                  <span className="mono" style={{ color: st.status === 'SHADOW_WIN' ? '#20C997' : st.status === 'SHADOW_LOSS' ? '#F06464' : '#D6B46A' }}>
+                    {st.status} {st.pnlR ? `(${st.pnlR}R)` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

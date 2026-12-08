@@ -615,3 +615,150 @@ test('Regression REG-28..30: User Registration/Login/Verification/Reset, Onboard
     await srv.close();
   }
 });
+
+test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation & Operator Backup/Restore', async () => {
+  const { getSymbolSpec, TIMEFRAME_MS } = await import('@trading-platform/shared');
+  const { StrategyService } = await import('../../backend/src/services/StrategyService.js');
+  const { AutoTraderService } = await import('../../backend/src/services/AutoTraderService.js');
+  const { startIsolatedTestServer } = await import('../test-config/test-server-harness.js');
+
+  // REG-31: BRENT, SPX500, NAS100 & 3m timeframe
+  assert.equal(TIMEFRAME_MS['3m'], 180000);
+  assert.equal(getSymbolSpec('BRENT').assetClass, 'COMMODITY_ENERGY');
+  assert.equal(getSymbolSpec('SPX500').assetClass, 'INDEX');
+  assert.equal(getSymbolSpec('NAS100').assetClass, 'INDEX');
+
+  // REG-32: Strategy validation & duplication
+  const stratSvc = new StrategyService(db);
+  const badCheck = stratSvc.validateStrategy({ name: 'X', assets: [], timeframes: [], minConfluence: 10, minRRR: 0.2, riskPerTradePct: 12 });
+  assert.equal(badCheck.valid, false);
+  assert.ok(badCheck.errors.length >= 4);
+  const firstId = stratSvc.getStrategies()[0].id;
+  const dup = stratSvc.duplicateStrategy(firstId);
+  assert.ok(dup.name.endsWith('(Copy)'));
+  assert.equal(dup.enabled, false);
+  stratSvc.deleteStrategy(dup.id);
+
+  // REG-33: SHADOW operating mode logs hypothetical trade without touching paper cash, and STOP_LIMIT protects fill price
+  const { dataHealthTracker } = await import('../../backend/src/ingest/DataHealthTracker.js');
+  const execCtrl = new ExecutionController({ db });
+  execCtrl.setOperatingMode('SHADOW');
+  db.shadowTrades = [];
+  const rf = new RiskFirewallService({ db, calendarService: new CalendarService([]) });
+  rf.updateConfig({ kill_switch_active: false });
+  const cashBefore = db.paperAccount.cash;
+  const pb = new PaperBrokerService({ db, riskFirewall: rf, journalService: new JournalService(db), executionController: execCtrl });
+  const at = new AutoTraderService({ db, paperBroker: pb, riskFirewall: rf, executionController: execCtrl, strategyService: stratSvc });
+  const now = Date.now();
+  dataHealthTracker.recordTick('BTCUSDT', 95000, now, 'WS');
+  db.saveTick({ symbol: 'BTCUSDT', price: 95000, bid: 94995, ask: 95005, timestamp: now, dataMode: 'LIVE', isSynthetic: false });
+  at.onClosedAnalysis({
+    symbol: 'BTCUSDT',
+    timeframe: '5m',
+    dataHealth: 95,
+    dataMode: 'LIVE',
+    structure: { trend: 'UPTREND' },
+    signal: {
+      direction: 'buy',
+      state: 'CONFIRMED',
+      score: 84,
+      confidence: 80,
+      eventHash: `shd_${now}`,
+      tradePlan: { valid: true, side: 'BUY', entry: 95000, stopLoss: 94000, takeProfit: 97000, targetR: 2.0, sizing: { rejected: false, lots: 0.05, rrr: 2.0 } }
+    }
+  });
+  assert.equal(db.paperAccount.cash, cashBefore);
+  assert.equal(db.shadowTrades.length, 1);
+  assert.equal(db.shadowTrades[0].status, 'SHADOW_OPEN');
+
+  execCtrl.setOperatingMode('MANUAL');
+  pb.db.paperAccount.pendingOrders = [];
+  const slOrder = pb.submitOrder({
+    symbol: 'BTCUSDT',
+    side: 'BUY',
+    orderType: 'STOP_LIMIT',
+    timeInForce: 'GTC',
+    qty: 0.02,
+    stopPrice: 95200,
+    limitPrice: 95300,
+    stopLoss: 94200,
+    takeProfit: 97200,
+    confirmed: true,
+    environment: 'PAPER'
+  });
+  assert.equal(slOrder.pendingOrder.orderType, 'STOP_LIMIT');
+  // Gap past limitPrice (95500 > 95300): converts to resting LIMIT @ 95300 instead of adverse fill!
+  pb.onTick({ symbol: 'BTCUSDT', price: 95500, bid: 95495, ask: 95505, timestamp: Date.now(), isSynthetic: false });
+  const afterGap = db.paperAccount.pendingOrders.find(o => o.id === slOrder.pendingOrder.id);
+  assert.ok(afterGap);
+  assert.equal(afterGap.orderType, 'LIMIT');
+  assert.equal(afterGap.triggerPrice, 95300);
+
+  // REG-34 & REG-35: Endpoints compare-strategies, sensitivity, correlation, and operator-only backup/restore
+  const token = 'op-secret-token-for-auth-suite!';
+  const srv = await startIsolatedTestServer({ authToken: token });
+  try {
+    const tfBars = Array.from({ length: 120 }, (_, i) => ({
+      symbol: 'BTCUSDT',
+      timeframe: '5m',
+      timestamp: Date.UTC(2026, 2, 1) + i * 300000,
+      closeTime: Date.UTC(2026, 2, 1) + (i + 1) * 300000,
+      open: 90000 + Math.sin(i / 4) * 800,
+      high: 90500 + Math.sin(i / 4) * 800,
+      low: 89500 + Math.sin(i / 4) * 800,
+      close: 90100 + Math.sin((i + 1) / 4) * 800,
+      volume: 200,
+      state: 'CLOSED'
+    }));
+    for (const c of tfBars) db.saveCandle(c);
+
+    const cmpRes = await fetch(`${srv.baseUrl}/api/research/compare-strategies`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m' })
+    });
+    assert.equal(cmpRes.status, 200);
+    const cmpJson = await cmpRes.json();
+    assert.equal(cmpJson.data.comparisons.length, 3);
+
+    const sensRes = await fetch(`${srv.baseUrl}/api/research/sensitivity`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSDT', timeframe: '5m' })
+    });
+    assert.equal(sensRes.status, 200);
+    assert.ok((await sensRes.json()).data.grid.length > 0);
+
+    const corrRes = await fetch(`${srv.baseUrl}/api/analytics/correlation?symbols=BTCUSDT&timeframe=5m`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    assert.equal(corrRes.status, 200);
+    assert.equal((await corrRes.json()).data.matrix[0].correlations[0].value, 1);
+
+    // Backup requires strict operator token (end-user cookie denied, operator Bearer allowed)
+    db.users = [];
+    const reg = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'viewer@sidalgo.test', name: 'Viewer', password: 'ViewerPassword123!' })
+    });
+    const viewerCookie = reg.headers.get('set-cookie').split(';')[0];
+    const deniedBackup = await fetch(`${srv.baseUrl}/api/system/backup`, { headers: { Cookie: viewerCookie } });
+    assert.equal(deniedBackup.status, 403);
+
+    const opBackup = await fetch(`${srv.baseUrl}/api/system/backup`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(opBackup.status, 200);
+    const backupJson = await opBackup.json();
+    assert.ok(Array.isArray(backupJson.data.strategies));
+
+    const restoreRes = await fetch(`${srv.baseUrl}/api/system/restore`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ backup: backupJson.data })
+    });
+    assert.equal(restoreRes.status, 200);
+    assert.equal((await restoreRes.json()).data.restored, true);
+  } finally {
+    await srv.close();
+  }
+});

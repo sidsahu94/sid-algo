@@ -33,6 +33,7 @@ export class BacktestEngine {
     spreadPips = 1.0,
     commissionPerLot = 5.0,
     slippagePips = 0.5,
+    fundingRateBpsPerDay = 0,
     quoteToUsdRate = null
   }) {
     this.symbol = symbol;
@@ -45,8 +46,10 @@ export class BacktestEngine {
     this.spread = spreadPips * this.spec.pipSize;
     this.commissionPerLot = commissionPerLot;
     this.slippage = slippagePips * this.spec.pipSize;
+    this.fundingRateBpsPerDay = Math.max(0, Number(fundingRateBpsPerDay) || 0);
 
     this.trades = [];
+    this.equityCurve = [];
     this.ambiguousTradesCount = 0;
   }
 
@@ -54,6 +57,9 @@ export class BacktestEngine {
     let openPosition = null;
     let pendingOrder = null;
     let balance = this.initialCapital;
+    this.equityCurve = this.candles.length > 20
+      ? [{ time: this.candles[20].timestamp, balance: Number(balance.toFixed(2)) }]
+      : [];
 
     for (let i = 20; i < this.candles.length; i++) {
       const currentBar = this.candles[i];
@@ -109,10 +115,16 @@ export class BacktestEngine {
             ? Math.max(0.5, Number((openPosition.lots * 0.005).toFixed(2)))
             : Number((openPosition.lots * this.commissionPerLot).toFixed(2));
 
-          const netPnl = Number((grossPnl - commissionCost).toFixed(2));
+          const holdingDays = Math.max(0, (currentBar.timestamp - openPosition.entryTime) / 86400000);
+          const positionNotionalUsd = openPosition.entryPrice * openPosition.lots * this.spec.contractSize * quoteToUsd;
+          const fundingCost = Number((positionNotionalUsd * (this.fundingRateBpsPerDay / 10000) * holdingDays).toFixed(2));
+
+          const netPnl = Number((grossPnl - commissionCost - fundingCost).toFixed(2));
           const rMultiple = stopDist > 0 ? Number((profitDist / stopDist).toFixed(2)) : 0;
 
           balance += netPnl;
+          const roundedBal = Number(balance.toFixed(2));
+          this.equityCurve.push({ time: currentBar.timestamp, balance: roundedBal });
 
           this.trades.push({
             id: `bt_${this.trades.length + 1}`,
@@ -129,7 +141,8 @@ export class BacktestEngine {
             pnl: netPnl,
             rMultiple,
             commission: commissionCost,
-            balanceAfter: Number(balance.toFixed(2))
+            fundingCost,
+            balanceAfter: roundedBal
           });
 
           openPosition = null;
@@ -158,6 +171,7 @@ export class BacktestEngine {
       finalBalance: Number(balance.toFixed(2)),
       ambiguousTradesCount: this.ambiguousTradesCount,
       trades: this.trades,
+      equityCurve: this.equityCurve,
       metrics
     };
   }

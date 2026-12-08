@@ -35,6 +35,9 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [simStopMult, setSimStopMult] = useState(1.5);
   const [simTpMult, setSimTpMult] = useState(3.0);
   const [simResult, setSimResult] = useState(null);
+  const [compareResults, setCompareResults] = useState(null);
+  const [sensitivityGrid, setSensitivityGrid] = useState(null);
+  const [quantLoading, setQuantLoading] = useState(false);
 
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
@@ -302,6 +305,54 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     }
   };
 
+  const handleRunCompare = async () => {
+    setQuantLoading(true);
+    try {
+      const res = await fetch('/api/research/compare-strategies', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Strategy comparison failed');
+      setCompareResults(json.data);
+      onNotice?.(`Compared ${json.data.comparisons?.length || 0} variants on real ${symbol} bars`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setQuantLoading(false);
+    }
+  };
+
+  const handleRunSensitivity = async () => {
+    setQuantLoading(true);
+    try {
+      const res = await fetch('/api/research/sensitivity', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol, timeframe: '5m' })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Sensitivity sweep failed');
+      setSensitivityGrid(json.data);
+      onNotice?.(`Sensitivity grid completed (${json.data.grid?.length || 0} combinations)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setQuantLoading(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
@@ -319,6 +370,12 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           </button>
           <button onClick={handleRunWalkForward} disabled={btLoading} className="btn">
             🔀 Walk-Forward 70/30 OOS ({symbol})
+          </button>
+          <button onClick={handleRunCompare} disabled={quantLoading} className="btn">
+            ⚖ Compare Variants
+          </button>
+          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn">
+            ⊞ Sensitivity Grid
           </button>
         </div>
       </div>
@@ -426,12 +483,33 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             Historical BacktestEngine Result ({symbol})
           </h3>
           {btResult ? (
-            <div className="responsive-4col" style={{ fontSize: '12px' }}>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Trades: <strong>{btResult.trades.length}</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Win Rate: <strong>{btResult.metrics?.winRate ?? 0}%</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Final $: <strong>${btResult.finalBalance?.toLocaleString()}</strong></div>
-              <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>PF: <strong>{btResult.metrics?.profitFactor ?? 0}</strong></div>
-            </div>
+            <>
+              <div className="responsive-4col" style={{ fontSize: '12px' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Trades: <strong>{btResult.trades.length}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Win Rate: <strong>{btResult.metrics?.winRate ?? 0}%</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>Final $: <strong>${btResult.finalBalance?.toLocaleString()}</strong></div>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>PF: <strong>{btResult.metrics?.profitFactor ?? 0}</strong></div>
+              </div>
+              {Array.isArray(btResult.equityCurve) && btResult.equityCurve.length > 1 && (() => {
+                const pts = btResult.equityCurve;
+                const minB = Math.min(...pts.map(p => p.balance));
+                const maxB = Math.max(...pts.map(p => p.balance));
+                const span = maxB - minB || 1;
+                const d = pts.map((p, idx) => {
+                  const x = (idx / (pts.length - 1)) * 300;
+                  const y = 44 - ((p.balance - minB) / span) * 38;
+                  return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                }).join(' ');
+                return (
+                  <div style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '3px' }}>Backtest Equity Curve ({pts.length} points)</div>
+                    <svg viewBox="0 0 300 48" style={{ width: '100%', height: '48px', display: 'block' }}>
+                      <path d={d} fill="none" stroke={btResult.finalBalance >= btResult.initialCapital ? '#20C997' : '#F06464'} strokeWidth="1.8" />
+                    </svg>
+                  </div>
+                );
+              })()}
+            </>
           ) : (
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Click "Run Real EMA Backtest" above to evaluate real historical bars with spread, slippage &amp; commission.</div>
           )}
@@ -538,6 +616,65 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           )}
         </div>
       </div>
+
+      {/* STRATEGY COMPARISON & PARAMETER SENSITIVITY MATRIX */}
+      {(compareResults || sensitivityGrid) && (
+        <div className="responsive-2col">
+          {compareResults && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
+                Strategy Variant Comparison ({compareResults.symbol} · {compareResults.candleCount} bars)
+              </h3>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Variant</th><th>Trades</th><th>Win %</th><th>PF</th><th>Max DD</th><th>Final $</th></tr>
+                  </thead>
+                  <tbody>
+                    {compareResults.comparisons.map((row) => (
+                      <tr key={row.name}>
+                        <td><strong>{row.name}</strong></td>
+                        <td className="mono">{row.metrics?.totalTrades ?? 0}</td>
+                        <td className="mono">{row.metrics?.winRate ?? 0}%</td>
+                        <td className="mono">{row.metrics?.profitFactor ?? 0}</td>
+                        <td className="mono">{row.metrics?.maxDrawdownPct ?? 0}%</td>
+                        <td className="mono" style={{ color: row.finalBalance >= 25000 ? '#20C997' : '#F06464' }}>${row.finalBalance?.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {sensitivityGrid && (
+            <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+                EMA Parameter Sensitivity Matrix ({sensitivityGrid.symbol})
+              </h3>
+              <div style={{ overflowX: 'auto', maxHeight: '240px' }}>
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Fast / Slow</th><th>Trades</th><th>Win %</th><th>PF</th><th>Sharpe</th><th>Net P&amp;L</th></tr>
+                  </thead>
+                  <tbody>
+                    {sensitivityGrid.grid.map((cell) => (
+                      <tr key={`${cell.fastPeriod}-${cell.slowPeriod}`}>
+                        <td className="mono"><strong>EMA {cell.fastPeriod}/{cell.slowPeriod}</strong></td>
+                        <td className="mono">{cell.trades}</td>
+                        <td className="mono">{cell.winRate}%</td>
+                        <td className="mono">{cell.profitFactor}</td>
+                        <td className="mono">{cell.sharpeRatio}</td>
+                        <td className="mono" style={{ color: cell.netPnl >= 0 ? '#20C997' : '#F06464' }}>${cell.netPnl}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
