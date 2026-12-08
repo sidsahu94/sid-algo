@@ -1,6 +1,6 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-08T11:37:40.298Z`
+Generated at: `2026-12-08T11:46:55.737Z`
 Total source/doc files included: **235**
 
 ## Repository File Tree
@@ -6816,6 +6816,25 @@ apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
       feedHealth: evaluated.snapshot.feedHealth
     }
   });
+}));
+
+apiRouter.get('/ema-observer/validate', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.query.symbol || 'XAUUSD');
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!rawSym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  if (db.getCandles(sym, timeframe, 500).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.runHistoricalValidation({
+    symbol: sym,
+    timeframe,
+    walkForwardSplitPct: Number(req.query.splitPct) || 0.7
+  });
+  res.json({ data: result });
 }));
 
 apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async (req, res) => {
@@ -16859,6 +16878,11 @@ test('EmaObserver REST API integration endpoints: status, config, candles, alert
     assert.equal(valRes.status, 200);
     const valJson = await valRes.json();
     assert.ok(valJson.data.filtering.alertsBeforeFiltering >= valJson.data.filtering.alertsAfterFiltering);
+
+    const valGetRes = await fetch(`${baseUrl}/api/ema-observer/validate?symbol=XAUUSD&timeframe=5m`);
+    assert.equal(valGetRes.status, 200);
+    const valGetJson = await valGetRes.json();
+    assert.equal(valGetJson.data.symbol, 'XAUUSD');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -19455,6 +19479,7 @@ export function App() {
                   lastEmaAlert={lastEmaAlert}
                   lastEmaSnapshot={lastEmaSnapshot}
                   wsStatus={wsStatus}
+                  authenticated={Boolean(authState.authenticated)}
                   onNotice={pushToast}
                 />
               )}
@@ -22513,6 +22538,7 @@ export function EmaObserverView({
   lastEmaAlert = null,
   lastEmaSnapshot = null,
   wsStatus = 'connected',
+  authenticated = true,
   onNotice
 }) {
   const [tab, setTab] = useState('DASHBOARD'); // DASHBOARD | CHART | ALERTS | VALIDATION | SETTINGS
@@ -22643,11 +22669,13 @@ export function EmaObserverView({
       } catch {}
     }
 
-    fetch(`/api/ema-observer/notifications/${encodeURIComponent(lastEmaAlert.id)}/ack`, {
-      method: 'POST',
-      credentials: 'include'
-    }).catch(() => {});
-  }, [lastEmaAlert]);
+    if (authenticated) {
+      fetch(`/api/ema-observer/notifications/${encodeURIComponent(lastEmaAlert.id)}/ack`, {
+        method: 'POST',
+        credentials: 'include'
+      }).catch(() => {});
+    }
+  }, [lastEmaAlert, authenticated]);
 
   const handleSelectAlertDetail = async (evtOrId) => {
     const id = typeof evtOrId === 'string' ? evtOrId : evtOrId?.id;
@@ -22688,23 +22716,32 @@ export function EmaObserverView({
   const handleEvaluateNow = async () => {
     setEvaluating(true);
     try {
-      await fetch('/api/ema-observer/evaluate', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ symbol: chartSymbol, timeframe: chartTf })
-      });
+      if (authenticated) {
+        const res = await fetch('/api/ema-observer/evaluate', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: chartSymbol, timeframe: chartTf })
+        });
+        if (res.status === 401) {
+          onNotice?.('Sign in to trigger alert emissions; refreshing live market snapshots cleanly.', 'info');
+        }
+      }
       await Promise.all([loadChartBundle(chartSymbol, chartTf), loadAlerts(), loadStatus()]);
-      onNotice?.(`Evaluated ${chartSymbol} (${chartTf}) around 10 EMA & MAGNETIC LINE`, 'info');
+      onNotice?.(`Refreshed ${chartSymbol} (${chartTf}) 10 EMA & MAGNETIC LINE observation`, 'info');
     } catch {} finally {
       setEvaluating(false);
     }
   };
 
   const handleMarkAllRead = async () => {
-    try {
-      await fetch('/api/ema-observer/alerts/read-all', { method: 'POST', credentials: 'include' });
+    if (!authenticated) {
       setUnreadCount(0);
+      return;
+    }
+    try {
+      const res = await fetch('/api/ema-observer/alerts/read-all', { method: 'POST', credentials: 'include' });
+      if (res.ok) setUnreadCount(0);
     } catch {}
   };
 
@@ -23213,15 +23250,23 @@ export function EmaObserverView({
                 onClick={async () => {
                   setValRunning(true);
                   try {
-                    const res = await fetch('/api/ema-observer/validate', {
-                      method: 'POST',
-                      credentials: 'include',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ symbol: valSymbol, timeframe: valTf, configPatch: cfg || {} })
-                    });
+                    let res = authenticated
+                      ? await fetch('/api/ema-observer/validate', {
+                          method: 'POST',
+                          credentials: 'include',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ symbol: valSymbol, timeframe: valTf, configPatch: cfg || {} })
+                        })
+                      : await fetch(`/api/ema-observer/validate?symbol=${encodeURIComponent(valSymbol)}&timeframe=${encodeURIComponent(valTf)}`, { credentials: 'include' });
+                    if (res.status === 401) {
+                      res = await fetch(`/api/ema-observer/validate?symbol=${encodeURIComponent(valSymbol)}&timeframe=${encodeURIComponent(valTf)}`, { credentials: 'include' });
+                    }
                     const json = await res.json();
                     if (json.data) setValResult(json.data);
-                  } catch {} finally {
+                    else if (!res.ok) onNotice?.(json.error?.message || 'Validation request failed', 'error');
+                  } catch (err) {
+                    onNotice?.(err.message || 'Validation failed', 'error');
+                  } finally {
                     setValRunning(false);
                   }
                 }}

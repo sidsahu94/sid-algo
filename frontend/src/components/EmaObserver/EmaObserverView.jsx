@@ -54,6 +54,7 @@ export function EmaObserverView({
   lastEmaAlert = null,
   lastEmaSnapshot = null,
   wsStatus = 'connected',
+  authenticated = true,
   onNotice
 }) {
   const [tab, setTab] = useState('DASHBOARD'); // DASHBOARD | CHART | ALERTS | VALIDATION | SETTINGS
@@ -184,11 +185,13 @@ export function EmaObserverView({
       } catch {}
     }
 
-    fetch(`/api/ema-observer/notifications/${encodeURIComponent(lastEmaAlert.id)}/ack`, {
-      method: 'POST',
-      credentials: 'include'
-    }).catch(() => {});
-  }, [lastEmaAlert]);
+    if (authenticated) {
+      fetch(`/api/ema-observer/notifications/${encodeURIComponent(lastEmaAlert.id)}/ack`, {
+        method: 'POST',
+        credentials: 'include'
+      }).catch(() => {});
+    }
+  }, [lastEmaAlert, authenticated]);
 
   const handleSelectAlertDetail = async (evtOrId) => {
     const id = typeof evtOrId === 'string' ? evtOrId : evtOrId?.id;
@@ -229,23 +232,32 @@ export function EmaObserverView({
   const handleEvaluateNow = async () => {
     setEvaluating(true);
     try {
-      await fetch('/api/ema-observer/evaluate', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ symbol: chartSymbol, timeframe: chartTf })
-      });
+      if (authenticated) {
+        const res = await fetch('/api/ema-observer/evaluate', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol: chartSymbol, timeframe: chartTf })
+        });
+        if (res.status === 401) {
+          onNotice?.('Sign in to trigger alert emissions; refreshing live market snapshots cleanly.', 'info');
+        }
+      }
       await Promise.all([loadChartBundle(chartSymbol, chartTf), loadAlerts(), loadStatus()]);
-      onNotice?.(`Evaluated ${chartSymbol} (${chartTf}) around 10 EMA & MAGNETIC LINE`, 'info');
+      onNotice?.(`Refreshed ${chartSymbol} (${chartTf}) 10 EMA & MAGNETIC LINE observation`, 'info');
     } catch {} finally {
       setEvaluating(false);
     }
   };
 
   const handleMarkAllRead = async () => {
-    try {
-      await fetch('/api/ema-observer/alerts/read-all', { method: 'POST', credentials: 'include' });
+    if (!authenticated) {
       setUnreadCount(0);
+      return;
+    }
+    try {
+      const res = await fetch('/api/ema-observer/alerts/read-all', { method: 'POST', credentials: 'include' });
+      if (res.ok) setUnreadCount(0);
     } catch {}
   };
 
@@ -754,15 +766,23 @@ export function EmaObserverView({
                 onClick={async () => {
                   setValRunning(true);
                   try {
-                    const res = await fetch('/api/ema-observer/validate', {
-                      method: 'POST',
-                      credentials: 'include',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ symbol: valSymbol, timeframe: valTf, configPatch: cfg || {} })
-                    });
+                    let res = authenticated
+                      ? await fetch('/api/ema-observer/validate', {
+                          method: 'POST',
+                          credentials: 'include',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ symbol: valSymbol, timeframe: valTf, configPatch: cfg || {} })
+                        })
+                      : await fetch(`/api/ema-observer/validate?symbol=${encodeURIComponent(valSymbol)}&timeframe=${encodeURIComponent(valTf)}`, { credentials: 'include' });
+                    if (res.status === 401) {
+                      res = await fetch(`/api/ema-observer/validate?symbol=${encodeURIComponent(valSymbol)}&timeframe=${encodeURIComponent(valTf)}`, { credentials: 'include' });
+                    }
                     const json = await res.json();
                     if (json.data) setValResult(json.data);
-                  } catch {} finally {
+                    else if (!res.ok) onNotice?.(json.error?.message || 'Validation request failed', 'error');
+                  } catch (err) {
+                    onNotice?.(err.message || 'Validation failed', 'error');
+                  } finally {
                     setValRunning(false);
                   }
                 }}

@@ -801,6 +801,7 @@ export function App() {
                   lastEmaAlert={lastEmaAlert}
                   lastEmaSnapshot={lastEmaSnapshot}
                   wsStatus={wsStatus}
+                  authenticated={Boolean(authState.authenticated)}
                   onNotice={pushToast}
                 />
               )}

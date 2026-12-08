@@ -2440,6 +2440,25 @@ apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
   });
 }));
 
+apiRouter.get('/ema-observer/validate', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.query.symbol || 'XAUUSD');
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!rawSym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  if (db.getCandles(sym, timeframe, 500).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.runHistoricalValidation({
+    symbol: sym,
+    timeframe,
+    walkForwardSplitPct: Number(req.query.splitPct) || 0.7
+  });
+  res.json({ data: result });
+}));
+
 apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async (req, res) => {
   const rawSym = validateSymbolParam(req.body?.symbol || 'XAUUSD');
   const timeframe = String(req.body?.timeframe || '5m');

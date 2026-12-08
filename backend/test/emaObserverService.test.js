@@ -187,6 +187,11 @@ test('EmaObserver REST API integration endpoints: status, config, candles, alert
     assert.equal(valRes.status, 200);
     const valJson = await valRes.json();
     assert.ok(valJson.data.filtering.alertsBeforeFiltering >= valJson.data.filtering.alertsAfterFiltering);
+
+    const valGetRes = await fetch(`${baseUrl}/api/ema-observer/validate?symbol=XAUUSD&timeframe=5m`);
+    assert.equal(valGetRes.status, 200);
+    const valGetJson = await valGetRes.json();
+    assert.equal(valGetJson.data.symbol, 'XAUUSD');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
