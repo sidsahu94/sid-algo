@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sid-algo-shell-v4';
+const CACHE_NAME = 'sid-algo-shell-v5';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',
@@ -8,7 +8,7 @@ const PRECACHE_URLS = [
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png',
-  '/logo-sid-algo.webp'
+  '/logo-sid-algo.png'
 ];
 
 async function trimCache(cacheName, maxEntries) {

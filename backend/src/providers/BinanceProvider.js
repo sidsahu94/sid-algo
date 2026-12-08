@@ -123,9 +123,12 @@ export class BinanceProvider extends MarketDataProvider {
     for (const s of symbols) {
       const lower = s.toLowerCase().replace(/[/_-]/g, '');
       streams.push(`${lower}@kline_1m`);
+      streams.push(`${lower}@trade`);
+      streams.push(`${lower}@bookTicker`);
       streams.push(`${lower}@miniTicker`);
     }
 
+    this.subscribedStreams = new Set(streams);
     this._connectWs(streams, onError);
 
     return () => {
@@ -216,17 +219,88 @@ export class BinanceProvider extends MarketDataProvider {
       for (const sub of this.subscribers) {
         sub(event);
       }
-    } else if (data.e === '24hrMiniTicker') {
+    } else if (data.e === 'trade') {
+      const price = Number(data.p);
+      if (!Number.isFinite(price) || price <= 0) return;
+      const size = Number(data.q);
       const event = {
         type: 'tick',
         symbol: data.s,
-        price: Number(data.c),
-        timestamp: data.E,
-        feed: this.id
+        price,
+        size: Number.isFinite(size) && size > 0 ? size : undefined,
+        side: data.m ? 'SELL' : 'BUY',
+        tradeId: data.t,
+        timestamp: Number(data.T || data.E) || Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        priceSide: 'last',
+        dataMode: 'LIVE',
+        isSynthetic: false
       };
       for (const sub of this.subscribers) {
         sub(event);
       }
+    } else if (!data.e && data.s && data.b !== undefined && data.a !== undefined) {
+      const bid = Number(data.b);
+      const ask = Number(data.a);
+      if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return;
+      const event = {
+        type: 'tick',
+        symbol: data.s,
+        price: Number(((bid + ask) / 2).toFixed(6)),
+        bid,
+        ask,
+        timestamp: Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        priceSide: 'bid_ask',
+        dataMode: 'LIVE',
+        isSynthetic: false
+      };
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    } else if (data.e === '24hrMiniTicker') {
+      const last = Number(data.c);
+      const open24h = Number(data.o);
+      const changePct = open24h > 0 ? Number((((last - open24h) / open24h) * 100).toFixed(2)) : undefined;
+      const event = {
+        type: 'tick',
+        symbol: data.s,
+        price: last,
+        prevClose: open24h > 0 ? open24h : undefined,
+        changePct,
+        volume24h: Number.isFinite(Number(data.v)) ? Number(data.v) : undefined,
+        timestamp: data.E || Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        dataMode: 'LIVE',
+        isSynthetic: false
+      };
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    }
+  }
+
+  subscribeSymbols(symbols = []) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const params = [];
+    for (const s of symbols) {
+      const lower = String(s || '').toLowerCase().replace(/[/_-]/g, '');
+      if (!lower) continue;
+      for (const suffix of ['@kline_1m', '@trade', '@bookTicker', '@miniTicker']) {
+        const stream = `${lower}${suffix}`;
+        if (!this.subscribedStreams?.has(stream)) {
+          this.subscribedStreams?.add(stream);
+          params.push(stream);
+        }
+      }
+    }
+    if (params.length > 0) {
+      try {
+        this.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params, id: Date.now() }));
+      } catch {}
     }
   }
 }

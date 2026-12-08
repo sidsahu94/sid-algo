@@ -534,10 +534,10 @@ export function useMarketStore() {
     loadAnalysis(selectedSymbol, selectedTimeframe, false, controller.signal);
     checkHealth(selectedSymbol, controller.signal);
 
-    // Filter live WS stream per active symbol when connected
+    // Clear symbol filter so all Home cards, Watchlist, Topbar, and active Chart tick in real time
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       try {
-        wsRef.current.send(JSON.stringify({ action: 'subscribe', symbols: [selectedSymbol] }));
+        wsRef.current.send(JSON.stringify({ action: 'subscribe', symbols: [] }));
       } catch {}
     }
 
@@ -571,7 +571,7 @@ export function useMarketStore() {
           attempt = 0;
           setWsStatus('connected');
           try {
-            ws.send(JSON.stringify({ action: 'subscribe', symbols: [selectedSymbolRef.current] }));
+            ws.send(JSON.stringify({ action: 'subscribe', symbols: [] }));
           } catch {}
 
           // Post-reconnect backfill of missed bars & state
@@ -609,10 +609,13 @@ export function useMarketStore() {
               }
               wsRef.current._pendingTicks.set(tick.symbol, tick);
 
-              if (!wsRef.current._tickFlushTimer) {
-                wsRef.current._tickFlushTimer = setTimeout(() => {
+              if (!wsRef.current._tickFlushHandle) {
+                const flushTicks = () => {
                   const batch = wsRef.current?._pendingTicks;
-                  if (wsRef.current) wsRef.current._tickFlushTimer = null;
+                  if (wsRef.current) {
+                    wsRef.current._tickFlushHandle = null;
+                    wsRef.current._tickFlushKind = null;
+                  }
                   if (!isMounted || !batch || batch.size === 0) return;
 
                   const entries = Array.from(batch.values());
@@ -621,7 +624,14 @@ export function useMarketStore() {
                   const selTick = activeMap.get(selectedSymbolRef.current);
 
                   if (selTick) {
-                    setActiveTick(selTick);
+                    const normalizedTick = {
+                      ...selTick,
+                      dataMode: selTick.dataMode || (selTick.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+                    };
+                    setActiveTick(normalizedTick);
+                    if (!selTick.isSynthetic && normalizedTick.dataMode === 'LIVE') {
+                      setDataHealth((h) => (h < 60 ? 92 : h));
+                    }
                     const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
                     const bucketTs = Math.floor((selTick.timestamp || Date.now()) / stepMs) * stepMs;
 
@@ -666,11 +676,22 @@ export function useMarketStore() {
                         ...item,
                         price: t.price,
                         changePct: t.changePct ?? item.changePct,
+                        timestamp: t.timestamp ?? item.timestamp,
+                        feed: t.feed ?? item.feed,
+                        dataHealth: (!t.isSynthetic && (!t.dataMode || t.dataMode === 'LIVE') && (item.dataHealth ?? 0) < 60)
+                          ? 92
+                          : item.dataHealth,
                         dataMode: t.dataMode || (t.isSynthetic ? 'SYNTHETIC' : 'LIVE')
                       };
                     })
                   );
-                }, 180);
+                };
+
+                const useRaf = typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden);
+                wsRef.current._tickFlushKind = useRaf ? 'raf' : 'timeout';
+                wsRef.current._tickFlushHandle = useRaf
+                  ? requestAnimationFrame(flushTicks)
+                  : setTimeout(flushTicks, 16);
               }
             } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed' || payload.type === 'candle.revised') {
               const candle = payload.data;
@@ -679,7 +700,16 @@ export function useMarketStore() {
                   const idx = prev.findIndex((c) => c.timestamp === candle.timestamp);
                   if (idx >= 0) {
                     const updated = [...prev];
-                    updated[idx] = candle;
+                    if (payload.type === 'candle.forming') {
+                      const cur = prev[idx];
+                      updated[idx] = {
+                        ...candle,
+                        high: Math.max(cur.high, candle.high),
+                        low: Math.min(cur.low, candle.low)
+                      };
+                    } else {
+                      updated[idx] = candle;
+                    }
                     return updated;
                   }
                   return [...prev, candle].sort((a, b) => a.timestamp - b.timestamp).slice(-200);
@@ -753,7 +783,13 @@ export function useMarketStore() {
     return () => {
       isMounted = false;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (ws?._tickFlushTimer) clearTimeout(ws._tickFlushTimer);
+      if (ws?._tickFlushHandle) {
+        if (ws._tickFlushKind === 'raf' && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(ws._tickFlushHandle);
+        } else {
+          clearTimeout(ws._tickFlushHandle);
+        }
+      }
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;

@@ -14,9 +14,25 @@ export class CandleBuilder {
   constructor(onCandleClosed, onCandleForming, onCandleRevised = null) {
     this.formingCandles = new Map(); // key: `${feed}:${symbol}:${timeframe}` -> candle
     this.closedCache = new Map();    // key: `${feed}:${symbol}:${timeframe}:${ts}` -> closed candle
+    this.seededBars = new Map();     // key: `${symbol}:${timeframe}:${ts}` -> partial historical forming bar
     this.onCandleClosed = onCandleClosed || (() => {});
     this.onCandleForming = onCandleForming || (() => {});
     this.onCandleRevised = onCandleRevised || (() => {});
+  }
+
+  /**
+   * Preserves an in-progress bar fetched from REST history so incoming ticks mid-bar
+   * extend its true open/high/low instead of resetting it to a single-tick flat dash.
+   */
+  seedFormingBar(bar) {
+    if (!bar || !bar.symbol || !bar.timeframe || !Number.isFinite(bar.timestamp)) return;
+    if (!Number.isFinite(bar.open) || !Number.isFinite(bar.high) || !Number.isFinite(bar.low)) return;
+    const key = `${bar.symbol}:${bar.timeframe}:${bar.timestamp}`;
+    this.seededBars.set(key, { ...bar });
+    if (this.seededBars.size > 400) {
+      const oldest = this.seededBars.keys().next().value;
+      this.seededBars.delete(oldest);
+    }
   }
 
   /**
@@ -62,17 +78,23 @@ export class CandleBuilder {
     const current = this.formingCandles.get(key);
 
     if (!current) {
+      const seedKey = `${input.symbol}:${timeframe}:${barTimestamp}`;
+      const seed = this.seededBars.get(seedKey);
+      const canUseSeed = seed
+        && Number.isFinite(seed.close)
+        && seed.close > 0
+        && Math.abs(seed.close - input.open) / seed.close < 0.01;
       const newCandle = {
         symbol: input.symbol,
         timeframe,
         feed: input.feed,
         timestamp: barTimestamp,
         closeTime: barTimestamp + stepMs,
-        open: input.open,
-        high: input.high,
-        low: input.low,
+        open: canUseSeed ? seed.open : input.open,
+        high: canUseSeed ? Math.max(seed.high, input.high) : input.high,
+        low: canUseSeed ? Math.min(seed.low, input.low) : input.low,
         close: input.close,
-        volume: input.volume,
+        volume: canUseSeed ? Math.max(Number(seed.volume) || 0, input.volume) : input.volume,
         tickCount: input.tickIncrement,
         state: 'FORMING',
         volumeType: input.volumeType,

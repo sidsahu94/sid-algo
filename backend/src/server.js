@@ -204,32 +204,77 @@ const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('US
 const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
 
 const bybit = providerRegistry.get('bybit-spot');
+const binance = providerRegistry.get('binance-spot');
+const coinbase = providerRegistry.get('coinbase-spot');
+const swissquote = providerRegistry.get('swissquote-bbo');
 const yahoo = providerRegistry.get('yahoo-finance');
 let bybitStallTimer = null;
 
+// Arbitrates primary live feed per symbol so overlapping backup feeds never interleave ticks/volume,
+// while automatically failing over in <4s if the primary exchange WS blocks or stalls (e.g. Render US).
+const FEED_PRIORITY = {
+  'bybit-spot': 1,
+  'swissquote-bbo': 1,
+  'binance-spot': 2,
+  'oanda-fx': 2,
+  'coinbase-spot': 3,
+  'yahoo-finance': 5
+};
+const activeFeedBySymbol = new Map();
+
+function routeMarketEvent(event, feedId) {
+  const sym = event?.symbol;
+  if (!sym) return;
+  const now = Date.now();
+  const prio = FEED_PRIORITY[feedId] ?? 4;
+  const active = activeFeedBySymbol.get(sym);
+
+  if (!active || active.feed === feedId || prio <= active.prio || (now - active.lastSeenAt > 4000)) {
+    activeFeedBySymbol.set(sym, { feed: feedId, prio, lastSeenAt: now });
+    pipeline.processRawEvent(event, feedId);
+  }
+}
+
 if (bybit && cryptoSymbols.length > 0) {
   let cryptoPromotedToYahoo = false;
-  let lastBybitDataAt = Date.now();
+  let lastCryptoWsAt = Date.now();
   bybit.subscribe({
     symbols: cryptoSymbols,
     onData: (event) => {
-      lastBybitDataAt = Date.now();
-      pipeline.processRawEvent(event, 'bybit-spot');
+      lastCryptoWsAt = Date.now();
+      routeMarketEvent(event, 'bybit-spot');
     },
     onError: (err) => {
       console.warn('[Ingestion] Bybit notice:', err.message);
-      if (!cryptoPromotedToYahoo && yahoo) {
-        cryptoPromotedToYahoo = true;
-        console.warn('[Ingestion] Activating Yahoo live crypto fallback feed for', cryptoSymbols.join(', '));
-        yahoo.subscribeSymbols(cryptoSymbols);
-      }
     }
   });
 
+  if (binance && process.env.BINANCE_ENABLED !== 'false') {
+    binance.subscribe({
+      symbols: cryptoSymbols,
+      onData: (event) => {
+        lastCryptoWsAt = Date.now();
+        routeMarketEvent(event, 'binance-spot');
+      },
+      onError: () => {}
+    });
+  }
+
+  if (coinbase) {
+    coinbase.subscribe({
+      symbols: cryptoSymbols,
+      onData: (event) => {
+        lastCryptoWsAt = Date.now();
+        routeMarketEvent(event, 'coinbase-spot');
+      },
+      onError: () => {}
+    });
+  }
+
   bybitStallTimer = setInterval(() => {
-    if (!cryptoPromotedToYahoo && yahoo && Date.now() - lastBybitDataAt > 15000) {
+    if (!cryptoPromotedToYahoo && yahoo && Date.now() - lastCryptoWsAt > 15000) {
       cryptoPromotedToYahoo = true;
-      console.warn('[Ingestion] Bybit 15s feed stall detected; activating Yahoo crypto fallback for', cryptoSymbols.join(', '));
+      console.warn('[Ingestion] All crypto WS feeds stalled 15s; activating Yahoo crypto fallback for', cryptoSymbols.join(', '));
       yahoo.subscribeSymbols(cryptoSymbols);
     }
   }, 5000);
@@ -238,11 +283,25 @@ if (bybit && cryptoSymbols.length > 0) {
 
 // Keep core FX reference rates warm for accurate USD account currency conversion without polluting UI watchlist
 const fxReferenceSymbols = ['USDCAD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDINR'].filter(s => !yahooSymbols.includes(s));
-if (yahoo && (yahooSymbols.length > 0 || fxReferenceSymbols.length > 0)) {
+const allNonCryptoSymbols = [...new Set([...yahooSymbols, ...fxReferenceSymbols])];
+
+const swissquoteSymbols = swissquote
+  ? allNonCryptoSymbols.filter(s => swissquote.supportsSymbol(s))
+  : [];
+if (swissquote && swissquoteSymbols.length > 0) {
+  swissquote.subscribe({
+    symbols: swissquoteSymbols,
+    pollIntervalMs: 300,
+    onData: (event) => routeMarketEvent(event, 'swissquote-bbo'),
+    onError: () => {}
+  });
+}
+
+if (yahoo && allNonCryptoSymbols.length > 0) {
   yahoo.subscribe({
-    symbols: [...yahooSymbols, ...fxReferenceSymbols],
-    pollIntervalMs: 8000,
-    onData: (event) => pipeline.processRawEvent(event, 'yahoo-finance')
+    symbols: allNonCryptoSymbols,
+    pollIntervalMs: 2500,
+    onData: (event) => routeMarketEvent(event, 'yahoo-finance')
   });
 }
 
@@ -254,8 +313,27 @@ async function prefillSymbol(sym) {
       providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
       providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
     ]);
-    for (const bar of bars5m) db.saveCandle(bar);
-    for (const bar of bars1h) db.saveCandle(bar);
+    if (bars5m.length > 0 && bars5m[bars5m.length - 1].feed === 'swissquote-spot-aligned') {
+      db.replaceCandles(sym, '5m', bars5m);
+    } else {
+      for (const bar of bars5m) db.saveCandle(bar);
+    }
+    if (bars1h.length > 0 && bars1h[bars1h.length - 1].feed === 'swissquote-spot-aligned') {
+      db.replaceCandles(sym, '1H', bars1h);
+    } else {
+      for (const bar of bars1h) db.saveCandle(bar);
+    }
+
+    const now = Date.now();
+    const last5m = bars5m[bars5m.length - 1];
+    const last1h = bars1h[bars1h.length - 1];
+    if (last5m && last5m.closeTime > now) pipeline.candleBuilder.seedFormingBar(last5m);
+    if (last1h && last1h.closeTime > now) pipeline.candleBuilder.seedFormingBar(last1h);
+
+    if (swissquote && swissquote.supportsSymbol(sym)) {
+      const sqQuote = await swissquote.fetchLatestQuote(sym).catch(() => null);
+      if (sqQuote) routeMarketEvent(sqQuote, 'swissquote-bbo');
+    }
 
     if (bars5m.length > 0 && !db.getLatestTick(sym)) {
       const last = bars5m[bars5m.length - 1];

@@ -411,6 +411,13 @@ class MemoryStore {
     return series.slice(-limit).map(b => ({ ...b }));
   }
 
+  replaceCandles(symbol, timeframe, bars = []) {
+    const key = `${symbol}:${timeframe}`;
+    const sorted = [...bars].sort((a, b) => a.timestamp - b.timestamp).slice(-2000);
+    this.candles.set(key, sorted);
+    return sorted;
+  }
+
   saveTick(tick) {
     if (!this.ticks.has(tick.symbol)) {
       if (this.ticks.size > 200) {

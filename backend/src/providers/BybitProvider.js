@@ -142,7 +142,7 @@ export class BybitProvider extends MarketDataProvider {
 
   _topicsForSymbol(symbol) {
     const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
-    return [`tickers.${sym}`, `kline.1.${sym}`];
+    return [`publicTrade.${sym}`, `tickers.${sym}`, `kline.1.${sym}`];
   }
 
   subscribe({ symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], onData, onError }) {
@@ -286,6 +286,35 @@ export class BybitProvider extends MarketDataProvider {
     const numericServerTs = Number(serverTs);
     if (Number.isFinite(numericServerTs) && numericServerTs > 0) {
       this.serverTimeOffsetMs = numericServerTs - Date.now();
+    }
+
+    if (topic.startsWith('publicTrade.')) {
+      const trades = Array.isArray(data) ? data : [data];
+      for (const trade of trades) {
+        const symbol = trade?.s || topic.split('.')[1];
+        const price = Number(trade?.p);
+        if (!symbol || !Number.isFinite(price) || price <= 0) continue;
+        const size = Number(trade?.v);
+        const side = trade?.S ? String(trade.S).toUpperCase() : undefined;
+        const event = {
+          type: 'tick',
+          symbol,
+          price,
+          size: Number.isFinite(size) && size > 0 ? size : undefined,
+          side,
+          tradeId: trade?.i,
+          timestamp: Number(trade?.T) || numericServerTs || Date.now(),
+          feed: this.id,
+          transport: 'WS',
+          priceSide: 'last',
+          dataMode: 'LIVE',
+          isSynthetic: false
+        };
+        for (const sub of this.subscribers) {
+          try { sub(event); } catch (e) { console.warn('[BybitProvider] subscriber error:', e.message); }
+        }
+      }
+      return;
     }
 
     if (topic.startsWith('tickers.')) {

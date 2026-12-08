@@ -816,6 +816,107 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     const runRulesJson = await runRulesRes.json();
     assert.ok(Array.isArray(runRulesJson.data.equityCurve));
     assert.ok(runRulesJson.data.testedPeriod.includes('bars'));
+
+    // REG-41..43: Swissquote BBO, Coinbase ticker, Bybit publicTrade, Binance bookTicker/trade, CandleBuilder seed continuity, and New Logo assets
+    const { parseSwissquoteBboPayload } = await import('../../backend/src/providers/SwissquoteProvider.js');
+    const { parseCoinbaseTickerMessage } = await import('../../backend/src/providers/CoinbaseProvider.js');
+    const { BybitProvider } = await import('../../backend/src/providers/BybitProvider.js');
+    const { BinanceProvider } = await import('../../backend/src/providers/BinanceProvider.js');
+    const { CandleBuilder } = await import('../../backend/src/ingest/CandleBuilder.js');
+    const fsReg = await import('node:fs');
+    const pathReg = await import('node:path');
+
+    const nowMs = Date.now();
+    const sqTick = parseSwissquoteBboPayload('XAUUSD', [{
+      ts: nowMs - 120,
+      topo: { server: 'Live5' },
+      spreadProfilePrices: [{ spreadProfile: 'elite', bid: 3786.10, ask: 3786.50 }]
+    }], nowMs);
+    assert.ok(sqTick);
+    assert.equal(sqTick.symbol, 'XAUUSD');
+    assert.equal(sqTick.price, 3786.3);
+    assert.equal(sqTick.transport, 'STREAM');
+    assert.equal(sqTick.isSynthetic, false);
+
+    // Reject stale Swissquote off-hours snapshot > 45s old
+    const sqStale = parseSwissquoteBboPayload('BRENT', [{
+      ts: nowMs - 120000,
+      spreadProfilePrices: [{ spreadProfile: 'elite', bid: 100.0, ask: 100.2 }]
+    }], nowMs);
+    assert.equal(sqStale, null);
+
+    const cbTick = parseCoinbaseTickerMessage({
+      type: 'ticker',
+      product_id: 'BTC-USD',
+      price: '67450.25',
+      best_bid: '67450.10',
+      best_ask: '67450.40',
+      open_24h: '66000.00',
+      last_size: '0.025',
+      side: 'buy',
+      trade_id: 99123,
+      time: new Date(nowMs - 50).toISOString()
+    });
+    assert.ok(cbTick);
+    assert.equal(cbTick.symbol, 'BTCUSDT');
+    assert.equal(cbTick.price, 67450.25);
+    assert.equal(cbTick.transport, 'WS');
+    assert.equal(cbTick.size, 0.025);
+
+    const bybitProv = new BybitProvider();
+    assert.ok(bybitProv._topicsForSymbol('BTCUSDT').includes('publicTrade.BTCUSDT'));
+    const bybitEvents = [];
+    bybitProv.subscribers.add((e) => bybitEvents.push(e));
+    bybitProv._handleMessage('publicTrade.BTCUSDT', [{ s: 'BTCUSDT', p: '67500.5', v: '0.15', S: 'Buy', T: nowMs }], nowMs);
+    assert.equal(bybitEvents.length, 1);
+    assert.equal(bybitEvents[0].price, 67500.5);
+    assert.equal(bybitEvents[0].side, 'BUY');
+
+    const binanceProv = new BinanceProvider();
+    const binanceEvents = [];
+    binanceProv.subscribers.add((e) => binanceEvents.push(e));
+    binanceProv._handleStreamMessage({ s: 'ETHUSDT', b: '3200.10', a: '3200.30' });
+    binanceProv._handleStreamMessage({ e: 'trade', s: 'ETHUSDT', p: '3200.50', q: '0.5', m: false, T: nowMs });
+    assert.equal(binanceEvents.length, 2);
+    assert.equal(binanceEvents[0].price, 3200.2);
+    assert.equal(binanceEvents[1].price, 3200.5);
+    assert.equal(binanceEvents[1].side, 'BUY');
+
+    const cbForming = [];
+    const builder = new CandleBuilder(null, (c) => cbForming.push(c));
+    const bucketTs = Math.floor(nowMs / 300000) * 300000;
+    builder.seedFormingBar({
+      symbol: 'XAUUSD',
+      timeframe: '5m',
+      timestamp: bucketTs,
+      closeTime: bucketTs + 300000,
+      open: 3780.0,
+      high: 3790.0,
+      low: 3775.0,
+      close: 3784.0,
+      volume: 10
+    });
+    builder.processTick({
+      symbol: 'XAUUSD',
+      feed: 'swissquote-bbo',
+      timestamp: bucketTs + 5000,
+      price: 3786.5
+    });
+    const xau5m = cbForming.find(c => c.timeframe === '5m' && c.symbol === 'XAUUSD');
+    assert.ok(xau5m);
+    assert.equal(xau5m.open, 3780.0);
+    assert.equal(xau5m.high, 3790.0);
+    assert.equal(xau5m.low, 3775.0);
+    assert.equal(xau5m.close, 3786.5);
+
+    const rootDir = pathReg.resolve('.');
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/logo-sid-algo.png')));
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/icon-192.png')));
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/icon-512.png')));
+    assert.equal(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/logo-sid-algo.webp')), false);
+    const idxHtml = fsReg.readFileSync(pathReg.join(rootDir, 'frontend/index.html'), 'utf8');
+    assert.ok(idxHtml.includes('/logo-sid-algo.png'));
+    assert.equal(idxHtml.includes('/logo-sid-algo.webp'), false);
   } finally {
     await srv.close();
   }

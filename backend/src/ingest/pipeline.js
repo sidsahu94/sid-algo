@@ -57,7 +57,9 @@ export class IngestionPipeline {
     const seqResult = sequencer.processTick(tick);
     if (!seqResult.accepted) return;
 
-    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot') ? 'WS' : 'POLL';
+    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot' || feedId === 'coinbase-spot')
+      ? 'WS'
+      : (feedId === 'swissquote-bbo' ? 'STREAM' : 'POLL');
     dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
       isSynthetic: tick.isSynthetic,
       dataMode: tick.dataMode,
@@ -135,11 +137,11 @@ export class IngestionPipeline {
     delete clean._1mContrib;
     db.saveCandle(clean);
 
-    // Conflate high-frequency forming WS broadcasts to <= 5 Hz per symbol:tf
+    // Conflate high-frequency forming WS broadcasts to <= 25 Hz (40ms) per symbol:tf
     const key = `${clean.symbol}:${clean.timeframe}`;
     const now = Date.now();
     const last = this.lastFormingBroadcast.get(key) || 0;
-    if (now - last < 200) return;
+    if (now - last < 40) return;
     this.lastFormingBroadcast.set(key, now);
 
     this.publish({

@@ -570,11 +570,27 @@ apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
 
   let candles = forceRefresh ? [] : db.getCandles(sym, timeframe, limit);
 
-  if (candles.length < Math.min(limit, 80)) {
+  // Detect any unaligned Yahoo futures bars (GC=F / SI=F) when Swissquote Spot BBO is available
+  const latestSpotTick = db.getLatestTick(sym);
+  const hasUnalignedYahooBars = (sym === 'XAUUSD' || sym === 'XAGUSD')
+    && candles.some(b => b.feed === 'yahoo-finance');
+  const needsSpotBasisRealign = hasUnalignedYahooBars
+    && (latestSpotTick?.feed === 'swissquote-bbo'
+      || Boolean(await providerRegistry.swissquote?.fetchLatestQuote(sym).catch(() => null)));
+
+  if (candles.length < Math.min(limit, 80) || needsSpotBasisRealign) {
     try {
+      const preservedSpotBar = needsSpotBasisRealign
+        ? candles.find(b => b.feed === 'swissquote-bbo' && b.state === 'FORMING')
+        : null;
       const historical = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit });
-      for (const bar of historical) {
-        db.saveCandle(bar);
+      if (needsSpotBasisRealign && historical.length > 0) {
+        db.replaceCandles(sym, timeframe, historical);
+        if (preservedSpotBar) db.saveCandle(preservedSpotBar);
+      } else {
+        for (const bar of historical) {
+          db.saveCandle(bar);
+        }
       }
       candles = db.getCandles(sym, timeframe, limit);
     } catch (err) {

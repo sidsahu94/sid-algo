@@ -4,7 +4,7 @@ function AuthBrandHeader({ title, subtitle, onNavigate }) {
   return (
     <div style={{ textAlign: 'center', marginBottom: '6px' }}>
       <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-        <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '56px', width: 'auto', objectFit: 'contain' }} />
+        <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '62px', width: 'auto', objectFit: 'contain', borderRadius: '6px' }} />
       </button>
       <h1 style={{ fontSize: '20px', fontWeight: 800, marginTop: '10px' }}>{title}</h1>
       <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{subtitle}</p>

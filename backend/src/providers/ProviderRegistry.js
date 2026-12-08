@@ -7,6 +7,8 @@
 import { BybitProvider } from './BybitProvider.js';
 import { YahooProvider } from './YahooProvider.js';
 import { BinanceProvider } from './BinanceProvider.js';
+import { CoinbaseProvider } from './CoinbaseProvider.js';
+import { SwissquoteProvider } from './SwissquoteProvider.js';
 import { SyntheticProvider } from './SyntheticProvider.js';
 import { OandaProvider } from './OandaProvider.js';
 
@@ -16,12 +18,16 @@ class ProviderRegistry {
     this.bybit = new BybitProvider();
     this.yahoo = new YahooProvider();
     this.binance = new BinanceProvider();
+    this.coinbase = new CoinbaseProvider();
+    this.swissquote = new SwissquoteProvider();
     this.synthetic = new SyntheticProvider(1337);
     this.oanda = new OandaProvider();
 
     this.register(this.bybit);
     this.register(this.yahoo);
     this.register(this.binance);
+    this.register(this.coinbase);
+    this.register(this.swissquote);
     this.register(this.synthetic);
     this.register(this.oanda);
   }
@@ -89,7 +95,31 @@ class ProviderRegistry {
       bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
-    return (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
+    let alignedBars = (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
+
+    // Align Yahoo futures proxies (GC=F -> XAUUSD, SI=F -> XAGUSD) to real-time Spot Swissquote basis
+    if ((sym === 'XAUUSD' || sym === 'XAGUSD') && alignedBars.length > 0 && alignedBars[alignedBars.length - 1].feed === 'yahoo-finance') {
+      const spotQuote = await this.swissquote.fetchLatestQuote(sym).catch(() => null);
+      const lastClose = Number(alignedBars[alignedBars.length - 1].close);
+      if (spotQuote && Number.isFinite(spotQuote.price) && spotQuote.price > 0 && Number.isFinite(lastClose) && lastClose > 0) {
+        const basis = spotQuote.price - lastClose;
+        const relDiff = Math.abs(basis / spotQuote.price);
+        if (relDiff > 0.0004 && relDiff < 0.05) {
+          const roundP = (v) => Number((Number(v) + basis).toFixed(5));
+          alignedBars = alignedBars.map(b => ({
+            ...b,
+            open: roundP(b.open),
+            high: roundP(b.high),
+            low: roundP(b.low),
+            close: roundP(b.close),
+            feed: 'swissquote-spot-aligned',
+            basisAdjustedFrom: 'yahoo-finance'
+          }));
+        }
+      }
+    }
+
+    return alignedBars;
   }
 
   syncWatchlistSubscription(symbol, action = 'add') {
@@ -100,11 +130,18 @@ class ProviderRegistry {
     if (action === 'add') {
       if (isCrypto) {
         this.bybit.subscribeSymbols([sym]);
+        this.binance.subscribeSymbols([sym]);
+        this.coinbase.subscribeSymbols([sym]);
       } else {
+        if (this.swissquote.supportsSymbol(sym)) {
+          this.swissquote.subscribeSymbols([sym]);
+        }
         this.yahoo.subscribeSymbols([sym]);
       }
     } else if (action === 'remove') {
       this.bybit.unsubscribeSymbols([sym]);
+      this.coinbase.unsubscribeSymbols([sym]);
+      this.swissquote.unsubscribeSymbols([sym]);
       this.yahoo.unsubscribeSymbols([sym]);
     }
   }

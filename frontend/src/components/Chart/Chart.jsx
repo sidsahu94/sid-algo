@@ -699,6 +699,42 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.setLineDash([]);
     }
 
+    // Real-Time Live Last/Bid Price Guide & Y-Axis Highlight Pill
+    const liveCandle = visibleCandles[visibleCandles.length - 1];
+    if (liveCandle && Number.isFinite(liveCandle.close)) {
+      const yLive = priceToY(liveCandle.close);
+      if (yLive >= 4 && yLive <= chartHeight - 4) {
+        const isLiveUp = liveCandle.close >= liveCandle.open;
+        const liveColor = isLiveUp ? bullColor : bearColor;
+        ctx.save();
+        ctx.strokeStyle = liveColor;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, yLive);
+        ctx.lineTo(chartWidth, yLive);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Highlight latest price dot at rightmost bar
+        const liveX = (visibleCandles.length - 1) * stepX + stepX / 2;
+        ctx.fillStyle = liveColor;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(liveX, yLive, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp Y-Axis Price Pill
+        ctx.fillStyle = liveColor;
+        ctx.fillRect(chartWidth + 1, yLive - 9, paddingRight - 2, 18);
+        ctx.fillStyle = '#0b1120';
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, yLive + 3.5);
+        ctx.restore();
+      }
+    }
+
     // RSI Sub-Panel
     if (showRsi) {
       const rsiTop = chartHeight + rsiGap;

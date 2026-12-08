@@ -37,7 +37,7 @@ export function LandingPage({
       <header style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(16, 19, 22, 0.9)', backdropFilter: 'blur(10px)', position: 'sticky', top: 0, zIndex: 40 }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '64px', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '38px', width: 'auto', objectFit: 'contain' }} />
+            <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '38px', width: 'auto', objectFit: 'contain', borderRadius: '5px' }} />
           </div>
 
           <nav aria-label="Landing sections" className="nav-scroll-desktop" style={{ display: 'flex', gap: '20px', fontSize: '13px', color: 'var(--accent-silver)' }}>
@@ -104,7 +104,7 @@ export function LandingPage({
         {/* Institutional Brand & Architecture Card */}
         <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'linear-gradient(160deg, var(--bg-card), var(--bg-secondary))' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
-            <img src="/logo-sid-algo.webp" alt="SID ALGO Emblem" style={{ height: '62px', width: 'auto', objectFit: 'contain' }} />
+            <img src="/logo-sid-algo.png" alt="SID ALGO Emblem" style={{ height: '72px', width: 'auto', objectFit: 'contain', borderRadius: '8px' }} />
             <span className="badge badge-live">LIVE ARCHITECTURE</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>

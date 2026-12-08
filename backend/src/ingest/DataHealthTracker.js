@@ -151,8 +151,11 @@ export class DataHealthTracker {
     const now = Date.now();
     const ingestAgeMs = Math.max(0, now - stat.lastSeenIngest);
     const quoteAgeMs = Math.max(0, now - (stat.lastTickTs || stat.lastSeenIngest));
-    const ageMs = stat.transport === 'WS' ? ingestAgeMs : Math.max(ingestAgeMs, quoteAgeMs);
-    const limitMs = stat.transport === 'WS' ? wsMaxAgeMs : pollMaxAgeMs;
+    const isStreaming = stat.transport === 'WS' || stat.transport === 'STREAM';
+    const ageMs = isStreaming ? ingestAgeMs : Math.max(ingestAgeMs, quoteAgeMs);
+    const limitMs = stat.transport === 'WS'
+      ? wsMaxAgeMs
+      : (stat.transport === 'STREAM' ? Math.max(wsMaxAgeMs, 8000) : pollMaxAgeMs);
     const modeBlocked = ['CLOSED', 'STALE', 'CACHED', 'OFFLINE', 'SYNTHETIC'].includes(stat.dataMode);
     const fresh = ingestAgeMs <= limitMs && !stat.isSynthetic && !modeBlocked && (stat.transport !== 'POLL' || quoteAgeMs <= limitMs * 2);
     return {

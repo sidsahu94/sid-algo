@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-08T06:48:00.754Z`
-Total source/doc files included: **218**
+Generated at: `2026-12-08T07:17:52.864Z`
+Total source/doc files included: **220**
 
 ## Repository File Tree
 - .env.example
@@ -19,9 +19,11 @@ Total source/doc files included: **218**
 - backend/src/ingest/Validator.js
 - backend/src/providers/BinanceProvider.js
 - backend/src/providers/BybitProvider.js
+- backend/src/providers/CoinbaseProvider.js
 - backend/src/providers/MarketDataProvider.js
 - backend/src/providers/OandaProvider.js
 - backend/src/providers/ProviderRegistry.js
+- backend/src/providers/SwissquoteProvider.js
 - backend/src/providers/SyntheticProvider.js
 - backend/src/providers/YahooProvider.js
 - backend/src/routes/api.js
@@ -822,6 +824,13 @@ class MemoryStore {
     return series.slice(-limit).map(b => ({ ...b }));
   }
 
+  replaceCandles(symbol, timeframe, bars = []) {
+    const key = `${symbol}:${timeframe}`;
+    const sorted = [...bars].sort((a, b) => a.timestamp - b.timestamp).slice(-2000);
+    this.candles.set(key, sorted);
+    return sorted;
+  }
+
   saveTick(tick) {
     if (!this.ticks.has(tick.symbol)) {
       if (this.ticks.size > 200) {
@@ -982,9 +991,25 @@ export class CandleBuilder {
   constructor(onCandleClosed, onCandleForming, onCandleRevised = null) {
     this.formingCandles = new Map(); // key: `${feed}:${symbol}:${timeframe}` -> candle
     this.closedCache = new Map();    // key: `${feed}:${symbol}:${timeframe}:${ts}` -> closed candle
+    this.seededBars = new Map();     // key: `${symbol}:${timeframe}:${ts}` -> partial historical forming bar
     this.onCandleClosed = onCandleClosed || (() => {});
     this.onCandleForming = onCandleForming || (() => {});
     this.onCandleRevised = onCandleRevised || (() => {});
+  }
+
+  /**
+   * Preserves an in-progress bar fetched from REST history so incoming ticks mid-bar
+   * extend its true open/high/low instead of resetting it to a single-tick flat dash.
+   */
+  seedFormingBar(bar) {
+    if (!bar || !bar.symbol || !bar.timeframe || !Number.isFinite(bar.timestamp)) return;
+    if (!Number.isFinite(bar.open) || !Number.isFinite(bar.high) || !Number.isFinite(bar.low)) return;
+    const key = `${bar.symbol}:${bar.timeframe}:${bar.timestamp}`;
+    this.seededBars.set(key, { ...bar });
+    if (this.seededBars.size > 400) {
+      const oldest = this.seededBars.keys().next().value;
+      this.seededBars.delete(oldest);
+    }
   }
 
   /**
@@ -1030,17 +1055,23 @@ export class CandleBuilder {
     const current = this.formingCandles.get(key);
 
     if (!current) {
+      const seedKey = `${input.symbol}:${timeframe}:${barTimestamp}`;
+      const seed = this.seededBars.get(seedKey);
+      const canUseSeed = seed
+        && Number.isFinite(seed.close)
+        && seed.close > 0
+        && Math.abs(seed.close - input.open) / seed.close < 0.01;
       const newCandle = {
         symbol: input.symbol,
         timeframe,
         feed: input.feed,
         timestamp: barTimestamp,
         closeTime: barTimestamp + stepMs,
-        open: input.open,
-        high: input.high,
-        low: input.low,
+        open: canUseSeed ? seed.open : input.open,
+        high: canUseSeed ? Math.max(seed.high, input.high) : input.high,
+        low: canUseSeed ? Math.min(seed.low, input.low) : input.low,
         close: input.close,
-        volume: input.volume,
+        volume: canUseSeed ? Math.max(Number(seed.volume) || 0, input.volume) : input.volume,
         tickCount: input.tickIncrement,
         state: 'FORMING',
         volumeType: input.volumeType,
@@ -1361,8 +1392,11 @@ export class DataHealthTracker {
     const now = Date.now();
     const ingestAgeMs = Math.max(0, now - stat.lastSeenIngest);
     const quoteAgeMs = Math.max(0, now - (stat.lastTickTs || stat.lastSeenIngest));
-    const ageMs = stat.transport === 'WS' ? ingestAgeMs : Math.max(ingestAgeMs, quoteAgeMs);
-    const limitMs = stat.transport === 'WS' ? wsMaxAgeMs : pollMaxAgeMs;
+    const isStreaming = stat.transport === 'WS' || stat.transport === 'STREAM';
+    const ageMs = isStreaming ? ingestAgeMs : Math.max(ingestAgeMs, quoteAgeMs);
+    const limitMs = stat.transport === 'WS'
+      ? wsMaxAgeMs
+      : (stat.transport === 'STREAM' ? Math.max(wsMaxAgeMs, 8000) : pollMaxAgeMs);
     const modeBlocked = ['CLOSED', 'STALE', 'CACHED', 'OFFLINE', 'SYNTHETIC'].includes(stat.dataMode);
     const fresh = ingestAgeMs <= limitMs && !stat.isSynthetic && !modeBlocked && (stat.transport !== 'POLL' || quoteAgeMs <= limitMs * 2);
     return {
@@ -1615,7 +1649,9 @@ export class IngestionPipeline {
     const seqResult = sequencer.processTick(tick);
     if (!seqResult.accepted) return;
 
-    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot') ? 'WS' : 'POLL';
+    const transport = (feedId === 'bybit-spot' || feedId === 'binance-spot' || feedId === 'coinbase-spot')
+      ? 'WS'
+      : (feedId === 'swissquote-bbo' ? 'STREAM' : 'POLL');
     dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
       isSynthetic: tick.isSynthetic,
       dataMode: tick.dataMode,
@@ -1693,11 +1729,11 @@ export class IngestionPipeline {
     delete clean._1mContrib;
     db.saveCandle(clean);
 
-    // Conflate high-frequency forming WS broadcasts to <= 5 Hz per symbol:tf
+    // Conflate high-frequency forming WS broadcasts to <= 25 Hz (40ms) per symbol:tf
     const key = `${clean.symbol}:${clean.timeframe}`;
     const now = Date.now();
     const last = this.lastFormingBroadcast.get(key) || 0;
-    if (now - last < 200) return;
+    if (now - last < 40) return;
     this.lastFormingBroadcast.set(key, now);
 
     this.publish({
@@ -2096,9 +2132,12 @@ export class BinanceProvider extends MarketDataProvider {
     for (const s of symbols) {
       const lower = s.toLowerCase().replace(/[/_-]/g, '');
       streams.push(`${lower}@kline_1m`);
+      streams.push(`${lower}@trade`);
+      streams.push(`${lower}@bookTicker`);
       streams.push(`${lower}@miniTicker`);
     }
 
+    this.subscribedStreams = new Set(streams);
     this._connectWs(streams, onError);
 
     return () => {
@@ -2189,17 +2228,88 @@ export class BinanceProvider extends MarketDataProvider {
       for (const sub of this.subscribers) {
         sub(event);
       }
-    } else if (data.e === '24hrMiniTicker') {
+    } else if (data.e === 'trade') {
+      const price = Number(data.p);
+      if (!Number.isFinite(price) || price <= 0) return;
+      const size = Number(data.q);
       const event = {
         type: 'tick',
         symbol: data.s,
-        price: Number(data.c),
-        timestamp: data.E,
-        feed: this.id
+        price,
+        size: Number.isFinite(size) && size > 0 ? size : undefined,
+        side: data.m ? 'SELL' : 'BUY',
+        tradeId: data.t,
+        timestamp: Number(data.T || data.E) || Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        priceSide: 'last',
+        dataMode: 'LIVE',
+        isSynthetic: false
       };
       for (const sub of this.subscribers) {
         sub(event);
       }
+    } else if (!data.e && data.s && data.b !== undefined && data.a !== undefined) {
+      const bid = Number(data.b);
+      const ask = Number(data.a);
+      if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) return;
+      const event = {
+        type: 'tick',
+        symbol: data.s,
+        price: Number(((bid + ask) / 2).toFixed(6)),
+        bid,
+        ask,
+        timestamp: Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        priceSide: 'bid_ask',
+        dataMode: 'LIVE',
+        isSynthetic: false
+      };
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    } else if (data.e === '24hrMiniTicker') {
+      const last = Number(data.c);
+      const open24h = Number(data.o);
+      const changePct = open24h > 0 ? Number((((last - open24h) / open24h) * 100).toFixed(2)) : undefined;
+      const event = {
+        type: 'tick',
+        symbol: data.s,
+        price: last,
+        prevClose: open24h > 0 ? open24h : undefined,
+        changePct,
+        volume24h: Number.isFinite(Number(data.v)) ? Number(data.v) : undefined,
+        timestamp: data.E || Date.now(),
+        feed: this.id,
+        transport: 'WS',
+        dataMode: 'LIVE',
+        isSynthetic: false
+      };
+      for (const sub of this.subscribers) {
+        sub(event);
+      }
+    }
+  }
+
+  subscribeSymbols(symbols = []) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const params = [];
+    for (const s of symbols) {
+      const lower = String(s || '').toLowerCase().replace(/[/_-]/g, '');
+      if (!lower) continue;
+      for (const suffix of ['@kline_1m', '@trade', '@bookTicker', '@miniTicker']) {
+        const stream = `${lower}${suffix}`;
+        if (!this.subscribedStreams?.has(stream)) {
+          this.subscribedStreams?.add(stream);
+          params.push(stream);
+        }
+      }
+    }
+    if (params.length > 0) {
+      try {
+        this.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params, id: Date.now() }));
+      } catch {}
     }
   }
 }
@@ -2351,7 +2461,7 @@ export class BybitProvider extends MarketDataProvider {
 
   _topicsForSymbol(symbol) {
     const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
-    return [`tickers.${sym}`, `kline.1.${sym}`];
+    return [`publicTrade.${sym}`, `tickers.${sym}`, `kline.1.${sym}`];
   }
 
   subscribe({ symbols = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'], onData, onError }) {
@@ -2495,6 +2605,35 @@ export class BybitProvider extends MarketDataProvider {
     const numericServerTs = Number(serverTs);
     if (Number.isFinite(numericServerTs) && numericServerTs > 0) {
       this.serverTimeOffsetMs = numericServerTs - Date.now();
+    }
+
+    if (topic.startsWith('publicTrade.')) {
+      const trades = Array.isArray(data) ? data : [data];
+      for (const trade of trades) {
+        const symbol = trade?.s || topic.split('.')[1];
+        const price = Number(trade?.p);
+        if (!symbol || !Number.isFinite(price) || price <= 0) continue;
+        const size = Number(trade?.v);
+        const side = trade?.S ? String(trade.S).toUpperCase() : undefined;
+        const event = {
+          type: 'tick',
+          symbol,
+          price,
+          size: Number.isFinite(size) && size > 0 ? size : undefined,
+          side,
+          tradeId: trade?.i,
+          timestamp: Number(trade?.T) || numericServerTs || Date.now(),
+          feed: this.id,
+          transport: 'WS',
+          priceSide: 'last',
+          dataMode: 'LIVE',
+          isSynthetic: false
+        };
+        for (const sub of this.subscribers) {
+          try { sub(event); } catch (e) { console.warn('[BybitProvider] subscriber error:', e.message); }
+        }
+      }
+      return;
     }
 
     if (topic.startsWith('tickers.')) {
@@ -2645,6 +2784,271 @@ export class BybitProvider extends MarketDataProvider {
       };
     } catch (err) {
       return { available: false, symbol: clean, reason: err.message };
+    }
+  }
+}
+```
+
+## File: `backend/src/providers/CoinbaseProvider.js`
+```javascript
+/**
+ * Coinbase Exchange Real-Time WebSocket Provider
+ * Streams per-millisecond public trade fills & BBO quotes (`ticker` channel)
+ * and serves globally across US & EU cloud regions as a zero-geo-block crypto feed.
+ */
+
+import WebSocket from 'ws';
+import { MarketDataProvider } from './MarketDataProvider.js';
+
+const COINBASE_WS_URL = 'wss://ws-feed.exchange.coinbase.com';
+
+const PRODUCT_TO_CANONICAL = {
+  'BTC-USD': 'BTCUSDT',
+  'ETH-USD': 'ETHUSDT',
+  'SOL-USD': 'SOLUSDT',
+  'XRP-USD': 'XRPUSDT',
+  'ADA-USD': 'ADAUSDT',
+  'DOGE-USD': 'DOGEUSDT',
+  'AVAX-USD': 'AVAXUSDT',
+  'LINK-USD': 'LINKUSDT',
+  'LTC-USD': 'LTCUSDT',
+  'DOT-USD': 'DOTUSDT',
+  'MATIC-USD': 'MATICUSDT',
+  'POL-USD': 'POLUSDT',
+  'UNI-USD': 'UNIUSDT'
+};
+
+const CANONICAL_TO_PRODUCT = Object.fromEntries(
+  Object.entries(PRODUCT_TO_CANONICAL).map(([prod, canon]) => [canon, prod])
+);
+
+export function toCoinbaseProductId(symbol) {
+  const clean = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+  if (CANONICAL_TO_PRODUCT[clean]) return CANONICAL_TO_PRODUCT[clean];
+  if (clean.endsWith('USDT')) return `${clean.slice(0, -4)}-USD`;
+  if (clean.endsWith('USD') && clean.length > 3) return `${clean.slice(0, -3)}-USD`;
+  return null;
+}
+
+export function parseCoinbaseTickerMessage(msg) {
+  if (!msg || msg.type !== 'ticker' || !msg.product_id) return null;
+  const canonicalSymbol = PRODUCT_TO_CANONICAL[msg.product_id]
+    || `${String(msg.product_id).split('-')[0]}USDT`;
+
+  const price = Number(msg.price);
+  if (!Number.isFinite(price) || price <= 0) return null;
+
+  const bid = Number(msg.best_bid);
+  const ask = Number(msg.best_ask);
+  const hasBidAsk = Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && ask >= bid;
+
+  const open24h = Number(msg.open_24h);
+  const changePct = Number.isFinite(open24h) && open24h > 0
+    ? Number((((price - open24h) / open24h) * 100).toFixed(2))
+    : undefined;
+
+  const parsedTs = msg.time ? Date.parse(msg.time) : Date.now();
+  const timestamp = Number.isFinite(parsedTs) && parsedTs > 0 ? parsedTs : Date.now();
+
+  const size = Number(msg.last_size);
+  const side = msg.side ? String(msg.side).toUpperCase() : undefined;
+
+  return {
+    type: 'tick',
+    symbol: canonicalSymbol,
+    price,
+    bid: hasBidAsk ? bid : undefined,
+    ask: hasBidAsk ? ask : undefined,
+    prevClose: Number.isFinite(open24h) && open24h > 0 ? open24h : undefined,
+    changePct,
+    volume24h: Number.isFinite(Number(msg.volume_24h)) ? Number(msg.volume_24h) : undefined,
+    size: Number.isFinite(size) && size > 0 ? size : undefined,
+    side,
+    tradeId: msg.trade_id ?? undefined,
+    timestamp,
+    feed: 'coinbase-spot',
+    transport: 'WS',
+    priceSide: hasBidAsk ? 'bid_ask' : 'last',
+    dataMode: 'LIVE',
+    isSynthetic: false
+  };
+}
+
+export class CoinbaseProvider extends MarketDataProvider {
+  constructor() {
+    super('coinbase-spot', 'Coinbase Exchange Live Spot');
+    this.ws = null;
+    this.subscribers = new Set();
+    this.subscribedSymbols = new Set();
+    this.subscribedProducts = new Set();
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.isClosing = false;
+  }
+
+  capabilities() {
+    return {
+      id: this.id,
+      assetClasses: ['CRYPTO'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      realtime: true,
+      delayMinutes: 0,
+      volumeType: 'real',
+      hasBidAsk: true,
+      hasTrades: true,
+      streaming: 'ws',
+      maxHistoryBars: 300,
+      rateLimit: { requests: 10, perMs: 1000 },
+      symbolMap: CANONICAL_TO_PRODUCT
+    };
+  }
+
+  async getHistoricalCandles() {
+    return [];
+  }
+
+  subscribeSymbols(symbols = []) {
+    const newProducts = [];
+    for (const s of symbols) {
+      const product = toCoinbaseProductId(s);
+      if (!product) continue;
+      this.subscribedSymbols.add(s);
+      if (!this.subscribedProducts.has(product)) {
+        this.subscribedProducts.add(product);
+        newProducts.push(product);
+      }
+    }
+    if (newProducts.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this._sendSubscribe(newProducts);
+    }
+  }
+
+  unsubscribeSymbols(symbols = []) {
+    const removed = [];
+    for (const s of symbols) {
+      const product = toCoinbaseProductId(s);
+      this.subscribedSymbols.delete(s);
+      if (product && this.subscribedProducts.has(product)) {
+        this.subscribedProducts.delete(product);
+        removed.push(product);
+      }
+    }
+    if (removed.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({
+          type: 'unsubscribe',
+          product_ids: removed,
+          channels: ['ticker']
+        }));
+      } catch {
+        // Ignore transient write errors
+      }
+    }
+  }
+
+  subscribe({ symbols = ['BTCUSDT', 'ETHUSDT'], onData, onError }) {
+    this.isClosing = false;
+    this.subscribers.add(onData);
+    this.subscribeSymbols(symbols);
+    this._connectWs(onError);
+
+    return () => {
+      this.subscribers.delete(onData);
+      if (this.subscribers.size === 0) {
+        this.isClosing = true;
+        if (this.reconnectTimer) {
+          clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+        }
+        if (this.ws) {
+          try { this.ws.close(); } catch {}
+          this.ws = null;
+        }
+      }
+    };
+  }
+
+  _sendSubscribe(productIds) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || productIds.length === 0) return;
+    try {
+      this.ws.send(JSON.stringify({
+        type: 'subscribe',
+        product_ids: productIds,
+        channels: ['ticker']
+      }));
+    } catch (err) {
+      console.warn('[CoinbaseProvider] Subscribe send error:', err.message);
+    }
+  }
+
+  _connectWs(onError) {
+    if (this.isClosing) return;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+
+    try {
+      this.ws = new WebSocket(COINBASE_WS_URL);
+
+      this.ws.on('open', () => {
+        this.reconnectAttempts = 0;
+        const products = Array.from(this.subscribedProducts);
+        if (products.length > 0) {
+          this._sendSubscribe(products);
+        }
+        console.log(`[CoinbaseProvider] WebSocket connected (${products.length} products, millisecond ticker)`);
+      });
+
+      this.ws.on('message', (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString());
+          if (msg.type === 'error') {
+            if (onError) onError(new Error(msg.message || 'Coinbase WS error'));
+            return;
+          }
+          const tick = parseCoinbaseTickerMessage(msg);
+          if (!tick) return;
+          for (const sub of this.subscribers) {
+            try { sub(tick); } catch (e) { console.warn('[CoinbaseProvider] subscriber error:', e.message); }
+          }
+        } catch (err) {
+          if (onError) onError(err);
+        }
+      });
+
+      this.ws.on('error', (err) => {
+        console.warn('[CoinbaseProvider] WS notice:', err.message);
+        if (onError) onError(err);
+      });
+
+      this.ws.on('close', () => {
+        this.ws = null;
+        if (!this.isClosing && this.subscribers.size > 0) {
+          const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts++), 30000);
+          if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this._connectWs(onError);
+          }, delay);
+          this.reconnectTimer.unref?.();
+        }
+      });
+    } catch (err) {
+      console.warn('[CoinbaseProvider] Connect error:', err.message);
+      if (onError) onError(err);
+    }
+  }
+
+  async healthCheck() {
+    const start = Date.now();
+    try {
+      const res = await fetch('https://api.exchange.coinbase.com/products/BTC-USD/ticker');
+      const data = await res.json();
+      return {
+        healthy: res.ok && Number(data?.price) > 0,
+        latencyMs: Date.now() - start,
+        samplePrice: Number(data?.price) || null
+      };
+    } catch (err) {
+      return { healthy: false, latencyMs: Date.now() - start, error: err.message };
     }
   }
 }
@@ -2934,6 +3338,8 @@ export class OandaProvider extends MarketDataProvider {
 import { BybitProvider } from './BybitProvider.js';
 import { YahooProvider } from './YahooProvider.js';
 import { BinanceProvider } from './BinanceProvider.js';
+import { CoinbaseProvider } from './CoinbaseProvider.js';
+import { SwissquoteProvider } from './SwissquoteProvider.js';
 import { SyntheticProvider } from './SyntheticProvider.js';
 import { OandaProvider } from './OandaProvider.js';
 
@@ -2943,12 +3349,16 @@ class ProviderRegistry {
     this.bybit = new BybitProvider();
     this.yahoo = new YahooProvider();
     this.binance = new BinanceProvider();
+    this.coinbase = new CoinbaseProvider();
+    this.swissquote = new SwissquoteProvider();
     this.synthetic = new SyntheticProvider(1337);
     this.oanda = new OandaProvider();
 
     this.register(this.bybit);
     this.register(this.yahoo);
     this.register(this.binance);
+    this.register(this.coinbase);
+    this.register(this.swissquote);
     this.register(this.synthetic);
     this.register(this.oanda);
   }
@@ -3016,7 +3426,31 @@ class ProviderRegistry {
       bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
-    return (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
+    let alignedBars = (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
+
+    // Align Yahoo futures proxies (GC=F -> XAUUSD, SI=F -> XAGUSD) to real-time Spot Swissquote basis
+    if ((sym === 'XAUUSD' || sym === 'XAGUSD') && alignedBars.length > 0 && alignedBars[alignedBars.length - 1].feed === 'yahoo-finance') {
+      const spotQuote = await this.swissquote.fetchLatestQuote(sym).catch(() => null);
+      const lastClose = Number(alignedBars[alignedBars.length - 1].close);
+      if (spotQuote && Number.isFinite(spotQuote.price) && spotQuote.price > 0 && Number.isFinite(lastClose) && lastClose > 0) {
+        const basis = spotQuote.price - lastClose;
+        const relDiff = Math.abs(basis / spotQuote.price);
+        if (relDiff > 0.0004 && relDiff < 0.05) {
+          const roundP = (v) => Number((Number(v) + basis).toFixed(5));
+          alignedBars = alignedBars.map(b => ({
+            ...b,
+            open: roundP(b.open),
+            high: roundP(b.high),
+            low: roundP(b.low),
+            close: roundP(b.close),
+            feed: 'swissquote-spot-aligned',
+            basisAdjustedFrom: 'yahoo-finance'
+          }));
+        }
+      }
+    }
+
+    return alignedBars;
   }
 
   syncWatchlistSubscription(symbol, action = 'add') {
@@ -3027,17 +3461,280 @@ class ProviderRegistry {
     if (action === 'add') {
       if (isCrypto) {
         this.bybit.subscribeSymbols([sym]);
+        this.binance.subscribeSymbols([sym]);
+        this.coinbase.subscribeSymbols([sym]);
       } else {
+        if (this.swissquote.supportsSymbol(sym)) {
+          this.swissquote.subscribeSymbols([sym]);
+        }
         this.yahoo.subscribeSymbols([sym]);
       }
     } else if (action === 'remove') {
       this.bybit.unsubscribeSymbols([sym]);
+      this.coinbase.unsubscribeSymbols([sym]);
+      this.swissquote.unsubscribeSymbols([sym]);
       this.yahoo.unsubscribeSymbols([sym]);
     }
   }
 }
 
 export const providerRegistry = new ProviderRegistry();
+```
+
+## File: `backend/src/providers/SwissquoteProvider.js`
+```javascript
+/**
+ * Swissquote Public Institutional BBO Market Data Provider
+ * Streams real sub-second FX & Commodity (XAUUSD, XAGUSD, USOIL, Majors) Bid/Ask quotes
+ * from Swissquote's live institutional spread feed without synthetic interpolation.
+ */
+
+import { MarketDataProvider } from './MarketDataProvider.js';
+
+const SWISSQUOTE_BASE_URL = 'https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument';
+const STALE_QUOTE_MAX_AGE_MS = 45000;
+
+const SYMBOL_PAIR_MAP = {
+  XAUUSD: ['XAU', 'USD'],
+  XAGUSD: ['XAG', 'USD'],
+  USOIL: ['OIL', 'USD'],
+  EURUSD: ['EUR', 'USD'],
+  GBPUSD: ['GBP', 'USD'],
+  USDJPY: ['USD', 'JPY'],
+  AUDUSD: ['AUD', 'USD'],
+  USDCAD: ['USD', 'CAD']
+};
+
+export function parseSwissquoteBboPayload(symbol, payload, nowMs = Date.now()) {
+  if (!Array.isArray(payload) || payload.length === 0) return null;
+
+  let chosen = null;
+  let chosenPrice = null;
+
+  for (const entry of payload) {
+    const ts = Number(entry?.ts);
+    const profiles = Array.isArray(entry?.spreadProfilePrices) ? entry.spreadProfilePrices : [];
+    const profile = profiles.find((p) => p.spreadProfile === 'elite')
+      || profiles.find((p) => p.spreadProfile === 'prime')
+      || profiles[0];
+    if (!profile) continue;
+
+    const bid = Number(profile.bid);
+    const ask = Number(profile.ask);
+    if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask < bid) continue;
+
+    const tsNum = Number.isFinite(ts) && ts > 0 ? ts : nowMs;
+    if (!chosen || tsNum > Number(chosen.ts || 0)) {
+      chosen = { ...entry, ts: tsNum };
+      chosenPrice = { bid, ask, mid: Number(((bid + ask) / 2).toFixed(6)), profile: profile.spreadProfile || 'elite' };
+    }
+  }
+
+  if (!chosen || !chosenPrice) return null;
+
+  // Reject stalled/closed quotes (e.g. off-hours/weekend static snapshots or inactive instruments)
+  const quoteAgeMs = nowMs - chosen.ts;
+  if (quoteAgeMs > STALE_QUOTE_MAX_AGE_MS) {
+    return null;
+  }
+
+  return {
+    type: 'tick',
+    symbol,
+    price: chosenPrice.mid,
+    bid: chosenPrice.bid,
+    ask: chosenPrice.ask,
+    spread: Number((chosenPrice.ask - chosenPrice.bid).toFixed(6)),
+    timestamp: chosen.ts,
+    feed: 'swissquote-bbo',
+    transport: 'STREAM',
+    priceSide: 'bid_ask',
+    dataMode: 'LIVE',
+    isSynthetic: false,
+    providerServer: chosen?.topo?.server || null
+  };
+}
+
+export class SwissquoteProvider extends MarketDataProvider {
+  constructor() {
+    super('swissquote-bbo', 'Swissquote Interbank BBO');
+    this.subscribers = new Set();
+    this.subscribedSymbols = new Set();
+    this.pollTimer = null;
+    this.isPolling = false;
+    this.lastQuoteBySym = new Map();
+    this.errorBackoffMs = 300;
+    this.backoffUntil = 0;
+  }
+
+  supportsSymbol(symbol) {
+    const clean = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    return Boolean(SYMBOL_PAIR_MAP[clean]);
+  }
+
+  capabilities() {
+    return {
+      id: this.id,
+      assetClasses: ['FOREX', 'COMMODITY_METALS', 'COMMODITIES'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      realtime: true,
+      delayMinutes: 0,
+      volumeType: 'none',
+      hasBidAsk: true,
+      hasTrades: false,
+      streaming: 'stream',
+      maxHistoryBars: 0,
+      rateLimit: { requests: 20, perMs: 1000 },
+      symbolMap: SYMBOL_PAIR_MAP
+    };
+  }
+
+  async getHistoricalCandles() {
+    // Swissquote BBO exposes real-time bid/ask streams; historical bars remain served by Yahoo/OANDA
+    return [];
+  }
+
+  async fetchLatestQuote(symbol, timeoutMs = 3000) {
+    const clean = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    const pair = SYMBOL_PAIR_MAP[clean];
+    if (!pair) return null;
+
+    // Return cached live BBO immediately when fresh (< 2000ms) during prefill/historical basis checks
+    const cached = this.lastQuoteBySym.get(clean);
+    if (timeoutMs >= 2500 && cached && Date.now() - cached.fetchedAt < 2000) {
+      return {
+        type: 'tick',
+        symbol: clean,
+        price: Number(((cached.bid + cached.ask) / 2).toFixed(6)),
+        bid: cached.bid,
+        ask: cached.ask,
+        spread: Number((cached.ask - cached.bid).toFixed(6)),
+        timestamp: cached.timestamp,
+        feed: this.id,
+        transport: 'STREAM',
+        priceSide: 'bid_ask',
+        dataMode: 'LIVE',
+        isSynthetic: false
+      };
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `${SWISSQUOTE_BASE_URL}/${pair[0]}/${pair[1]}`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' }
+      });
+      if (!res.ok) return null;
+      const json = await res.json();
+      return parseSwissquoteBboPayload(clean, json, Date.now());
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  subscribeSymbols(symbols = []) {
+    for (const s of symbols) {
+      const clean = String(s || '').toUpperCase().replace(/[/_-]/g, '').trim();
+      if (clean && SYMBOL_PAIR_MAP[clean]) {
+        this.subscribedSymbols.add(clean);
+      }
+    }
+  }
+
+  unsubscribeSymbols(symbols = []) {
+    for (const s of symbols) {
+      const clean = String(s || '').toUpperCase().replace(/[/_-]/g, '').trim();
+      this.subscribedSymbols.delete(clean);
+    }
+  }
+
+  subscribe({ symbols = [], pollIntervalMs = 300, onData, onError }) {
+    this.subscribers.add(onData);
+    this.subscribeSymbols(symbols);
+
+    const cadenceMs = Math.max(200, Math.min(2000, Number(pollIntervalMs) || 300));
+    if (!this.pollTimer) {
+      this._pollOnce(onError);
+      this.pollTimer = setInterval(() => this._pollOnce(onError), cadenceMs);
+      this.pollTimer.unref?.();
+    }
+
+    return () => {
+      this.subscribers.delete(onData);
+      if (this.subscribers.size === 0 && this.pollTimer) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = null;
+      }
+    };
+  }
+
+  async _pollOnce(onError) {
+    if (this.isPolling || this.subscribedSymbols.size === 0) return;
+    if (Date.now() < this.backoffUntil) return;
+
+    this.isPolling = true;
+    const targets = Array.from(this.subscribedSymbols);
+
+    try {
+      const results = await Promise.allSettled(
+        targets.map((sym) => this.fetchLatestQuote(sym, 1400))
+      );
+
+      let anySuccess = false;
+      for (const item of results) {
+        if (item.status !== 'fulfilled' || !item.value) continue;
+        anySuccess = true;
+        const tick = item.value;
+        const prev = this.lastQuoteBySym.get(tick.symbol);
+        const changed = !prev
+          || prev.bid !== tick.bid
+          || prev.ask !== tick.ask
+          || prev.timestamp !== tick.timestamp;
+
+        if (!changed) continue;
+        this.lastQuoteBySym.set(tick.symbol, {
+          bid: tick.bid,
+          ask: tick.ask,
+          timestamp: tick.timestamp,
+          fetchedAt: Date.now()
+        });
+
+        for (const sub of this.subscribers) {
+          try { sub(tick); } catch (e) { console.warn('[SwissquoteProvider] subscriber error:', e.message); }
+        }
+      }
+
+      if (anySuccess) {
+        this.errorBackoffMs = 300;
+        this.backoffUntil = 0;
+      }
+    } catch (err) {
+      this.errorBackoffMs = Math.min(10000, this.errorBackoffMs * 2);
+      this.backoffUntil = Date.now() + this.errorBackoffMs;
+      if (onError) onError(err);
+    } finally {
+      this.isPolling = false;
+    }
+  }
+
+  async healthCheck() {
+    const start = Date.now();
+    try {
+      const quote = await this.fetchLatestQuote('XAUUSD', 2500);
+      return {
+        healthy: Boolean(quote),
+        latencyMs: Date.now() - start,
+        samplePrice: quote?.price || null
+      };
+    } catch (err) {
+      return { healthy: false, latencyMs: Date.now() - start, error: err.message };
+    }
+  }
+}
 ```
 
 ## File: `backend/src/providers/SyntheticProvider.js`
@@ -4227,11 +4924,27 @@ apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
 
   let candles = forceRefresh ? [] : db.getCandles(sym, timeframe, limit);
 
-  if (candles.length < Math.min(limit, 80)) {
+  // Detect any unaligned Yahoo futures bars (GC=F / SI=F) when Swissquote Spot BBO is available
+  const latestSpotTick = db.getLatestTick(sym);
+  const hasUnalignedYahooBars = (sym === 'XAUUSD' || sym === 'XAGUSD')
+    && candles.some(b => b.feed === 'yahoo-finance');
+  const needsSpotBasisRealign = hasUnalignedYahooBars
+    && (latestSpotTick?.feed === 'swissquote-bbo'
+      || Boolean(await providerRegistry.swissquote?.fetchLatestQuote(sym).catch(() => null)));
+
+  if (candles.length < Math.min(limit, 80) || needsSpotBasisRealign) {
     try {
+      const preservedSpotBar = needsSpotBasisRealign
+        ? candles.find(b => b.feed === 'swissquote-bbo' && b.state === 'FORMING')
+        : null;
       const historical = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit });
-      for (const bar of historical) {
-        db.saveCandle(bar);
+      if (needsSpotBasisRealign && historical.length > 0) {
+        db.replaceCandles(sym, timeframe, historical);
+        if (preservedSpotBar) db.saveCandle(preservedSpotBar);
+      } else {
+        for (const bar of historical) {
+          db.saveCandle(bar);
+        }
       }
       candles = db.getCandles(sym, timeframe, limit);
     } catch (err) {
@@ -6188,32 +6901,77 @@ const cryptoSymbols = watchlist.filter(s => s.endsWith('USDT') || s.endsWith('US
 const yahooSymbols = watchlist.filter(s => !s.endsWith('USDT') && !s.endsWith('USDC'));
 
 const bybit = providerRegistry.get('bybit-spot');
+const binance = providerRegistry.get('binance-spot');
+const coinbase = providerRegistry.get('coinbase-spot');
+const swissquote = providerRegistry.get('swissquote-bbo');
 const yahoo = providerRegistry.get('yahoo-finance');
 let bybitStallTimer = null;
 
+// Arbitrates primary live feed per symbol so overlapping backup feeds never interleave ticks/volume,
+// while automatically failing over in <4s if the primary exchange WS blocks or stalls (e.g. Render US).
+const FEED_PRIORITY = {
+  'bybit-spot': 1,
+  'swissquote-bbo': 1,
+  'binance-spot': 2,
+  'oanda-fx': 2,
+  'coinbase-spot': 3,
+  'yahoo-finance': 5
+};
+const activeFeedBySymbol = new Map();
+
+function routeMarketEvent(event, feedId) {
+  const sym = event?.symbol;
+  if (!sym) return;
+  const now = Date.now();
+  const prio = FEED_PRIORITY[feedId] ?? 4;
+  const active = activeFeedBySymbol.get(sym);
+
+  if (!active || active.feed === feedId || prio <= active.prio || (now - active.lastSeenAt > 4000)) {
+    activeFeedBySymbol.set(sym, { feed: feedId, prio, lastSeenAt: now });
+    pipeline.processRawEvent(event, feedId);
+  }
+}
+
 if (bybit && cryptoSymbols.length > 0) {
   let cryptoPromotedToYahoo = false;
-  let lastBybitDataAt = Date.now();
+  let lastCryptoWsAt = Date.now();
   bybit.subscribe({
     symbols: cryptoSymbols,
     onData: (event) => {
-      lastBybitDataAt = Date.now();
-      pipeline.processRawEvent(event, 'bybit-spot');
+      lastCryptoWsAt = Date.now();
+      routeMarketEvent(event, 'bybit-spot');
     },
     onError: (err) => {
       console.warn('[Ingestion] Bybit notice:', err.message);
-      if (!cryptoPromotedToYahoo && yahoo) {
-        cryptoPromotedToYahoo = true;
-        console.warn('[Ingestion] Activating Yahoo live crypto fallback feed for', cryptoSymbols.join(', '));
-        yahoo.subscribeSymbols(cryptoSymbols);
-      }
     }
   });
 
+  if (binance && process.env.BINANCE_ENABLED !== 'false') {
+    binance.subscribe({
+      symbols: cryptoSymbols,
+      onData: (event) => {
+        lastCryptoWsAt = Date.now();
+        routeMarketEvent(event, 'binance-spot');
+      },
+      onError: () => {}
+    });
+  }
+
+  if (coinbase) {
+    coinbase.subscribe({
+      symbols: cryptoSymbols,
+      onData: (event) => {
+        lastCryptoWsAt = Date.now();
+        routeMarketEvent(event, 'coinbase-spot');
+      },
+      onError: () => {}
+    });
+  }
+
   bybitStallTimer = setInterval(() => {
-    if (!cryptoPromotedToYahoo && yahoo && Date.now() - lastBybitDataAt > 15000) {
+    if (!cryptoPromotedToYahoo && yahoo && Date.now() - lastCryptoWsAt > 15000) {
       cryptoPromotedToYahoo = true;
-      console.warn('[Ingestion] Bybit 15s feed stall detected; activating Yahoo crypto fallback for', cryptoSymbols.join(', '));
+      console.warn('[Ingestion] All crypto WS feeds stalled 15s; activating Yahoo crypto fallback for', cryptoSymbols.join(', '));
       yahoo.subscribeSymbols(cryptoSymbols);
     }
   }, 5000);
@@ -6222,11 +6980,25 @@ if (bybit && cryptoSymbols.length > 0) {
 
 // Keep core FX reference rates warm for accurate USD account currency conversion without polluting UI watchlist
 const fxReferenceSymbols = ['USDCAD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDINR'].filter(s => !yahooSymbols.includes(s));
-if (yahoo && (yahooSymbols.length > 0 || fxReferenceSymbols.length > 0)) {
+const allNonCryptoSymbols = [...new Set([...yahooSymbols, ...fxReferenceSymbols])];
+
+const swissquoteSymbols = swissquote
+  ? allNonCryptoSymbols.filter(s => swissquote.supportsSymbol(s))
+  : [];
+if (swissquote && swissquoteSymbols.length > 0) {
+  swissquote.subscribe({
+    symbols: swissquoteSymbols,
+    pollIntervalMs: 300,
+    onData: (event) => routeMarketEvent(event, 'swissquote-bbo'),
+    onError: () => {}
+  });
+}
+
+if (yahoo && allNonCryptoSymbols.length > 0) {
   yahoo.subscribe({
-    symbols: [...yahooSymbols, ...fxReferenceSymbols],
-    pollIntervalMs: 8000,
-    onData: (event) => pipeline.processRawEvent(event, 'yahoo-finance')
+    symbols: allNonCryptoSymbols,
+    pollIntervalMs: 2500,
+    onData: (event) => routeMarketEvent(event, 'yahoo-finance')
   });
 }
 
@@ -6238,8 +7010,27 @@ async function prefillSymbol(sym) {
       providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
       providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
     ]);
-    for (const bar of bars5m) db.saveCandle(bar);
-    for (const bar of bars1h) db.saveCandle(bar);
+    if (bars5m.length > 0 && bars5m[bars5m.length - 1].feed === 'swissquote-spot-aligned') {
+      db.replaceCandles(sym, '5m', bars5m);
+    } else {
+      for (const bar of bars5m) db.saveCandle(bar);
+    }
+    if (bars1h.length > 0 && bars1h[bars1h.length - 1].feed === 'swissquote-spot-aligned') {
+      db.replaceCandles(sym, '1H', bars1h);
+    } else {
+      for (const bar of bars1h) db.saveCandle(bar);
+    }
+
+    const now = Date.now();
+    const last5m = bars5m[bars5m.length - 1];
+    const last1h = bars1h[bars1h.length - 1];
+    if (last5m && last5m.closeTime > now) pipeline.candleBuilder.seedFormingBar(last5m);
+    if (last1h && last1h.closeTime > now) pipeline.candleBuilder.seedFormingBar(last1h);
+
+    if (swissquote && swissquote.supportsSymbol(sym)) {
+      const sqQuote = await swissquote.fetchLatestQuote(sym).catch(() => null);
+      if (sqQuote) routeMarketEvent(sqQuote, 'swissquote-bbo');
+    }
 
     if (bars5m.length > 0 && !db.getLatestTick(sym)) {
       const last = bars5m[bars5m.length - 1];
@@ -15618,7 +16409,7 @@ Command: `node scripts/verify.js`
   </head>
   <body>
     <div id="sid-boot-splash" role="status" aria-label="Loading SID ALGO" style="position:fixed;inset:0;z-index:9999;">
-      <img src="/logo-sid-algo.webp" alt="SID ALGO Quantitative Intelligence" />
+      <img src="/logo-sid-algo.png" alt="SID ALGO Quantitative Intelligence" />
       <div class="tagline">Trade with Intelligence · Execute with Precision</div>
       <div class="bar"></div>
     </div>
@@ -15654,7 +16445,7 @@ Command: `node scripts/verify.js`
 
 ## File: `frontend/public/sw.js`
 ```javascript
-const CACHE_NAME = 'sid-algo-shell-v4';
+const CACHE_NAME = 'sid-algo-shell-v5';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',
@@ -15664,7 +16455,7 @@ const PRECACHE_URLS = [
   '/icon-192.png',
   '/icon-512.png',
   '/apple-touch-icon.png',
-  '/logo-sid-algo.webp'
+  '/logo-sid-algo.png'
 ];
 
 async function trimCache(cacheName, maxEntries) {
@@ -17360,7 +18151,7 @@ function AuthBrandHeader({ title, subtitle, onNavigate }) {
   return (
     <div style={{ textAlign: 'center', marginBottom: '6px' }}>
       <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-        <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '56px', width: 'auto', objectFit: 'contain' }} />
+        <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '62px', width: 'auto', objectFit: 'contain', borderRadius: '6px' }} />
       </button>
       <h1 style={{ fontSize: '20px', fontWeight: 800, marginTop: '10px' }}>{title}</h1>
       <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{subtitle}</p>
@@ -18410,6 +19201,42 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
       });
       ctx.setLineDash([]);
+    }
+
+    // Real-Time Live Last/Bid Price Guide & Y-Axis Highlight Pill
+    const liveCandle = visibleCandles[visibleCandles.length - 1];
+    if (liveCandle && Number.isFinite(liveCandle.close)) {
+      const yLive = priceToY(liveCandle.close);
+      if (yLive >= 4 && yLive <= chartHeight - 4) {
+        const isLiveUp = liveCandle.close >= liveCandle.open;
+        const liveColor = isLiveUp ? bullColor : bearColor;
+        ctx.save();
+        ctx.strokeStyle = liveColor;
+        ctx.globalAlpha = 0.75;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, yLive);
+        ctx.lineTo(chartWidth, yLive);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Highlight latest price dot at rightmost bar
+        const liveX = (visibleCandles.length - 1) * stepX + stepX / 2;
+        ctx.fillStyle = liveColor;
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(liveX, yLive, 3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Crisp Y-Axis Price Pill
+        ctx.fillStyle = liveColor;
+        ctx.fillRect(chartWidth + 1, yLive - 9, paddingRight - 2, 18);
+        ctx.fillStyle = '#0b1120';
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, yLive + 3.5);
+        ctx.restore();
+      }
     }
 
     // RSI Sub-Panel
@@ -19936,7 +20763,7 @@ export function LandingPage({
       <header style={{ borderBottom: '1px solid var(--border-color)', background: 'rgba(16, 19, 22, 0.9)', backdropFilter: 'blur(10px)', position: 'sticky', top: 0, zIndex: 40 }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', height: '64px', gap: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '38px', width: 'auto', objectFit: 'contain' }} />
+            <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '38px', width: 'auto', objectFit: 'contain', borderRadius: '5px' }} />
           </div>
 
           <nav aria-label="Landing sections" className="nav-scroll-desktop" style={{ display: 'flex', gap: '20px', fontSize: '13px', color: 'var(--accent-silver)' }}>
@@ -20003,7 +20830,7 @@ export function LandingPage({
         {/* Institutional Brand & Architecture Card */}
         <div className="card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px', background: 'linear-gradient(160deg, var(--bg-card), var(--bg-secondary))' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '14px' }}>
-            <img src="/logo-sid-algo.webp" alt="SID ALGO Emblem" style={{ height: '62px', width: 'auto', objectFit: 'contain' }} />
+            <img src="/logo-sid-algo.png" alt="SID ALGO Emblem" style={{ height: '72px', width: 'auto', objectFit: 'contain', borderRadius: '8px' }} />
             <span className="badge badge-live">LIVE ARCHITECTURE</span>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>
@@ -20618,7 +21445,7 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onNavigate }) {
       <div className="card" style={{ width: '100%', maxWidth: '540px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '34px', width: 'auto', objectFit: 'contain' }} />
+            <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '36px', width: 'auto', objectFit: 'contain', borderRadius: '5px' }} />
             <div>
               <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>Quick Setup</div>
               <h1 style={{ fontSize: '18px', fontWeight: 800 }}>Personalize SID ALGO{user?.name ? `, ${user.name}` : ''}</h1>
@@ -26416,10 +27243,10 @@ export function useMarketStore() {
     loadAnalysis(selectedSymbol, selectedTimeframe, false, controller.signal);
     checkHealth(selectedSymbol, controller.signal);
 
-    // Filter live WS stream per active symbol when connected
+    // Clear symbol filter so all Home cards, Watchlist, Topbar, and active Chart tick in real time
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       try {
-        wsRef.current.send(JSON.stringify({ action: 'subscribe', symbols: [selectedSymbol] }));
+        wsRef.current.send(JSON.stringify({ action: 'subscribe', symbols: [] }));
       } catch {}
     }
 
@@ -26453,7 +27280,7 @@ export function useMarketStore() {
           attempt = 0;
           setWsStatus('connected');
           try {
-            ws.send(JSON.stringify({ action: 'subscribe', symbols: [selectedSymbolRef.current] }));
+            ws.send(JSON.stringify({ action: 'subscribe', symbols: [] }));
           } catch {}
 
           // Post-reconnect backfill of missed bars & state
@@ -26491,10 +27318,13 @@ export function useMarketStore() {
               }
               wsRef.current._pendingTicks.set(tick.symbol, tick);
 
-              if (!wsRef.current._tickFlushTimer) {
-                wsRef.current._tickFlushTimer = setTimeout(() => {
+              if (!wsRef.current._tickFlushHandle) {
+                const flushTicks = () => {
                   const batch = wsRef.current?._pendingTicks;
-                  if (wsRef.current) wsRef.current._tickFlushTimer = null;
+                  if (wsRef.current) {
+                    wsRef.current._tickFlushHandle = null;
+                    wsRef.current._tickFlushKind = null;
+                  }
                   if (!isMounted || !batch || batch.size === 0) return;
 
                   const entries = Array.from(batch.values());
@@ -26503,7 +27333,14 @@ export function useMarketStore() {
                   const selTick = activeMap.get(selectedSymbolRef.current);
 
                   if (selTick) {
-                    setActiveTick(selTick);
+                    const normalizedTick = {
+                      ...selTick,
+                      dataMode: selTick.dataMode || (selTick.isSynthetic ? 'SYNTHETIC' : 'LIVE')
+                    };
+                    setActiveTick(normalizedTick);
+                    if (!selTick.isSynthetic && normalizedTick.dataMode === 'LIVE') {
+                      setDataHealth((h) => (h < 60 ? 92 : h));
+                    }
                     const stepMs = TIMEFRAME_MS[selectedTimeframeRef.current] || 60000;
                     const bucketTs = Math.floor((selTick.timestamp || Date.now()) / stepMs) * stepMs;
 
@@ -26548,11 +27385,22 @@ export function useMarketStore() {
                         ...item,
                         price: t.price,
                         changePct: t.changePct ?? item.changePct,
+                        timestamp: t.timestamp ?? item.timestamp,
+                        feed: t.feed ?? item.feed,
+                        dataHealth: (!t.isSynthetic && (!t.dataMode || t.dataMode === 'LIVE') && (item.dataHealth ?? 0) < 60)
+                          ? 92
+                          : item.dataHealth,
                         dataMode: t.dataMode || (t.isSynthetic ? 'SYNTHETIC' : 'LIVE')
                       };
                     })
                   );
-                }, 180);
+                };
+
+                const useRaf = typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || !document.hidden);
+                wsRef.current._tickFlushKind = useRaf ? 'raf' : 'timeout';
+                wsRef.current._tickFlushHandle = useRaf
+                  ? requestAnimationFrame(flushTicks)
+                  : setTimeout(flushTicks, 16);
               }
             } else if (payload.type === 'candle.forming' || payload.type === 'candle.closed' || payload.type === 'candle.revised') {
               const candle = payload.data;
@@ -26561,7 +27409,16 @@ export function useMarketStore() {
                   const idx = prev.findIndex((c) => c.timestamp === candle.timestamp);
                   if (idx >= 0) {
                     const updated = [...prev];
-                    updated[idx] = candle;
+                    if (payload.type === 'candle.forming') {
+                      const cur = prev[idx];
+                      updated[idx] = {
+                        ...candle,
+                        high: Math.max(cur.high, candle.high),
+                        low: Math.min(cur.low, candle.low)
+                      };
+                    } else {
+                      updated[idx] = candle;
+                    }
                     return updated;
                   }
                   return [...prev, candle].sort((a, b) => a.timestamp - b.timestamp).slice(-200);
@@ -26635,7 +27492,13 @@ export function useMarketStore() {
     return () => {
       isMounted = false;
       if (reconnectTimeout) clearTimeout(reconnectTimeout);
-      if (ws?._tickFlushTimer) clearTimeout(ws._tickFlushTimer);
+      if (ws?._tickFlushHandle) {
+        if (ws._tickFlushKind === 'raf' && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(ws._tickFlushHandle);
+        } else {
+          clearTimeout(ws._tickFlushHandle);
+        }
+      }
       if (ws) {
         ws.onopen = null;
         ws.onmessage = null;
@@ -56415,6 +57278,107 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     const runRulesJson = await runRulesRes.json();
     assert.ok(Array.isArray(runRulesJson.data.equityCurve));
     assert.ok(runRulesJson.data.testedPeriod.includes('bars'));
+
+    // REG-41..43: Swissquote BBO, Coinbase ticker, Bybit publicTrade, Binance bookTicker/trade, CandleBuilder seed continuity, and New Logo assets
+    const { parseSwissquoteBboPayload } = await import('../../backend/src/providers/SwissquoteProvider.js');
+    const { parseCoinbaseTickerMessage } = await import('../../backend/src/providers/CoinbaseProvider.js');
+    const { BybitProvider } = await import('../../backend/src/providers/BybitProvider.js');
+    const { BinanceProvider } = await import('../../backend/src/providers/BinanceProvider.js');
+    const { CandleBuilder } = await import('../../backend/src/ingest/CandleBuilder.js');
+    const fsReg = await import('node:fs');
+    const pathReg = await import('node:path');
+
+    const nowMs = Date.now();
+    const sqTick = parseSwissquoteBboPayload('XAUUSD', [{
+      ts: nowMs - 120,
+      topo: { server: 'Live5' },
+      spreadProfilePrices: [{ spreadProfile: 'elite', bid: 3786.10, ask: 3786.50 }]
+    }], nowMs);
+    assert.ok(sqTick);
+    assert.equal(sqTick.symbol, 'XAUUSD');
+    assert.equal(sqTick.price, 3786.3);
+    assert.equal(sqTick.transport, 'STREAM');
+    assert.equal(sqTick.isSynthetic, false);
+
+    // Reject stale Swissquote off-hours snapshot > 45s old
+    const sqStale = parseSwissquoteBboPayload('BRENT', [{
+      ts: nowMs - 120000,
+      spreadProfilePrices: [{ spreadProfile: 'elite', bid: 100.0, ask: 100.2 }]
+    }], nowMs);
+    assert.equal(sqStale, null);
+
+    const cbTick = parseCoinbaseTickerMessage({
+      type: 'ticker',
+      product_id: 'BTC-USD',
+      price: '67450.25',
+      best_bid: '67450.10',
+      best_ask: '67450.40',
+      open_24h: '66000.00',
+      last_size: '0.025',
+      side: 'buy',
+      trade_id: 99123,
+      time: new Date(nowMs - 50).toISOString()
+    });
+    assert.ok(cbTick);
+    assert.equal(cbTick.symbol, 'BTCUSDT');
+    assert.equal(cbTick.price, 67450.25);
+    assert.equal(cbTick.transport, 'WS');
+    assert.equal(cbTick.size, 0.025);
+
+    const bybitProv = new BybitProvider();
+    assert.ok(bybitProv._topicsForSymbol('BTCUSDT').includes('publicTrade.BTCUSDT'));
+    const bybitEvents = [];
+    bybitProv.subscribers.add((e) => bybitEvents.push(e));
+    bybitProv._handleMessage('publicTrade.BTCUSDT', [{ s: 'BTCUSDT', p: '67500.5', v: '0.15', S: 'Buy', T: nowMs }], nowMs);
+    assert.equal(bybitEvents.length, 1);
+    assert.equal(bybitEvents[0].price, 67500.5);
+    assert.equal(bybitEvents[0].side, 'BUY');
+
+    const binanceProv = new BinanceProvider();
+    const binanceEvents = [];
+    binanceProv.subscribers.add((e) => binanceEvents.push(e));
+    binanceProv._handleStreamMessage({ s: 'ETHUSDT', b: '3200.10', a: '3200.30' });
+    binanceProv._handleStreamMessage({ e: 'trade', s: 'ETHUSDT', p: '3200.50', q: '0.5', m: false, T: nowMs });
+    assert.equal(binanceEvents.length, 2);
+    assert.equal(binanceEvents[0].price, 3200.2);
+    assert.equal(binanceEvents[1].price, 3200.5);
+    assert.equal(binanceEvents[1].side, 'BUY');
+
+    const cbForming = [];
+    const builder = new CandleBuilder(null, (c) => cbForming.push(c));
+    const bucketTs = Math.floor(nowMs / 300000) * 300000;
+    builder.seedFormingBar({
+      symbol: 'XAUUSD',
+      timeframe: '5m',
+      timestamp: bucketTs,
+      closeTime: bucketTs + 300000,
+      open: 3780.0,
+      high: 3790.0,
+      low: 3775.0,
+      close: 3784.0,
+      volume: 10
+    });
+    builder.processTick({
+      symbol: 'XAUUSD',
+      feed: 'swissquote-bbo',
+      timestamp: bucketTs + 5000,
+      price: 3786.5
+    });
+    const xau5m = cbForming.find(c => c.timeframe === '5m' && c.symbol === 'XAUUSD');
+    assert.ok(xau5m);
+    assert.equal(xau5m.open, 3780.0);
+    assert.equal(xau5m.high, 3790.0);
+    assert.equal(xau5m.low, 3775.0);
+    assert.equal(xau5m.close, 3786.5);
+
+    const rootDir = pathReg.resolve('.');
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/logo-sid-algo.png')));
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/icon-192.png')));
+    assert.ok(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/icon-512.png')));
+    assert.equal(fsReg.existsSync(pathReg.join(rootDir, 'frontend/public/logo-sid-algo.webp')), false);
+    const idxHtml = fsReg.readFileSync(pathReg.join(rootDir, 'frontend/index.html'), 'utf8');
+    assert.ok(idxHtml.includes('/logo-sid-algo.png'));
+    assert.equal(idxHtml.includes('/logo-sid-algo.webp'), false);
   } finally {
     await srv.close();
   }
