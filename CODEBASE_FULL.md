@@ -1,6 +1,6 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-08T07:17:52.864Z`
+Generated at: `2026-12-08T07:27:57.618Z`
 Total source/doc files included: **220**
 
 ## Repository File Tree
@@ -16445,7 +16445,7 @@ Command: `node scripts/verify.js`
 
 ## File: `frontend/public/sw.js`
 ```javascript
-const CACHE_NAME = 'sid-algo-shell-v5';
+const CACHE_NAME = 'sid-algo-shell-v6';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',
@@ -16472,6 +16472,7 @@ async function trimCache(cacheName, maxEntries) {
 }
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
   );
@@ -18504,7 +18505,7 @@ export function UnauthorizedView({ intendedPath, onNavigate, onExplorePlatform }
 ```jsx
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI, calculateKeltnerChannels } from '@trading-platform/engine';
-import { getSymbolSpec } from '@trading-platform/shared';
+import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
 const DRAWINGS_STORAGE_KEY = 'sid_algo_drawings_v1';
 
@@ -18536,6 +18537,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pendingAnchor, setPendingAnchor] = useState(null);
   const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings);
+  const [clockTick, setClockTick] = useState(0);
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
@@ -18584,6 +18586,14 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const visibleCount = Math.min(totalLen, Math.max(20, viewState.count));
   const maxOffset = Math.max(0, totalLen - visibleCount);
   const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
+  const rightPadSlots = safeOffset === 0 ? 1.8 : 0;
+
+  // 1-second candle bar close countdown when viewing live right edge
+  useEffect(() => {
+    if (safeOffset !== 0) return undefined;
+    const t = setInterval(() => setClockTick((v) => (v + 1) % 60), 1000);
+    return () => clearInterval(t);
+  }, [safeOffset]);
   const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
   const visibleCandles = useMemo(() => {
     const raw = candles.slice(startIndex, startIndex + visibleCount);
@@ -18684,7 +18694,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
     const { paddedMin, paddedMax, paddedRange, maxVol } = geometry;
     const priceToY = (p) => chartHeight - ((p - paddedMin) / paddedRange) * chartHeight;
-    const stepX = chartWidth / visibleCandles.length;
+    const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
     const candleWidth = Math.max(2, stepX * 0.7);
 
     // Price grid
@@ -18728,7 +18738,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const lastTs = visibleCandles[visibleCandles.length - 1].timestamp;
       if (lastTs <= firstTs) return chartWidth * 0.5;
       const ratio = (ts - firstTs) / (lastTs - firstTs);
-      return ratio * (chartWidth - stepX) + stepX / 2;
+      return ratio * ((visibleCandles.length - 1) * stepX) + stepX / 2;
     };
 
     const symDrawings = Array.isArray(drawnLines[symbol]) ? drawnLines[symbol] : [];
@@ -19229,12 +19239,29 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.arc(liveX, yLive, 3, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp Y-Axis Price Pill
+        // Crisp Y-Axis Price Pill + Bar Close Countdown (TradingView / KLineChart parity)
+        const tfMs = TIMEFRAME_MS[timeframe] || 300000;
+        const barCloseAt = liveCandle.closeTime || (liveCandle.timestamp + tfMs);
+        const remSec = safeOffset === 0 && Number.isFinite(barCloseAt)
+          ? Math.max(0, Math.floor((barCloseAt - Date.now()) / 1000))
+          : null;
+        const countdownLabel = remSec !== null && remSec < 86400
+          ? (remSec >= 3600
+              ? `${String(Math.floor(remSec / 3600)).padStart(2, '0')}:${String(Math.floor((remSec % 3600) / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+              : `${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`)
+          : null;
+
+        const pillH = countdownLabel ? 28 : 18;
+        const pillTop = Math.max(0, Math.min(chartHeight - pillH, yLive - (countdownLabel ? 11 : 9)));
         ctx.fillStyle = liveColor;
-        ctx.fillRect(chartWidth + 1, yLive - 9, paddingRight - 2, 18);
+        ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
         ctx.fillStyle = '#0b1120';
         ctx.font = 'bold 10px JetBrains Mono, monospace';
-        ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, yLive + 3.5);
+        ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, pillTop + 12);
+        if (countdownLabel) {
+          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.fillText(countdownLabel, chartWidth + 6, pillTop + 23);
+        }
         ctx.restore();
       }
     }
@@ -19294,7 +19321,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const clampedX = Math.max(4, Math.min(chartWidth - 36, x - 14));
       ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset, clockTick]);
 
   // 2. Fast Overlay Crosshair Canvas (runs cleanly inside requestAnimationFrame without re-drawing candles)
   useEffect(() => {
@@ -19321,7 +19348,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     const rsiHeight = showRsi ? Math.min(110, Math.floor(height * 0.22)) : 0;
     const rsiGap = showRsi ? 12 : 0;
     const chartHeight = Math.max(120, height - paddingBottom - rsiHeight - rsiGap);
-    const stepX = chartWidth / visibleCandles.length;
+    const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
 
     const x = hoverState.idx * stepX + stepX / 2;
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
@@ -19346,7 +19373,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 6, hoverState.pos.y + 3);
     }
     ctx.setLineDash([]);
-  }, [hoverState, geometry, visibleCandles.length, showRsi, precision, sizeRev]);
+  }, [hoverState, geometry, visibleCandles.length, showRsi, precision, sizeRev, rightPadSlots]);
 
   // Pointer & Multi-Touch (Pan + 2-Finger Pinch-to-Zoom) with rAF throttling
   const handleMouseMove = (e) => {
@@ -19361,15 +19388,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       const x = clientX - rect.left;
       const y = clientY - rect.top;
       const chartW = rect.width - 76;
+      const stepXHover = chartW / Math.max(1, visibleCandles.length + rightPadSlots);
       const nextIdx = (x >= 0 && x <= chartW)
-        ? Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)))
+        ? Math.min(visibleCandles.length - 1, Math.max(0, Math.floor(x / stepXHover)))
         : null;
 
       setHoverState({ idx: nextIdx, pos: { x, y } });
 
       if (dragRef.current.dragging) {
         const dx = clientX - dragRef.current.startX;
-        const barShift = Math.round(dx / Math.max(4, chartW / visibleCandles.length));
+        const barShift = Math.round(dx / Math.max(4, stepXHover));
         setViewState((prev) => ({
           ...prev,
           offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + barShift))
@@ -19589,7 +19617,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
               const chartH = Math.max(120, rect.height - 26 - rsiH - (showRsi ? 12 : 0));
               if (y >= 0 && y <= chartH && x >= 0 && x <= chartW) {
                 const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
-                const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)));
+                const stepXClick = chartW / Math.max(1, visibleCandles.length + rightPadSlots);
+                const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor(x / stepXClick)));
                 const tsAtClick = visibleCandles[barIdx]?.timestamp || Date.now();
                 if (drawTool === 'HLINE' || drawTool === 'VLINE' || drawTool === 'TEXT') {
                   setDrawnLines(prev => ({
@@ -19641,7 +19670,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
 ## File: `frontend/src/components/Chart/ChartsPage.jsx`
 ```jsx
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Chart } from './Chart.jsx';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
@@ -19663,6 +19692,35 @@ export function ChartsPage({
   tradeMarkers
 }) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [menuAlignLeft, setMenuAlignLeft] = useState(false);
+  const menuWrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!toolsExpanded) return undefined;
+    const handleOutside = (e) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target)) {
+        setToolsExpanded(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setToolsExpanded(false);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [toolsExpanded]);
+
+  const handleToggleTools = () => {
+    if (!toolsExpanded && menuWrapRef.current) {
+      const rect = menuWrapRef.current.getBoundingClientRect();
+      // Anchor left if right-aligning would push the 220px menu off the left screen edge
+      setMenuAlignLeft(rect.right < 235 || rect.left < 180);
+    }
+    setToolsExpanded((v) => !v);
+  };
 
   const popular = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
   const symbolOptions = Array.from(new Set([selectedSymbol, ...popular, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
@@ -19706,10 +19764,10 @@ export function ChartsPage({
           </div>
         </div>
 
-        <div style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
+        <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
           <button
             type="button"
-            onClick={() => setToolsExpanded((v) => !v)}
+            onClick={handleToggleTools}
             className="btn"
             style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
           >
@@ -19717,7 +19775,7 @@ export function ChartsPage({
           </button>
 
           {toolsExpanded && (
-            <div style={{ position: 'absolute', right: 0, top: '34px', width: '215px', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
+            <div style={{ position: 'absolute', ...(menuAlignLeft ? { left: 0, right: 'auto' } : { right: 0, left: 'auto' }), top: '34px', width: '220px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
               {[
                 { key: 'ema', label: 'EMA (20 / 50)' },
                 { key: 'sr', label: 'Support & Resistance' },
@@ -26130,14 +26188,41 @@ export function TradingWorkspace({
             {isSimpleLayout ? 'Simple Chart' : 'Adv Chart'}
           </button>
           {!isSimpleLayout && (
-            <>
-              <button onClick={() => setIndicatorMenuOpen(!indicatorMenuOpen)} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>
+            <span style={{ position: 'relative', display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
+              <button
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.dataset.alignLeft = (rect.right < 225 || rect.left < 180) ? '1' : '0';
+                  setIndicatorMenuOpen(!indicatorMenuOpen);
+                }}
+                className="btn"
+                style={{ padding: '3px 8px', fontSize: '10px' }}
+              >
                 Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
               </button>
               <button onClick={() => setSplitChartMode(!splitChartMode)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}>
                 {splitChartMode ? '1x1' : '1x2 Split'}
               </button>
-            </>
+              {indicatorMenuOpen && (
+                <div style={{ position: 'absolute', left: typeof window !== 'undefined' && window.innerWidth <= 768 ? 0 : 'auto', right: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'auto' : 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '205px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
+                  {[
+                    { key: 'ema', label: 'EMA (20/50)' },
+                    { key: 'sr', label: 'Support / Resistance' },
+                    { key: 'bollinger', label: 'Bollinger Bands' },
+                    { key: 'keltner', label: 'Keltner Channels' },
+                    { key: 'rsi', label: 'RSI Pane' },
+                    { key: 'smc', label: 'SMC / OrderBlocks' },
+                    { key: 'orb', label: 'Opening Range (ORB)' },
+                    { key: 'plan', label: 'Entry / SL / TP Plan' }
+                  ].map((ov) => (
+                    <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
+                      {ov.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </span>
           )}
           <button type="button" onClick={() => setSwappedSides(!swappedSides)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }} title="Rearrange Left/Right Panels">
             ⇄ Swap Panels
@@ -26147,25 +26232,6 @@ export function TradingWorkspace({
           </button>
           {rightCollapsed && (
             <button type="button" onClick={() => setRightCollapsed(false)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>+ AI Panel</button>
-          )}
-          {indicatorMenuOpen && !isSimpleLayout && (
-            <div style={{ position: 'absolute', right: 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '200px', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
-              {[
-                { key: 'ema', label: 'EMA (20/50)' },
-                { key: 'sr', label: 'Support / Resistance' },
-                { key: 'bollinger', label: 'Bollinger Bands' },
-                { key: 'keltner', label: 'Keltner Channels' },
-                { key: 'rsi', label: 'RSI Pane' },
-                { key: 'smc', label: 'SMC / OrderBlocks' },
-                { key: 'orb', label: 'Opening Range (ORB)' },
-                { key: 'plan', label: 'Entry / SL / TP Plan' }
-              ].map((ov) => (
-                <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
-                  {ov.label}
-                </label>
-              ))}
-            </div>
           )}
         </div>
       </div>
@@ -26385,6 +26451,14 @@ import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 
 if ('serviceWorker' in navigator) {
+  let refreshing = false;
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+  }
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').then((reg) => {
       if (reg.waiting) {

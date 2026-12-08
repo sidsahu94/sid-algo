@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Chart } from './Chart.jsx';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
@@ -20,6 +20,35 @@ export function ChartsPage({
   tradeMarkers
 }) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [menuAlignLeft, setMenuAlignLeft] = useState(false);
+  const menuWrapRef = useRef(null);
+
+  useEffect(() => {
+    if (!toolsExpanded) return undefined;
+    const handleOutside = (e) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target)) {
+        setToolsExpanded(false);
+      }
+    };
+    const handleKey = (e) => {
+      if (e.key === 'Escape') setToolsExpanded(false);
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [toolsExpanded]);
+
+  const handleToggleTools = () => {
+    if (!toolsExpanded && menuWrapRef.current) {
+      const rect = menuWrapRef.current.getBoundingClientRect();
+      // Anchor left if right-aligning would push the 220px menu off the left screen edge
+      setMenuAlignLeft(rect.right < 235 || rect.left < 180);
+    }
+    setToolsExpanded((v) => !v);
+  };
 
   const popular = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
   const symbolOptions = Array.from(new Set([selectedSymbol, ...popular, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
@@ -63,10 +92,10 @@ export function ChartsPage({
           </div>
         </div>
 
-        <div style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
+        <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
           <button
             type="button"
-            onClick={() => setToolsExpanded((v) => !v)}
+            onClick={handleToggleTools}
             className="btn"
             style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
           >
@@ -74,7 +103,7 @@ export function ChartsPage({
           </button>
 
           {toolsExpanded && (
-            <div style={{ position: 'absolute', right: 0, top: '34px', width: '215px', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
+            <div style={{ position: 'absolute', ...(menuAlignLeft ? { left: 0, right: 'auto' } : { right: 0, left: 'auto' }), top: '34px', width: '220px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
               {[
                 { key: 'ema', label: 'EMA (20 / 50)' },
                 { key: 'sr', label: 'Support & Resistance' },

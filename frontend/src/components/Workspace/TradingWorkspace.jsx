@@ -475,14 +475,41 @@ export function TradingWorkspace({
             {isSimpleLayout ? 'Simple Chart' : 'Adv Chart'}
           </button>
           {!isSimpleLayout && (
-            <>
-              <button onClick={() => setIndicatorMenuOpen(!indicatorMenuOpen)} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>
+            <span style={{ position: 'relative', display: 'inline-flex', gap: '5px', alignItems: 'center' }}>
+              <button
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.dataset.alignLeft = (rect.right < 225 || rect.left < 180) ? '1' : '0';
+                  setIndicatorMenuOpen(!indicatorMenuOpen);
+                }}
+                className="btn"
+                style={{ padding: '3px 8px', fontSize: '10px' }}
+              >
                 Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
               </button>
               <button onClick={() => setSplitChartMode(!splitChartMode)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', borderColor: splitChartMode ? 'var(--accent-cyan)' : undefined }}>
                 {splitChartMode ? '1x1' : '1x2 Split'}
               </button>
-            </>
+              {indicatorMenuOpen && (
+                <div style={{ position: 'absolute', left: typeof window !== 'undefined' && window.innerWidth <= 768 ? 0 : 'auto', right: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'auto' : 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '205px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
+                  {[
+                    { key: 'ema', label: 'EMA (20/50)' },
+                    { key: 'sr', label: 'Support / Resistance' },
+                    { key: 'bollinger', label: 'Bollinger Bands' },
+                    { key: 'keltner', label: 'Keltner Channels' },
+                    { key: 'rsi', label: 'RSI Pane' },
+                    { key: 'smc', label: 'SMC / OrderBlocks' },
+                    { key: 'orb', label: 'Opening Range (ORB)' },
+                    { key: 'plan', label: 'Entry / SL / TP Plan' }
+                  ].map((ov) => (
+                    <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
+                      {ov.label}
+                    </label>
+                  ))}
+                </div>
+              )}
+            </span>
           )}
           <button type="button" onClick={() => setSwappedSides(!swappedSides)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }} title="Rearrange Left/Right Panels">
             ⇄ Swap Panels
@@ -492,25 +519,6 @@ export function TradingWorkspace({
           </button>
           {rightCollapsed && (
             <button type="button" onClick={() => setRightCollapsed(false)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>+ AI Panel</button>
-          )}
-          {indicatorMenuOpen && !isSimpleLayout && (
-            <div style={{ position: 'absolute', right: 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '200px', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
-              {[
-                { key: 'ema', label: 'EMA (20/50)' },
-                { key: 'sr', label: 'Support / Resistance' },
-                { key: 'bollinger', label: 'Bollinger Bands' },
-                { key: 'keltner', label: 'Keltner Channels' },
-                { key: 'rsi', label: 'RSI Pane' },
-                { key: 'smc', label: 'SMC / OrderBlocks' },
-                { key: 'orb', label: 'Opening Range (ORB)' },
-                { key: 'plan', label: 'Entry / SL / TP Plan' }
-              ].map((ov) => (
-                <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
-                  {ov.label}
-                </label>
-              ))}
-            </div>
           )}
         </div>
       </div>

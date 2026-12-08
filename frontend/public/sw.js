@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sid-algo-shell-v5';
+const CACHE_NAME = 'sid-algo-shell-v6';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',
@@ -25,6 +25,7 @@ async function trimCache(cacheName, maxEntries) {
 }
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
   );
