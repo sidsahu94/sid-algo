@@ -16,6 +16,7 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
   const [mode, setMode] = useState('ACCOUNT'); // ACCOUNT | OPERATOR
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [opToken, setOpToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -31,12 +32,9 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
         onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
       } else {
         if (!email.trim() || !password) throw new Error('Enter both email and password.');
-        const user = await onLoginUser({ email, password });
-        if (user && !user.onboardingComplete) {
-          onNavigate('/onboarding', { replace: true });
-        } else {
-          onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
-        }
+        await onLoginUser({ email, password });
+        // Always redirect cleanly to Home after login without trapping in setup screens
+        onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
       }
     } catch (err) {
       setError(err.message || 'Sign in failed');
@@ -70,7 +68,12 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
               </div>
               <div>
                 <label htmlFor="auth-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD</label>
-                <input id="auth-pass" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input id="auth-pass" type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 56px 9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+                  <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', color: 'var(--accent-silver)', fontSize: '11px', cursor: 'pointer', fontWeight: 600 }}>
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
+                </div>
               </div>
             </>
           ) : (
@@ -102,6 +105,7 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -147,11 +151,16 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
           </div>
           <div>
             <label htmlFor="reg-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD (MIN 8 CHARS)</label>
-            <input id="reg-pass" type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input id="reg-pass" type={showPass ? 'text' : 'password'} required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 56px 9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+              <button type="button" onClick={() => setShowPass(v => !v)} aria-label={showPass ? 'Hide password' : 'Show password'} style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', color: 'var(--accent-silver)', fontSize: '11px', cursor: 'pointer', fontWeight: 600 }}>
+                {showPass ? 'Hide' : 'Show'}
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="reg-confirm" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>CONFIRM PASSWORD</label>
-            <input id="reg-confirm" type="password" required autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+            <input id="reg-confirm" type={showPass ? 'text' : 'password'} required autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
           </div>
 
           {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}

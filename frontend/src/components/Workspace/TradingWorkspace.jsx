@@ -67,7 +67,7 @@ export function TradingWorkspace({
 
   useEffect(() => {
     if (!splitChartMode) return;
-    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}/${selectedTimeframe}?limit=200`)
+    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}?timeframe=${selectedTimeframe}&limit=200`)
       .then((r) => r.json())
       .then((j) => { if (j.data) setSecondaryCandles(j.data); })
       .catch(() => {});

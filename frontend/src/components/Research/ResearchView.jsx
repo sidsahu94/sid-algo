@@ -39,6 +39,117 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [sensitivityGrid, setSensitivityGrid] = useState(null);
   const [quantLoading, setQuantLoading] = useState(false);
 
+  // AI Natural-Language Strategy Studio (Side-by-Side)
+  const [studioTab, setStudioTab] = useState('AI_STUDIO'); // AI_STUDIO | COMPARE | TIME_MACHINE
+  const [nlDesc, setNlDesc] = useState('Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit when the opposite crossover occurs.');
+  const [parseOut, setParseOut] = useState(null);
+  const [parsedRules, setParsedRules] = useState(null);
+  const [aiSymbol, setAiSymbol] = useState(symbol);
+  const [aiTimeframe, setAiTimeframe] = useState('5m');
+  const [aiCapital, setAiCapital] = useState(25000);
+  const [aiLots, setAiLots] = useState(0.1);
+  const [aiCommission, setAiCommission] = useState(5.0);
+  const [aiSlippage, setAiSlippage] = useState(0.5);
+  const [aiResult, setAiResult] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+
+  useEffect(() => {
+    setAiSymbol(symbol);
+  }, [symbol]);
+
+  const handleParseStrategy = async () => {
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/backtest/parse-strategy', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: nlDesc, symbol: aiSymbol, timeframe: aiTimeframe })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Rule extraction failed');
+      setParseOut(json.data);
+      setParsedRules(json.data?.parsed || null);
+      if (json.data?.parsed?.symbol) setAiSymbol(json.data.parsed.symbol);
+      if (json.data?.parsed?.timeframe) setAiTimeframe(json.data.parsed.timeframe);
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleRunAiBacktest = async () => {
+    if (!parsedRules) {
+      onNotice?.('Extract and confirm strategy rules before running backtest.', 'error');
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/backtest/run-rules', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: aiSymbol,
+          timeframe: aiTimeframe,
+          rules: parsedRules,
+          initialCapital: Number(aiCapital) || 25000,
+          lots: Number(aiLots) || 0.1,
+          commissionPerLot: Number(aiCommission) || 5.0,
+          slippagePips: Number(aiSlippage) || 0.5
+        })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
+      setAiResult(json.data);
+      onNotice?.(`Backtest complete on ${aiSymbol} (${json.data.trades?.length || 0} trades)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleSaveParsedStrategy = async () => {
+    if (!parsedRules) return;
+    try {
+      const res = await fetch('/api/strategies', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `Custom ${parsedRules.indicators?.join(' + ') || 'Rule'}`,
+          category: 'CUSTOM',
+          assets: [aiSymbol],
+          timeframes: [aiTimeframe],
+          entryRules: parsedRules.entryRules,
+          exitRules: parsedRules.exitRules,
+          indicators: parsedRules.indicators,
+          minConfluence: 65,
+          minRRR: 1.5,
+          description: nlDesc.slice(0, 260)
+        })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      if (!res.ok) throw new Error('Save failed');
+      onNotice?.('Saved tested strategy to Strategy Marketplace', 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
   const [studyResult, setStudyResult] = useState(null);
@@ -193,6 +304,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
       setBtResult(json.data);
+      setStudioTab('TIME_MACHINE');
       onNotice?.(`Backtest complete: ${json.data.trades.length} real historical trades`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -217,6 +329,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Walk-Forward check failed');
       setWfResult(json.data);
+      setStudioTab('TIME_MACHINE');
       onNotice?.(`Walk-Forward OOS checked (${json.data.robustnessPct}% OOS/IS parity)`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -321,6 +434,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Strategy comparison failed');
       setCompareResults(json.data);
+      setStudioTab('COMPARE');
       onNotice?.(`Compared ${json.data.comparisons?.length || 0} variants on real ${symbol} bars`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -345,6 +459,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Sensitivity sweep failed');
       setSensitivityGrid(json.data);
+      setStudioTab('COMPARE');
       onNotice?.(`Sensitivity grid completed (${json.data.grid?.length || 0} combinations)`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -354,31 +469,222 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Quantitative Research Lab, Time Machine &amp; Drift CUSUM
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Bootstrapped intraday reality checks + Real Event-Driven BacktestEngine + Forward CUSUM Alpha Drift Detector
-          </span>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Studio Navigation Strip */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'AI_STUDIO', label: '1. AI Strategy Backtesting Studio' },
+            { id: 'COMPARE', label: '2. Compare & Sensitivity' },
+            { id: 'TIME_MACHINE', label: '3. Time Machine & Drift' }
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStudioTab(t.id)}
+              className={studioTab === t.id ? 'btn btn-primary' : 'btn'}
+              style={{ fontSize: '12px', padding: '6px 12px' }}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button onClick={handleRunBacktest} disabled={btLoading} className="btn btn-primary">
-            {btLoading ? 'Running Backtest...' : `▶ Run Real EMA Backtest (${symbol})`}
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <button onClick={handleRunBacktest} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
+            {btLoading ? 'Running...' : `▶ Run Real EMA Backtest (${symbol})`}
           </button>
-          <button onClick={handleRunWalkForward} disabled={btLoading} className="btn">
-            🔀 Walk-Forward 70/30 OOS ({symbol})
+          <button onClick={handleRunWalkForward} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
+            🔀 Walk-Forward 70/30
           </button>
-          <button onClick={handleRunCompare} disabled={quantLoading} className="btn">
+          <button onClick={handleRunCompare} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
             ⚖ Compare Variants
           </button>
-          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn">
+          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
             ⊞ Sensitivity Grid
           </button>
         </div>
       </div>
+
+      {/* SIDE-BY-SIDE AI BACKTESTING STUDIO */}
+      {studioTab === 'AI_STUDIO' && (
+        <div className="responsive-2col" style={{ alignItems: 'start' }}>
+          {/* LEFT: Natural-Language Input -> Extracted Rules -> Testing Config */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div>
+              <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+                Step 1 — Describe Your Strategy in Plain English
+              </span>
+              <textarea
+                aria-label="Describe strategy rules"
+                rows={3}
+                value={nlDesc}
+                onChange={(e) => setNlDesc(e.target.value)}
+                placeholder="e.g., Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit on reverse crossover."
+                style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '12px' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" onClick={handleParseStrategy} disabled={aiBusy} className="btn btn-primary" style={{ fontSize: '12px' }}>
+                  {aiBusy ? 'Analyzing Rules...' : '✦ Extract Rules with AI'}
+                </button>
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                  AI extracts explicit rules only; ambiguous prompts request clarification.
+                </span>
+              </div>
+            </div>
+
+            {parseOut?.ambiguous && (
+              <div style={{ padding: '10px', background: 'rgba(214,180,106,0.12)', border: '1px solid var(--accent-gold)', borderRadius: '6px', fontSize: '12px' }}>
+                <strong style={{ color: 'var(--accent-gold)' }}>Clarification Needed Before Testing:</strong>
+                <ul style={{ paddingLeft: '18px', marginTop: '4px' }}>
+                  {(parseOut.clarificationsNeeded || []).map((c, idx) => <li key={idx}>{c}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {parsedRules && (
+              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid rgba(32,201,166,0.35)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                <strong style={{ color: 'var(--accent-cyan)' }}>Step 2 &amp; 3 — Review &amp; Confirm Extracted Rules</strong>
+                <div><strong>Indicators:</strong> {parsedRules.indicators?.join(', ') || '--'}</div>
+                <div><strong>Entry:</strong> {parsedRules.entryRules?.join(' AND ')}</div>
+                <div><strong>Exit:</strong> {parsedRules.exitRules?.join(' | ')}</div>
+
+                <div className="responsive-3col" style={{ marginTop: '4px', gap: '6px' }}>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>INSTRUMENT</label>
+                    <input value={aiSymbol} onChange={(e) => setAiSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>TIMEFRAME</label>
+                    <select value={aiTimeframe} onChange={(e) => setAiTimeframe(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                      <option value="1m">1m</option>
+                      <option value="5m">5m</option>
+                      <option value="15m">15m</option>
+                      <option value="1H">1H</option>
+                      <option value="4H">4H</option>
+                      <option value="1D">1D</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>CAPITAL ($)</label>
+                    <input type="number" value={aiCapital} onChange={(e) => setAiCapital(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SIZE (LOTS)</label>
+                    <input type="number" step="0.01" value={aiLots} onChange={(e) => setAiLots(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SLIPPAGE (PIPS)</label>
+                    <input type="number" step="0.1" value={aiSlippage} onChange={(e) => setAiSlippage(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>COMMISSION ($)</label>
+                    <input type="number" step="0.5" value={aiCommission} onChange={(e) => setAiCommission(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                  <button type="button" onClick={handleRunAiBacktest} disabled={aiBusy} className="btn btn-primary" style={{ flex: 1 }}>
+                    {aiBusy ? 'Running Engine...' : '▶ Run Verified Historical Backtest'}
+                  </button>
+                  <button type="button" onClick={handleSaveParsedStrategy} className="btn btn-gold">
+                    Save Strategy
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Deterministic Results Panel (Side-by-Side with Expandable Full Report) */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+                Verified Backtest Results (Deterministic Engine)
+              </h3>
+              {aiResult?.testedPeriod && (
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{aiResult.testedPeriod}</span>
+              )}
+            </div>
+
+            {!aiResult ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                Extract rules on the left, confirm parameters, and run the historical engine to inspect real trade statistics here. AI explains rules — BacktestEngine computes every metric from real candles.
+              </div>
+            ) : (
+              <>
+                {(() => {
+                  const wins = aiResult.trades.filter(t => t.pnl > 0);
+                  const losses = aiResult.trades.filter(t => t.pnl <= 0);
+                  const avgWin = wins.length ? (wins.reduce((s, t) => s + t.pnl, 0) / wins.length).toFixed(2) : '0.00';
+                  const avgLoss = losses.length ? (losses.reduce((s, t) => s + t.pnl, 0) / losses.length).toFixed(2) : '0.00';
+                  const netProfit = Number((aiResult.finalBalance - aiResult.initialCapital).toFixed(2));
+                  return (
+                    <div className="responsive-3col" style={{ fontSize: '11px' }}>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Total / W / L: <strong>{aiResult.trades.length}</strong> ({wins.length}W / {losses.length}L)</div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Win Rate: <strong>{aiResult.metrics?.winRate ?? 0}%</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Net Profit: <strong style={{ color: netProfit >= 0 ? '#20C997' : '#F06464' }}>${netProfit.toLocaleString()}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Profit Factor: <strong>{aiResult.metrics?.profitFactor ?? 0}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Max Drawdown: <strong style={{ color: '#F06464' }}>{aiResult.metrics?.maxDrawdownPct ?? 0}%</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Expectancy: <strong>{aiResult.metrics?.expectancy ?? 0}R</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Avg Win: <strong style={{ color: '#20C997' }}>${avgWin}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Avg Loss: <strong style={{ color: '#F06464' }}>${avgLoss}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Final Capital: <strong>${aiResult.finalBalance?.toLocaleString()}</strong></div>
+                    </div>
+                  );
+                })()}
+
+                {Array.isArray(aiResult.equityCurve) && aiResult.equityCurve.length > 1 && (() => {
+                  const pts = aiResult.equityCurve;
+                  const minB = Math.min(...pts.map(p => p.balance));
+                  const maxB = Math.max(...pts.map(p => p.balance));
+                  const span = maxB - minB || 1;
+                  const d = pts.map((p, idx) => {
+                    const x = (idx / (pts.length - 1)) * 320;
+                    const y = 52 - ((p.balance - minB) / span) * 44;
+                    return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                  }).join(' ');
+                  return (
+                    <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>Historical Equity Curve ({pts.length} checkpoints)</div>
+                      <svg viewBox="0 0 320 56" style={{ width: '100%', height: '56px', display: 'block' }}>
+                        <path d={d} fill="none" stroke={aiResult.finalBalance >= aiResult.initialCapital ? '#20C997' : '#F06464'} strokeWidth="2" />
+                      </svg>
+                    </div>
+                  );
+                })()}
+
+                <details style={{ fontSize: '11px' }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--accent-cyan)' }}>
+                    Expand Full Trade History Report ({aiResult.trades.length} trades)
+                  </summary>
+                  <div style={{ overflowX: 'auto', maxHeight: '220px', marginTop: '8px' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>R</th><th>Fees</th></tr>
+                      </thead>
+                      <tbody>
+                        {aiResult.trades.map((tr) => (
+                          <tr key={tr.id}>
+                            <td className="mono">{tr.id}</td>
+                            <td style={{ color: tr.direction === 'BUY' ? '#20C997' : '#F06464' }}>{tr.direction}</td>
+                            <td className="mono">{tr.entryPrice}</td>
+                            <td className="mono">{tr.exitPrice}</td>
+                            <td className="mono" style={{ color: tr.pnl >= 0 ? '#20C997' : '#F06464' }}>${tr.pnl}</td>
+                            <td className="mono">{tr.rMultiple}R</td>
+                            <td className="mono">${tr.commission}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Secondary Quant Labs (Compare/Sensitivity & Time Machine/Drift) */}
+      <div style={{ display: studioTab !== 'AI_STUDIO' ? 'flex' : 'none', flexDirection: 'column', gap: '16px' }}>
 
       {/* HERO SECTION: INTRADAY TIME MACHINE */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -675,6 +981,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -49,6 +49,10 @@ export function PaperDesk({
   const [shadowTrades, setShadowTrades] = useState([]);
   const [corrMatrix, setCorrMatrix] = useState(null);
   const [editingStrat, setEditingStrat] = useState(null);
+  const [selectedStratId, setSelectedStratId] = useState('');
+  const [sizingMode, setSizingMode] = useState('AUTO');
+  const [slMode, setSlMode] = useState('AUTO');
+  const [tpMode, setTpMode] = useState('AUTO');
   const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
 
   const loadConfig = async () => {
@@ -499,43 +503,111 @@ export function PaperDesk({
 
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
   const killActive = Boolean(portfolio?.killSwitchActive);
+  const activeStrategies = strategies.filter((s) => !s.reserved);
+  const currentMaxLoss = Number(cfgDraft?.max_loss_per_trade_usd ?? riskConfig?.max_loss_per_trade_usd ?? 250);
+  const currentBudget = Number(portfolio?.equity ?? cfgDraft?.budget ?? 25000);
+  const riskPctEstimate = currentBudget > 0 ? Number(((currentMaxLoss / currentBudget) * 100).toFixed(2)) : 1.0;
+  const riskLevelLabel = riskPctEstimate <= 1.0 ? 'LOW' : (riskPctEstimate <= 2.5 ? 'MODERATE' : 'ELEVATED');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Paper Execution Desk, Strategy Engine & Autonomous Algo Trader
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            13-Gate Risk Firewall + Global Kill Switch + Configurable Strategies + Automatic Execution + Trailing Breakeven
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button onClick={() => setConfigOpen(!configOpen)} className="btn">
-            ⚙ Risk Rules ({configOpen ? 'Hide' : 'Edit'})
-          </button>
-          <button onClick={handleResetAccount} className="btn" title="Reset paper balance to starting cash">
-            ↺ Reset Account
-          </button>
-          <button onClick={onToggleAutoTrader} className="btn" style={{ borderColor: botEnabled ? '#10b981' : '#f59e0b', color: botEnabled ? '#34d399' : '#fbbf24' }}>
-            🤖 Auto-Algo: {botEnabled ? 'ACTIVE (Pause)' : 'PAUSED (Enable)'}
-          </button>
-          {(portfolio?.positions?.length || 0) > 0 && (
-            <button onClick={handleFlattenAll} className="btn" style={{ borderColor: '#f59e0b', color: '#fbbf24' }}>
-              Flatten All ({portfolio.positions.length})
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Simple Strategy & Risk Summary Card */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+          <div>
+            <h2 style={{ fontSize: '16px', fontWeight: 800 }}>Strategy Risk Settings &amp; Execution Control</h2>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Essential risk guardrails verified server-side before any order executes.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button onClick={() => setConfigOpen(!configOpen)} className="btn" style={{ fontSize: '11px' }}>
+              ⚙ {configOpen ? 'Hide Advanced Firewall' : 'Advanced Settings'}
             </button>
-          )}
-          <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#10b981' : '#ef4444', color: '#030712', borderColor: killActive ? '#10b981' : '#ef4444', fontWeight: 800 }}>
-            {killActive ? '🔓 Release Kill Switch' : '🛑 EMERGENCY KILL SWITCH'}
-          </button>
+            <button onClick={handleResetAccount} className="btn" style={{ fontSize: '11px' }}>↺ Reset Balance</button>
+            <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#20C997' : '#F06464', color: '#101316', border: 'none', fontWeight: 800, fontSize: '11px' }}>
+              {killActive ? '🔓 Resume Trading' : '🛑 Emergency Stop'}
+            </button>
+          </div>
+        </div>
+
+        {/* Simple User-Facing Risk Configuration Row */}
+        <form onSubmit={handleSaveRiskConfig} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', alignItems: 'end' }}>
+          <div>
+            <label htmlFor="sd-strat" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SELECTED STRATEGY</label>
+            <select id="sd-strat" value={selectedStratId || (activeStrategies[0]?.id || '')} onChange={(e) => setSelectedStratId(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              {activeStrategies.map((s) => (
+                <option key={s.id} value={s.id}>{s.name} ({s.enabled ? 'Active' : 'Paused'})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sd-riskamt" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>RISK PER TRADE ($ / {riskPctEstimate}%)</label>
+            <input id="sd-riskamt" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={(e) => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-daily" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>DAILY LOSS LIMIT ($)</label>
+            <input id="sd-daily" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={(e) => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-maxopen" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>MAX OPEN TRADES</label>
+            <input id="sd-maxopen" type="number" min="1" max="20" value={cfgDraft.max_open_positions ?? 8} onChange={(e) => setCfgDraft({ ...cfgDraft, max_open_positions: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-mode" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>TRADING MODE</label>
+            <select id="sd-mode" value={executionState?.operatingMode || 'MANUAL'} onChange={(e) => onSetOperatingMode?.(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="MANUAL">Paper Desk (Manual)</option>
+              <option value="SHADOW">Shadow Simulation</option>
+              <option value="AUTOMATED">Automated Paper</option>
+              <option value="ANALYSIS_ONLY">Signals Only (Locked)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sd-sizing" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SIZING / SL / TP</label>
+            <div style={{ display: 'flex', gap: '4px' }}>
+              <select id="sd-sizing" aria-label="Position sizing mode" value={sizingMode} onChange={(e) => setSizingMode(e.target.value)} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                <option value="AUTO">Auto Size</option>
+                <option value="MANUAL">Manual Size</option>
+              </select>
+              <select aria-label="Stop and Target mode" value={slMode} onChange={(e) => { setSlMode(e.target.value); setTpMode(e.target.value); }} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                <option value="AUTO">Auto SL/TP</option>
+                <option value="MANUAL">Manual SL/TP</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '12px' }}>Save Risk Rules</button>
+        </form>
+
+        {/* Compact 5-Item Risk Summary */}
+        <div className="responsive-5col" style={{ fontSize: '12px', paddingTop: '8px', borderTop: '1px solid var(--border-color)' }}>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RISK LEVEL</span>
+            <strong style={{ color: riskLevelLabel === 'LOW' ? '#20C997' : (riskLevelLabel === 'MODERATE' ? '#D6B46A' : '#F06464') }}>{riskLevelLabel} ({riskPctEstimate}%)</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>POTENTIAL LOSS / TRADE</span>
+            <strong className="mono">${currentMaxLoss.toFixed(2)}</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVAILABLE BALANCE</span>
+            <strong className="mono">${(portfolio?.cash ?? 25000).toLocaleString()}</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>CURRENT EXPOSURE</span>
+            <strong className="mono">{exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${exposure?.totalNotionalUsd?.toLocaleString?.() ?? 0})</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PERMISSION STATUS</span>
+            <strong style={{ color: killActive ? '#F06464' : '#20C997' }}>
+              {killActive ? 'HALTED (KILL SWITCH)' : (executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER READY')}
+            </strong>
+          </div>
         </div>
       </div>
 
       {killActive && (
         <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.18)', border: '1px solid #ef4444', borderRadius: '6px', color: '#fca5a5', fontSize: '12px', fontWeight: 700 }}>
-          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall Gate 0.
+          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall.
         </div>
       )}
 

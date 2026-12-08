@@ -758,6 +758,64 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     });
     assert.equal(restoreRes.status, 200);
     assert.equal((await restoreRes.json()).data.restored, true);
+
+    // REG-36..40: DecisionSummary 3 layers, SHUBHAM'S STRATEGY reserved slot, Marketplace real stats, AI rule parser & run-rules
+    const { AlgoAnalyzer } = await import('@trading-platform/engine');
+    const ana = AlgoAnalyzer.analyze({ symbol: 'BTCUSDT', timeframe: '5m', bars: tfBars, dataHealth: 95, dataMode: 'LIVE' });
+    assert.ok(ana.decisionSummary?.marketAnalysis);
+    assert.ok(['BUY_OPPORTUNITY', 'SELL_OPPORTUNITY', 'WAITING_FOR_CONFIRMATION', 'NO_VALID_SETUP', 'SETUP_INVALIDATED', 'INSUFFICIENT_MARKET_DATA'].includes(ana.decisionSummary.tradeDecision.status));
+    assert.ok(['READY', 'CAUTION', 'BLOCKED'].includes(ana.decisionSummary.executionDecision.status));
+
+    const mktRes = await fetch(`${srv.baseUrl}/api/strategies/marketplace`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(mktRes.status, 200);
+    const mktJson = await mktRes.json();
+    const shubhamSlot = mktJson.data.find(s => s.id === 'strat-shubham-personal');
+    assert.ok(shubhamSlot);
+    assert.equal(shubhamSlot.name, "SHUBHAM'S STRATEGY");
+    assert.equal(shubhamSlot.reserved, true);
+    assert.equal(shubhamSlot.available, false);
+    assert.equal(shubhamSlot.performance.winRate, null);
+
+    // Cannot activate SHUBHAM'S STRATEGY via PATCH until explicit rules are implemented
+    const enableShubham = await fetch(`${srv.baseUrl}/api/strategies/strat-shubham-personal`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ enabled: true })
+    });
+    assert.notEqual(enableShubham.status, 200);
+
+    // AI Strategy Rule Extraction (valid vs ambiguous)
+    const ambigRes = await fetch(`${srv.baseUrl}/api/backtest/parse-strategy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: 'Trade with RSI somehow when price moves.' })
+    });
+    assert.equal(ambigRes.status, 200);
+    const ambigJson = await ambigRes.json();
+    assert.equal(ambigJson.data.ambiguous, true);
+    assert.equal(ambigJson.data.parsed, null);
+
+    const parseRes = await fetch(`${srv.baseUrl}/api/backtest/parse-strategy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: 'Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit when opposite crossover occurs.' })
+    });
+    assert.equal(parseRes.status, 200);
+    const parseJson = await parseRes.json();
+    assert.equal(parseJson.data.ambiguous, false);
+    assert.equal(parseJson.data.parsed.fastPeriod, 20);
+    assert.equal(parseJson.data.parsed.slowPeriod, 50);
+    assert.equal(parseJson.data.parsed.rsiRule.threshold, 55);
+
+    const runRulesRes = await fetch(`${srv.baseUrl}/api/backtest/run-rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSD', timeframe: '5m', rules: parseJson.data.parsed })
+    });
+    assert.equal(runRulesRes.status, 200);
+    const runRulesJson = await runRulesRes.json();
+    assert.ok(Array.isArray(runRulesJson.data.equityCurve));
+    assert.ok(runRulesJson.data.testedPeriod.includes('bars'));
   } finally {
     await srv.close();
   }

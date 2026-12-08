@@ -5,6 +5,8 @@ export function JournalView({ onNotice }) {
   const [analytics, setAnalytics] = useState(null);
   const [taxonomy, setTaxonomy] = useState([]);
   const [filterQuadrant, setFilterQuadrant] = useState('ALL');
+  const [sectionTab, setSectionTab] = useState('OVERVIEW'); // OVERVIEW | CALENDAR | ALL | WINNING | LOSING | OPEN | CLOSED
+  const [searchQuery, setSearchQuery] = useState('');
   const [newTradeOpen, setNewTradeOpen] = useState(false);
   const [selectedTrade, setSelectedTrade] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
@@ -20,6 +22,10 @@ export function JournalView({ onNotice }) {
     exitPrice: 51500,
     pnl: 250,
     rMultiple: 1.5,
+    plannedRisk: 150,
+    strategy: 'Manual Setup',
+    entryReason: '',
+    exitReason: '',
     mistakes: '',
     notes: ''
   });
@@ -64,9 +70,12 @@ export function JournalView({ onNotice }) {
           exitPrice: Number(form.exitPrice),
           pnl: Number(form.pnl),
           rMultiple: Number(form.rMultiple),
+          plannedRisk: Number(form.plannedRisk) || null,
+          strategyId: form.strategy || 'MANUAL_JOURNAL',
+          setupContext: form.entryReason || '',
           mistakes: mistakesArr,
           planFollowed: mistakesArr.length === 0,
-          notes: form.notes
+          notes: [form.entryReason ? `Entry: ${form.entryReason}` : '', form.exitReason ? `Exit: ${form.exitReason}` : '', form.notes].filter(Boolean).join(' | ')
         })
       });
       if (res.status === 401) {
@@ -226,26 +235,77 @@ export function JournalView({ onNotice }) {
     }
   };
 
-  const filteredTrades = filterQuadrant === 'ALL'
-    ? trades
-    : trades.filter(t => t.quality?.quadrant === filterQuadrant);
+  const filteredTrades = trades.filter((t) => {
+    if (filterQuadrant !== 'ALL' && t.quality?.quadrant !== filterQuadrant) return false;
+    if (sectionTab === 'WINNING' && Number(t.pnl || 0) <= 0) return false;
+    if (sectionTab === 'LOSING' && Number(t.pnl || 0) > 0) return false;
+    if (sectionTab === 'OPEN' && t.exitPrice != null) return false;
+    if (sectionTab === 'CLOSED' && t.exitPrice == null) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      if (!t.symbol?.toLowerCase().includes(q) && !t.notes?.toLowerCase().includes(q) && !t.strategyId?.toLowerCase().includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const nowMs = Date.now();
+  const dayStart = nowMs - 86400000;
+  const weekStart = nowMs - 7 * 86400000;
+  const monthStart = nowMs - 30 * 86400000;
+  const calcWindowPnl = (sinceMs) => trades
+    .filter((t) => Number(t.closedAt || t.createdAt || 0) >= sinceMs)
+    .reduce((s, t) => s + Number(t.pnl || 0), 0);
+
+  const calendarGroups = Object.values(
+    trades.reduce((acc, t) => {
+      const key = new Date(t.closedAt || t.createdAt || Date.now()).toISOString().slice(0, 10);
+      if (!acc[key]) acc[key] = { date: key, count: 0, pnl: 0, wins: 0 };
+      acc[key].count += 1;
+      acc[key].pnl += Number(t.pnl || 0);
+      if (Number(t.pnl || 0) > 0) acc[key].wins += 1;
+      return acc;
+    }, {})
+  ).sort((a, b) => b.date.localeCompare(a.date));
 
   const quadrants = analytics?.quadrants || {
     DESERVED_WIN: 0, BAD_BEAT: 0, LUCKY_WIN: 0, DESERVED_LOSS: 0
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Trade Journal &amp; Behavioral Analytics
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Win Rate: {analytics?.winRate ?? 0}% • Expectancy: {analytics?.expectancyR ?? 0}R • Profit Factor: {analytics?.profitFactor ?? 0} • Click any row to review / attach / run AI Post-Mortem
-          </span>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '14px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Daily Journal Tabs + Search + Actions */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'OVERVIEW', label: 'Overview' },
+            { id: 'ALL', label: `All (${trades.length})` },
+            { id: 'WINNING', label: 'Winning' },
+            { id: 'LOSING', label: 'Losing' },
+            { id: 'OPEN', label: 'Open' },
+            { id: 'CLOSED', label: 'Closed' },
+            { id: 'CALENDAR', label: 'Calendar' }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSectionTab(tab.id)}
+              className={sectionTab === tab.id ? 'btn btn-primary' : 'btn'}
+              style={{ fontSize: '11px', padding: '5px 10px' }}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            aria-label="Search journal trades"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search symbol/strategy..."
+            style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          />
           <button onClick={() => setNewTradeOpen(!newTradeOpen)} className="btn btn-primary">+ Log Trade</button>
           <label className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             Import CSV
@@ -254,6 +314,47 @@ export function JournalView({ onNotice }) {
           <button type="button" onClick={handleCsvExport} className="btn">Export CSV</button>
         </div>
       </div>
+
+      {/* Daily / Weekly / Monthly Summary Strip */}
+      <div className="responsive-4col" style={{ fontSize: '12px' }}>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>TODAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(dayStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(dayStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>7-DAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(weekStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(weekStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>30-DAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(monthStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(monthStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE / PF</span>
+          <strong className="mono" style={{ fontSize: '16px' }}>{analytics?.winRate ?? 0}% · PF {analytics?.profitFactor ?? 0}</strong>
+        </div>
+      </div>
+
+      {sectionTab === 'CALENDAR' && (
+        <div className="card">
+          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-gold)', marginBottom: '10px' }}>Trading Activity Calendar</h3>
+          {calendarGroups.length === 0 ? (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No trading sessions logged yet. Execute paper trades or click + Log Trade to populate the calendar.</div>
+          ) : (
+            <div className="responsive-4col">
+              {calendarGroups.slice(0, 28).map((day) => (
+                <div key={day.date} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: `1px solid ${day.pnl >= 0 ? 'rgba(32,201,151,0.35)' : 'rgba(240,100,100,0.35)'}` }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{day.date}</div>
+                  <div className="mono" style={{ fontSize: '15px', fontWeight: 800, marginTop: '3px', color: day.pnl >= 0 ? '#20C997' : '#F06464' }}>
+                    {day.pnl >= 0 ? `+$${day.pnl.toFixed(2)}` : `-$${Math.abs(day.pnl).toFixed(2)}`}
+                  </div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{day.count} trades ({day.wins} wins)</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {equityCurve.length > 0 && (
         <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '12px' }}>
@@ -307,6 +408,22 @@ export function JournalView({ onNotice }) {
               <option value="">None (Clean Execution)</option>
               {taxonomy.map(m => <option key={m} value={m}>{m}</option>)}
             </select>
+          </div>
+          <div>
+            <label htmlFor="jt-strat" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STRATEGY</label>
+            <input id="jt-strat" value={form.strategy} onChange={e => setForm({ ...form, strategy: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-risk" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>PLANNED RISK ($)</label>
+            <input id="jt-risk" type="number" step="any" value={form.plannedRisk} onChange={e => setForm({ ...form, plannedRisk: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-er" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY REASON</label>
+            <input id="jt-er" value={form.entryReason} onChange={e => setForm({ ...form, entryReason: e.target.value })} placeholder="Why did you enter?" style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-xr" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>EXIT REASON</label>
+            <input id="jt-xr" value={form.exitReason} onChange={e => setForm({ ...form, exitReason: e.target.value })} placeholder="Why did you exit?" style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="jt-notes" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>NOTES</label>

@@ -1,4 +1,20 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+
+const DEFAULT_HOME_SYMBOLS = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD'];
+
+function normalizeFeedSym(displaySym) {
+  if (displaySym === 'BTCUSD') return 'BTCUSDT';
+  if (displaySym === 'ETHUSD') return 'ETHUSDT';
+  if (displaySym === 'SOLUSD') return 'SOLUSDT';
+  return displaySym;
+}
+
+function getGreeting() {
+  const hr = new Date().getHours();
+  if (hr < 12) return 'GOOD MORNING';
+  if (hr < 17) return 'GOOD AFTERNOON';
+  return 'GOOD EVENING';
+}
 
 export function OverviewView({
   watchlist = [],
@@ -6,215 +22,277 @@ export function OverviewView({
   analysis,
   paperPortfolio,
   executionState,
-  autoTraderStatus,
   wsStatus = 'connected',
   dataHealth = 0,
-  userPrefs,
+  userPrefs = {},
+  user = null,
+  onUpdatePrefs,
   onSelectInstrument,
   onNavigate
 }) {
-  const [assetFilter, setAssetFilter] = useState('ALL');
-  const [minScore, setMinScore] = useState(0);
-  const [dirFilter, setDirFilter] = useState(userPrefs?.signalPreference || 'BOTH');
+  const [editingCards, setEditingCards] = useState(false);
+  const [recentAlerts, setRecentAlerts] = useState([]);
 
-  const filteredMarkets = useMemo(() => {
-    return watchlist.filter(item => {
-      if (assetFilter === 'CRYPTO' && item.assetClass !== 'CRYPTO') return false;
-      if (assetFilter === 'METALS_FX' && !['COMMODITY_METALS', 'FOREX'].includes(item.assetClass)) return false;
-      if (assetFilter === 'EQUITY' && !['EQUITY', 'ETF'].includes(item.assetClass)) return false;
-      if ((item.confluenceScore || 0) < minScore) return false;
-      if (dirFilter === 'BUY' && item.direction !== 'bull') return false;
-      if (dirFilter === 'SELL' && item.direction !== 'bear') return false;
-      return true;
+  const homeSymbols = Array.isArray(userPrefs?.homeInstruments) && userPrefs.homeInstruments.length > 0
+    ? userPrefs.homeInstruments.slice(0, 4)
+    : DEFAULT_HOME_SYMBOLS;
+
+  useEffect(() => {
+    fetch('/api/alerts', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.notifications) setRecentAlerts(j.notifications.slice(0, 3));
+        else if (j?.data?.rules) setRecentAlerts([]);
+      })
+      .catch(() => {});
+  }, []);
+
+  const cardsData = useMemo(() => {
+    return homeSymbols.map((dispSym) => {
+      const feedSym = normalizeFeedSym(dispSym);
+      const item = watchlist.find((w) => w.symbol === feedSym || w.symbol === dispSym);
+      const health = item?.dataHealth ?? 0;
+      const mode = item?.dataMode || 'OFFLINE';
+      return {
+        displaySymbol: dispSym,
+        feedSymbol: feedSym,
+        name: item?.name || (dispSym === 'XAUUSD' ? 'Gold' : dispSym === 'BTCUSD' ? 'Bitcoin' : dispSym === 'ETHUSD' ? 'Ethereum' : dispSym),
+        price: item?.price ?? null,
+        precision: item?.pricePrecision ?? (dispSym === 'EURUSD' ? 5 : 2),
+        changePct: item?.changePct ?? null,
+        mode,
+        health,
+        isLive: mode === 'LIVE' && health >= 60
+      };
     });
-  }, [watchlist, assetFilter, minScore, dirFilter]);
+  }, [homeSymbols, watchlist]);
 
-  const topOpportunities = useMemo(() => {
-    return [...filteredMarkets]
-      .sort((a, b) => (b.confluenceScore || 0) - (a.confluenceScore || 0))
-      .slice(0, 6);
-  }, [filteredMarkets]);
+  const decision = analysis?.decisionSummary?.tradeDecision;
+  const market = analysis?.decisionSummary?.marketAnalysis;
+  const execGate = analysis?.decisionSummary?.executionDecision;
+  const decisionBadgeColor = decision?.status === 'BUY_OPPORTUNITY'
+    ? 'var(--accent-green)'
+    : decision?.status === 'SELL_OPPORTUNITY'
+    ? 'var(--accent-red)'
+    : decision?.status === 'SETUP_INVALIDATED'
+    ? 'var(--accent-red)'
+    : decision?.status === 'WAITING_FOR_CONFIRMATION'
+    ? 'var(--accent-gold)'
+    : 'var(--accent-silver)';
 
-  // Real state-driven Next Action Guidance (never manufactures fake trade prompts)
-  const nextActions = useMemo(() => {
-    const list = [];
-    if (watchlist.length === 0) {
-      list.push({ title: 'Build Your Watchlist', reason: 'No instruments are currently tracked.', cta: 'Open Scanner', path: '/scanner', tone: 'gold' });
-    }
-    if (wsStatus !== 'connected') {
-      list.push({ title: 'WebSocket Reconnecting', reason: 'Real-time tick transport is reconnecting. Wait before placing orders.', cta: 'Check System Health', path: '/alerts', tone: 'red' });
-    } else if (dataHealth < 60 || (analysis?.dataMode && analysis.dataMode !== 'LIVE')) {
-      list.push({ title: `${selectedSymbol} Feed is ${analysis?.dataMode || 'DEGRADED'}`, reason: `Data quality score is ${dataHealth}/100. Inspect provider telemetry or switch to a live symbol.`, cta: 'View Workspace', path: '/workspace', tone: 'gold' });
-    }
-    if (!analysis) {
-      list.push({ title: `Run Analysis on ${selectedSymbol}`, reason: 'Market structure and multi-timeframe telemetry are warming up.', cta: 'Open Workspace', path: '/workspace', tone: 'cyan' });
-    } else if (analysis.signal?.state === 'NO_TRADE') {
-      list.push({ title: `No Qualified Setup on ${selectedSymbol}`, reason: analysis.signal.risks?.[0] || 'Current structure favors restraint (NO_TRADE). Review higher timeframes or wait for cleaner alignment.', cta: 'Inspect AI Reasoning', path: '/ai', tone: 'silver' });
+  const tsRaw = analysis?.asOf || analysis?.timestamp;
+  const updatedText = tsRaw ? new Date(tsRaw).toLocaleTimeString() : '--';
+
+  const handleToggleHomeCard = (sym) => {
+    const exists = homeSymbols.includes(sym);
+    let next;
+    if (exists && homeSymbols.length > 3) {
+      next = homeSymbols.filter((s) => s !== sym);
+    } else if (!exists) {
+      next = [...homeSymbols.slice(0, 3), sym];
     } else {
-      list.push({ title: `Review ${analysis.signal?.state} Setup on ${selectedSymbol}`, reason: `Score ${analysis.signal?.score}/100. Verify entry/SL/TP and run Position Sizing before action.`, cta: 'Review Risk & Size', path: '/paper', tone: 'cyan' });
+      return;
     }
-    if (executionState?.operatingMode === 'ANALYSIS_ONLY') {
-      list.push({ title: 'Review Risk & Backtesting Before Paper Execution', reason: 'Terminal is in safe ANALYSIS_ONLY mode. Test rules or backtest strategies before enabling Manual Paper Desk.', cta: 'Open Backtesting', path: '/backtesting', tone: 'silver' });
-    }
-    if (paperPortfolio?.killSwitchActive) {
-      list.push({ title: 'Kill Switch Active', reason: 'Emergency Kill Switch is engaged; all new order entry is halted.', cta: 'Manage Kill Switch', path: '/paper', tone: 'red' });
-    }
-    return list.slice(0, 4);
-  }, [watchlist.length, wsStatus, dataHealth, analysis, selectedSymbol, executionState?.operatingMode, paperPortfolio?.killSwitchActive]);
+    onUpdatePrefs?.({ homeInstruments: next });
+  };
 
-  const activeTickItem = watchlist.find(w => w.symbol === selectedSymbol);
-  const tsRaw = analysis?.timestamp || analysis?.generatedAt || activeTickItem?.timestamp || (watchlist[0]?.timestamp);
-  const analysisTs = tsRaw ? new Date(tsRaw).toLocaleTimeString() : new Date().toLocaleTimeString();
+  const selectablePool = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL', 'BRENT'];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 20px', overflowY: 'auto', height: '100%' }}>
-      {/* Top 4 KPI Control Summary Cards */}
-      <div className="responsive-4col">
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Selected Instrument ({selectedSymbol})</div>
-          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
-            {analysis?.currentPrice ?? activeTickItem?.price ?? '--'}
+      {/* Clean Welcome & Feed Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', letterSpacing: '1px' }}>
+            {getGreeting()}{user?.name ? `, ${user.name.toUpperCase()}` : ''}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginTop: '2px' }}>
-            {analysis?.structure?.trend || 'WAITING'} · {userPrefs?.tradingStyle || 'INTRADAY'}
-          </div>
+          <h2 style={{ fontSize: '20px', fontWeight: 800, marginTop: '2px' }}>Your market, simplified.</h2>
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+            Track key markets, read clear AI decisions, and manage your strategies.
+          </p>
         </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Paper Portfolio Equity</div>
-          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
-            ${(paperPortfolio?.equity ?? 25000).toLocaleString()}
-          </div>
-          <div style={{ fontSize: '11px', color: (paperPortfolio?.dailyRealizedPnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', marginTop: '2px' }}>
-            Realized: ${(paperPortfolio?.dailyRealizedPnl ?? 0).toFixed(2)} · Open: {paperPortfolio?.positions?.length ?? 0}
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Execution &amp; Data State</div>
-          <div style={{ fontSize: '15px', fontWeight: 800, marginTop: '6px', color: executionState?.environment === 'LIVE' ? 'var(--accent-red)' : 'var(--accent-cyan)' }}>
-            {executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER SIMULATION'}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Mode: <strong>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</strong> · WS: <strong>{wsStatus.toUpperCase()}</strong>
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Quick Workspaces</div>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-            <button onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ fontSize: '11px', padding: '4px 9px' }}>Trading Desk</button>
-            <button onClick={() => onNavigate('/ai')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>AI Intel</button>
-            <button onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>Risk &amp; Paper</button>
-            <button onClick={() => onNavigate('/help')} className="btn btn-gold" style={{ fontSize: '11px', padding: '4px 9px' }}>Guide</button>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span className={wsStatus === 'connected' ? 'badge badge-live' : 'badge badge-synthetic'}>
+            <span className="pulse-dot" />
+            Feed {wsStatus === 'connected' ? 'Connected' : 'Reconnecting'}
+          </span>
+          <span className="badge" style={{ background: 'var(--bg-card)', color: 'var(--text-muted)', border: '1px solid var(--border-color)' }}>
+            Mode: {executionState?.operatingMode || 'MANUAL'} ({executionState?.environment || 'PAPER'})
+          </span>
         </div>
       </div>
 
-      {/* SID INTELLIGENCE CENTRE (5-Pillars with Real Timestamp & Source) + NEXT ACTION PANEL */}
-      <div className="responsive-2col">
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-gold)' }}>
-              SID Intelligence Centre
-            </h2>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              Updated: {analysisTs} · {analysis?.dataSource || activeTickItem?.feed || 'Live Pipeline'}
-            </span>
+      {/* Top 4 Configurable Market Watch Cards */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+            Market Watch
+          </span>
+          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ padding: '3px 9px', fontSize: '11px' }}>
+            {editingCards ? 'Done' : 'Customize Cards'}
+          </button>
+        </div>
+
+        {editingCards && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', padding: '8px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            {selectablePool.map((sym) => {
+              const active = homeSymbols.includes(sym);
+              return (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => handleToggleHomeCard(sym)}
+                  className={active ? 'btn btn-primary' : 'btn'}
+                  style={{ padding: '4px 8px', fontSize: '11px' }}
+                >
+                  {active ? `✓ ${sym}` : `+ ${sym}`}
+                </button>
+              );
+            })}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '12px' }}>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
-              <strong>1. Market Intelligence:</strong> {selectedSymbol} is <strong>{analysis?.structure?.trend || 'ANALYZING'}</strong> ({analysis?.dataMode || activeTickItem?.dataMode || 'OFFLINE'}). HTF bias: <strong>{analysis?.htfBias?.bias || 'Neutral'}</strong>.
+        )}
+
+        <div className="responsive-4col">
+          {cardsData.map((card) => {
+            const isSelected = selectedSymbol === card.feedSymbol || selectedSymbol === card.displaySymbol;
+            const up = (card.changePct ?? 0) >= 0;
+            return (
+              <div
+                key={card.displaySymbol}
+                onClick={() => onSelectInstrument(card.feedSymbol, false)}
+                style={{
+                  padding: '12px',
+                  background: isSelected ? 'rgba(32, 201, 166, 0.08)' : 'var(--bg-secondary)',
+                  border: `1px solid ${isSelected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <strong style={{ fontSize: '14px' }}>{card.displaySymbol}</strong>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{card.name}</div>
+                  </div>
+                  <span className={card.isLive ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
+                    {card.mode}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '4px' }}>
+                  <span style={{ fontSize: '18px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+                    {card.price != null ? card.price.toFixed(card.precision) : '--'}
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: card.changePct == null ? 'var(--text-muted)' : (up ? 'var(--accent-green)' : 'var(--accent-red)') }}>
+                    {card.changePct != null ? `${up ? '▲ +' : '▼ '}${card.changePct}%` : '--'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Primary Today's Market Decision Card */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderColor: decisionBadgeColor }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              Today&apos;s Market Decision · {selectedSymbol}
+            </span>
+            <h3 style={{ fontSize: '18px', fontWeight: 800, color: decisionBadgeColor, marginTop: '2px' }}>
+              {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'LOADING VERIFIED ANALYSIS...')}
+            </h3>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <button type="button" onClick={() => onNavigate('/charts')} className="btn btn-primary" style={{ fontSize: '11px', padding: '6px 12px' }}>
+              Open Chart →
+            </button>
+            <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '11px', padding: '6px 12px' }}>
+              Configure Risk
+            </button>
+          </div>
+        </div>
+
+        <div className="responsive-3col" style={{ fontSize: '12px' }}>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>WHY THIS DECISION</span>
+            <strong>{decision?.reason || market?.summary || 'Evaluating live multi-timeframe data...'}</strong>
+          </div>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>RISK &amp; INVALIDATION</span>
+            <strong>{decision?.riskLevel || 'MODERATE'} Risk</strong>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              {decision?.invalidation || 'No active structural level triggered'}
             </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-gold)' }}>
-              <strong>2. Opportunity Intelligence:</strong> Signal state is <strong>{analysis?.signal?.state || 'PENDING'}</strong> ({analysis?.signal?.score ?? 0}/100) — {analysis?.signal?.state === 'NO_TRADE' ? 'Conditions favor patience / restraint.' : 'Setup satisfies technical checklist; confirm risk before action.'}
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${paperPortfolio?.killSwitchActive ? 'var(--accent-red)' : 'var(--accent-green)'}` }}>
-              <strong>3. Risk Intelligence:</strong> Kill Switch <strong>{paperPortfolio?.killSwitchActive ? 'ACTIVE (HALTED)' : 'Armed'}</strong> · Open Positions <strong>{paperPortfolio?.positions?.length ?? 0}</strong> · Trades Today <strong>{paperPortfolio?.tradesToday ?? 0}</strong>.
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-silver)' }}>
-              <strong>4. Strategy Intelligence:</strong> Auto-Algo Bot is <strong>{autoTraderStatus?.config?.enabled ? 'ACTIVE (Paper)' : 'PAUSED'}</strong> · Evaluated {autoTraderStatus?.stats?.evaluatedSignals ?? 0} signals · Executed {autoTraderStatus?.stats?.executedOrders ?? 0}.
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${wsStatus === 'connected' ? 'var(--accent-green)' : 'var(--accent-red)'}` }}>
-              <strong>5. System Intelligence:</strong> WebSocket <strong>{wsStatus.toUpperCase()}</strong> · Quote Health <strong>{dataHealth}/100</strong> · Tracked Symbols <strong>{watchlist.length}</strong>.
+          </div>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>EXECUTION STATUS</span>
+            <strong>{execGate?.status || 'PAPER_SAFE'}</strong>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Updated: {updatedText} · Health {analysis?.dataHealth ?? dataHealth}/100
             </div>
           </div>
         </div>
 
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        {analysis && (
+          <details style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--accent-silver)' }}>
+              Learn More — Market Structure &amp; Key Levels
+            </summary>
+            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', marginTop: '8px', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontFamily: 'var(--font-mono)' }}>
+              <span>Trend: <strong style={{ color: 'var(--text-main)' }}>{market?.trend || analysis.structure?.trend || '--'}</strong></span>
+              <span>RSI(14): <strong style={{ color: 'var(--text-main)' }}>{market?.rsi ?? analysis.indicators?.rsi14 ?? '--'}</strong></span>
+              <span>Support: <strong style={{ color: 'var(--accent-green)' }}>{market?.keySupport ?? '--'}</strong></span>
+              <span>Resistance: <strong style={{ color: 'var(--accent-red)' }}>{market?.keyResistance ?? '--'}</strong></span>
+            </div>
+          </details>
+        )}
+      </div>
+
+      {/* Bottom Row: Active Alerts + Quick Access */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-cyan)' }}>
-              Recommended Next Actions
-            </h2>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>State-driven guidance</span>
+            <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>Active Alerts</span>
+            <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '11px', cursor: 'pointer' }}>Manage Alerts →</button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {nextActions.map((act) => (
-              <div key={act.title} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', border: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 700, color: act.tone === 'red' ? 'var(--accent-red)' : act.tone === 'gold' ? 'var(--accent-gold)' : 'var(--text-main)' }}>{act.title}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{act.reason}</div>
-                </div>
-                <button type="button" onClick={() => onNavigate(act.path)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
-                  {act.cta} →
-                </button>
+          {recentAlerts.length > 0 ? (
+            recentAlerts.map((al, idx) => (
+              <div key={al.id || idx} style={{ padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '5px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
+                <span><strong>{al.symbol}</strong> — {al.message || al.condition}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}</span>
               </div>
+            ))
+          ) : (
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', fontSize: '12px', color: 'var(--text-muted)' }}>
+              No alert triggers yet. Open Alerts to monitor price crosses or setups · Paper Equity: <strong style={{ color: 'var(--text-main)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>Quick Access</span>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
+            {[
+              { path: '/charts', label: 'Charts' },
+              { path: '/strategies', label: 'Strategies' },
+              { path: '/backtesting', label: 'Backtesting' },
+              { path: '/news', label: 'News' },
+              { path: '/journal', label: 'Trade Journal' }
+            ].map((nav) => (
+              <button
+                key={nav.path}
+                type="button"
+                onClick={() => onNavigate(nav.path)}
+                className="btn"
+                style={{ justifyContent: 'center', padding: '9px', fontSize: '12px', fontWeight: 600 }}
+              >
+                {nav.label}
+              </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* Multi-Asset Opportunity & Coverage Radar */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Multi-Asset Coverage Radar ({filteredMarkets.length} Instruments)
-          </h3>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <select aria-label="Filter asset class" value={assetFilter} onChange={(e) => setAssetFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value="ALL">All Markets</option>
-              <option value="CRYPTO">Crypto</option>
-              <option value="METALS_FX">Commodities &amp; Forex</option>
-              <option value="EQUITY">Indices &amp; Equities</option>
-            </select>
-            <select aria-label="Filter direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value="BOTH">Both Directions</option>
-              <option value="BUY">Bullish Bias</option>
-              <option value="SELL">Bearish Bias</option>
-            </select>
-            <select aria-label="Filter minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value={0}>Score &ge; 0</option>
-              <option value={40}>Score &ge; 40</option>
-              <option value={65}>Score &ge; 65</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="responsive-3col">
-          {topOpportunities.map(item => (
-            <div
-              key={item.symbol}
-              onClick={() => onSelectInstrument(item.symbol)}
-              style={{ padding: '10px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: '14px' }}>{item.symbol}</strong>
-                <span className={item.dataMode === 'LIVE' && (item.dataHealth ?? 0) >= 60 ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
-                  {item.dataHealth < 60 && item.dataMode === 'LIVE' ? 'STALE' : (item.dataMode || 'OFFLINE')}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
-                <span>{item.price != null ? item.price.toFixed(item.pricePrecision ?? 2) : '--'}</span>
-                <span style={{ color: (item.changePct || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                  {item.changePct != null ? `${item.changePct >= 0 ? '+' : ''}${item.changePct}%` : '--'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-muted)' }}>
-                <span>Signal: <strong>{item.signalState || 'NO_TRADE'}</strong></span>
-                <span>Score: <strong>{item.confluenceScore || 0}/100</strong></span>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>

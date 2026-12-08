@@ -9,6 +9,7 @@ import { getSymbolSpec } from '@trading-platform/shared';
 
 const TIMEFRAME_MAP = {
   '1m': '1m',
+  '3m': '3m',
   '5m': '5m',
   '15m': '15m',
   '30m': '30m',
@@ -33,7 +34,7 @@ export class BinanceProvider extends MarketDataProvider {
     return {
       id: this.id,
       assetClasses: ['CRYPTO'],
-      timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
       realtime: true,
       delayMinutes: 0,
       volumeType: 'real',

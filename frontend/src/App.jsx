@@ -15,6 +15,8 @@ const UnauthorizedView = lazy(() => import('./components/Auth/AuthViews.jsx').th
 const OnboardingWizard = lazy(() => import('./components/Onboarding/OnboardingWizard.jsx').then(m => ({ default: m.OnboardingWizard })));
 
 const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const ChartsPage = lazy(() => import('./components/Chart/ChartsPage.jsx').then(m => ({ default: m.ChartsPage })));
+const StrategyMarketplaceView = lazy(() => import('./components/Strategies/StrategyMarketplaceView.jsx').then(m => ({ default: m.StrategyMarketplaceView })));
 const TradingWorkspace = lazy(() => import('./components/Workspace/TradingWorkspace.jsx').then(m => ({ default: m.TradingWorkspace })));
 const ScannerView = lazy(() => import('./components/Scanner/ScannerView.jsx').then(m => ({ default: m.ScannerView })));
 const ResearchView = lazy(() => import('./components/Research/ResearchView.jsx').then(m => ({ default: m.ResearchView })));
@@ -658,7 +660,7 @@ export function App() {
         />
 
         <main className="sid-main-stage">
-          {currentRoute.view !== 'TERMINAL' && (
+          {currentRoute.view !== 'TERMINAL' && currentRoute.view !== 'CHARTS' && (
             <PageHeader
               title={currentRoute.title}
               section={currentRoute.section}
@@ -684,11 +686,42 @@ export function App() {
                   wsStatus={wsStatus}
                   dataHealth={dataHealth}
                   userPrefs={userPrefs}
-                  onSelectInstrument={(sym) => {
+                  user={authState.user}
+                  onUpdatePrefs={updateUserPrefs}
+                  onSelectInstrument={(sym, openChart = false) => {
                     setSelectedSymbol(sym);
-                    navigate('/workspace');
+                    if (openChart) navigate('/charts');
                   }}
                   onNavigate={navigate}
+                />
+              )}
+
+              {currentRoute.view === 'CHARTS' && (
+                <ChartsPage
+                  selectedSymbol={selectedSymbol}
+                  setSelectedSymbol={setSelectedSymbol}
+                  selectedTimeframe={selectedTimeframe}
+                  setSelectedTimeframe={setSelectedTimeframe}
+                  watchlist={watchlist}
+                  candles={candles}
+                  analysis={analysis}
+                  dataMode={dataMode}
+                  dataHealth={dataHealth}
+                  userPrefs={userPrefs}
+                  overlays={overlays}
+                  toggleOverlay={toggleOverlay}
+                  paperPortfolio={paperPortfolio}
+                  tradeMarkers={tradeMarkers}
+                />
+              )}
+
+              {currentRoute.view === 'STRATEGIES' && (
+                <StrategyMarketplaceView
+                  onNavigate={navigate}
+                  onSelectStrategy={(st) => {
+                    if (st?.assets?.[0]) setSelectedSymbol(st.assets[0]);
+                  }}
+                  onNotice={pushToast}
                 />
               )}
 
@@ -810,25 +843,36 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile 5-Tab Bottom Navigation: Home, Charts, Strategies, News, More */}
       <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
         {[
           { path: '/dashboard', label: 'Home', icon: '◈' },
-          { path: '/workspace', label: 'Workspace', icon: '▦' },
-          { path: '/ai', label: 'AI Intel', icon: '✦' },
-          { path: '/paper', label: 'Risk/Desk', icon: '⚖' },
-          { path: '/help', label: 'Guide', icon: '?' }
+          { path: '/charts', label: 'Charts', icon: '∿' },
+          { path: '/strategies', label: 'Strategies', icon: '★' },
+          { path: '/news', label: 'News', icon: '▤' }
         ].map((b) => (
           <button
             key={b.path}
             type="button"
-            onClick={() => navigate(b.path)}
+            onClick={() => {
+              setMobileNavOpen(false);
+              navigate(b.path);
+            }}
             className={`mobile-bottom-btn ${pathname === b.path ? 'active' : ''}`}
           >
             <span style={{ fontSize: '14px' }}>{b.icon}</span>
             <span>{b.label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen((v) => !v)}
+          className={`mobile-bottom-btn ${mobileNavOpen ? 'active' : ''}`}
+          aria-expanded={mobileNavOpen}
+        >
+          <span style={{ fontSize: '14px' }}>☰</span>
+          <span>More</span>
+        </button>
       </nav>
 
       {/* Global Ctrl+K Command Centre Modal */}

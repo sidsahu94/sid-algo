@@ -50,6 +50,7 @@ import { detectChartPatterns } from '../classical/ChartPatterns.js';
 import { analyzeVolume, calculateVolumeProfile, calculateCVD } from '../volume/Volume.js';
 import { ORBScanner } from '../classical/ORBScanner.js';
 import { SignalEngine } from './SignalEngine.js';
+import { evaluateConfluence } from '../confluence/Confluence.js';
 import { riskEngine } from '../risk/RiskEngine.js';
 import { getSymbolSpec, VETO_REASONS, TIMEFRAME_MS } from '@trading-platform/shared';
 
@@ -147,6 +148,25 @@ export class AlgoAnalyzer {
           risks: ['Minimum 25 closed bars required for reliable analysis'],
           invalidation: 'Waiting for sufficient closed history',
           tradePlan: null
+        },
+        decisionSummary: {
+          marketAnalysis: {
+            trend: 'INSUFFICIENT_DATA',
+            momentum: 'Neutral',
+            summary: `Collected ${closedBars.length}/25 closed bars on ${symbol} ${timeframe}.`
+          },
+          tradeDecision: {
+            status: 'INSUFFICIENT_MARKET_DATA',
+            label: 'INSUFFICIENT MARKET DATA',
+            direction: 'neutral',
+            reason: `Need at least 25 closed bars for reliable analysis (${closedBars.length} loaded).`,
+            riskLevel: 'MODERATE',
+            invalidation: 'Waiting for sufficient market history'
+          },
+          executionDecision: {
+            status: 'BLOCKED',
+            reason: 'Insufficient historical bar depth'
+          }
         }
       };
     }
@@ -585,6 +605,79 @@ export class AlgoAnalyzer {
       invalidationText = `Close above key structural high ${latestHigh.price.toFixed(precision)}`;
     }
 
+    // Separate 3 clean institutional decision layers (Market Analysis vs Trade Decision vs Execution Decision)
+    const rawConfluence = evaluateConfluence(evidence);
+    const hasCriticalFeedGap = dataMode === 'OFFLINE' || (dataHealth < 40 && closedBars.length < 25);
+    const hasBlockedExecution = combinedVetoes.length > 0 || dataHealth < 60 || ['CLOSED', 'STALE', 'CACHED', 'OFFLINE', 'SYNTHETIC'].includes(dataMode);
+
+    let tradeStatus = 'NO_VALID_SETUP';
+    let tradeLabel = 'NO VALID SETUP';
+    let decisionDirection = signal.direction !== 'neutral' ? signal.direction : rawConfluence.direction;
+    let conciseReason = '';
+
+    if (hasCriticalFeedGap) {
+      tradeStatus = 'INSUFFICIENT_MARKET_DATA';
+      tradeLabel = 'INSUFFICIENT MARKET DATA';
+      conciseReason = 'Market feed is offline or has insufficient closed candles.';
+    } else if (signal.state === 'INVALIDATED') {
+      tradeStatus = 'SETUP_INVALIDATED';
+      tradeLabel = 'SETUP INVALIDATED';
+      conciseReason = invalidationText || 'Prior setup invalidated by opposing structure break.';
+    } else if (signal.state === 'CONFIRMED' || signal.state === 'POTENTIAL') {
+      tradeStatus = signal.direction === 'bear' ? 'SELL_OPPORTUNITY' : 'BUY_OPPORTUNITY';
+      tradeLabel = signal.direction === 'bear' ? 'SELL OPPORTUNITY' : 'BUY OPPORTUNITY';
+      conciseReason = signal.reasons.slice(0, 2).map(r => r.text).join(' • ') || `${structure.trend} structure & momentum aligned (${signal.score}/100).`;
+    } else if (
+      signal.state === 'WATCH' ||
+      (rawConfluence.direction !== 'neutral' && rawConfluence.score >= 38)
+    ) {
+      tradeStatus = 'WAITING_FOR_CONFIRMATION';
+      tradeLabel = 'WAITING FOR CONFIRMATION';
+      decisionDirection = rawConfluence.direction;
+      conciseReason = combinedVetoes.length > 0
+        ? `Bias is ${rawConfluence.direction === 'bull' ? 'bullish' : 'bearish'} (${structure.trend}), paused on ${combinedVetoes[0]}.`
+        : (rawConfluence.reasons[0]?.text || `Developing ${rawConfluence.direction} bias (${rawConfluence.score}/100) awaiting confirmation.`);
+    } else {
+      tradeStatus = 'NO_VALID_SETUP';
+      tradeLabel = 'NO VALID SETUP';
+      conciseReason = `Market is ${structure.trend.toLowerCase()} with mixed or balanced momentum (${rawConfluence.score}/100).`;
+    }
+
+    const riskLevel = (atr / analysisPrice) > 0.015 || combinedVetoes.some(v => v.includes('NEWS') || v.includes('SPREAD'))
+      ? 'HIGH'
+      : (signal.state === 'CONFIRMED' && htfInfo?.bias === decisionDirection ? 'LOW' : 'MODERATE');
+
+    const executionDecision = hasBlockedExecution
+      ? {
+          status: 'BLOCKED',
+          reason: combinedVetoes[0] || `Execution gated while market feed is ${dataMode} (health ${dataHealth}/100)`
+        }
+      : (dataMode === 'DELAYED'
+          ? { status: 'CAUTION', reason: 'Feed delayed; verify live quote before placing orders.' }
+          : { status: 'READY', reason: 'Live feed & pre-trade checks active in Paper Mode.' });
+
+    const decisionSummary = {
+      marketAnalysis: {
+        trend: structure.trend,
+        bias: rawConfluence.direction,
+        rsi: rsi ? Number(rsi.toFixed(1)) : null,
+        htfBias: htfInfo?.bias || 'neutral',
+        keySupport: nearestSupport?.level ? Number(nearestSupport.level.toFixed(precision)) : null,
+        keyResistance: nearestResistance?.level ? Number(nearestResistance.level.toFixed(precision)) : null,
+        summary: `${structure.trend}${rsi ? ` • RSI ${rsi.toFixed(0)}` : ''}${htfInfo?.bias && htfInfo.bias !== 'neutral' ? ` • HTF ${htfInfo.bias.toUpperCase()}` : ''}`
+      },
+      tradeDecision: {
+        status: tradeStatus,
+        label: tradeLabel,
+        direction: decisionDirection,
+        score: signal.score > 0 ? signal.score : rawConfluence.score,
+        reason: conciseReason,
+        riskLevel,
+        invalidation: invalidationText
+      },
+      executionDecision
+    };
+
     return {
       symbol,
       timeframe,
@@ -673,7 +766,8 @@ export class AlgoAnalyzer {
         ...signal,
         invalidation: invalidationText,
         tradePlan
-      }
+      },
+      decisionSummary
     };
   }
 }

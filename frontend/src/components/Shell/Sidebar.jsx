@@ -2,46 +2,36 @@ import React from 'react';
 
 export const SIDEBAR_SECTIONS = [
   {
-    group: 'OVERVIEW',
+    group: 'HOME',
     items: [
-      { path: '/dashboard', label: 'Control Centre', icon: '◈' }
+      { path: '/dashboard', label: 'Home', icon: '◈' },
+      { path: '/charts', label: 'Charts', icon: '∿' },
+      { path: '/strategies', label: 'Strategies', icon: '★' },
+      { path: '/news', label: 'News', icon: '▤' }
     ]
   },
   {
-    group: 'MARKET INTELLIGENCE',
+    group: 'TRADING & RISK',
     items: [
-      { path: '/workspace', label: 'Trading Workspace', icon: '▦' },
-      { path: '/ai', label: 'AI Intelligence', icon: '✦' },
-      { path: '/scanner', label: 'Market Scanner', icon: '⌖' },
-      { path: '/news', label: 'News & Events', icon: '▤' },
-      { path: '/macro', label: 'Macro Context', icon: '◎' }
+      { path: '/workspace', label: 'Pro Workspace', icon: '▦' },
+      { path: '/paper', label: 'Strategy Risk Desk', icon: '⚖' },
+      { path: '/scanner', label: 'Market Scanner', icon: '⌖' }
     ]
   },
   {
-    group: 'ALGORITHMIC & RISK',
+    group: 'RESEARCH & JOURNAL',
     items: [
-      { path: '/paper', label: 'Strategies, Risk & Desk', icon: '⚖' }
-    ]
-  },
-  {
-    group: 'ANALYTICS',
-    items: [
-      { path: '/backtesting', label: 'Backtesting', icon: '⏱' },
+      { path: '/backtesting', label: 'AI Backtesting', icon: '⏱' },
       { path: '/replay', label: 'Market Replay', icon: '▶' },
-      { path: '/journal', label: 'Trade Journal', icon: '▤' }
+      { path: '/journal', label: 'Trade Journal', icon: '✎' }
     ]
   },
   {
-    group: 'SYSTEM & ACCOUNT',
+    group: 'SYSTEM & MORE',
     items: [
-      { path: '/alerts', label: 'Health, Alerts & Ledger', icon: '⛨' },
-      { path: '/settings', label: 'Account & Settings', icon: '⚙' }
-    ]
-  },
-  {
-    group: 'HELP',
-    items: [
-      { path: '/help', label: 'User Guide & Q&A', icon: '?' }
+      { path: '/alerts', label: 'Health & Alerts', icon: '⛨' },
+      { path: '/settings', label: 'Settings', icon: '⚙' },
+      { path: '/help', label: 'Help Guide', icon: '?' }
     ]
   }
 ];

@@ -64,22 +64,42 @@ export const ROUTE_TABLE = {
   '/dashboard': {
     path: '/dashboard',
     view: 'OVERVIEW',
-    title: 'Control Centre',
+    title: 'Home',
     section: 'Overview',
-    description: 'SID Intelligence Centre, market status, monitored assets, and contextual next steps',
+    description: 'Live market prices, today’s verified AI decision, alerts & quick navigation',
     parentPath: '/',
     protected: true,
     helpTopicId: 'navigation-command'
+  },
+  '/charts': {
+    path: '/charts',
+    view: 'CHARTS',
+    title: 'Charts',
+    section: 'Markets',
+    description: 'Dedicated full-screen interactive candlesticks, drawing tools & indicators',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'trading-workspace'
   },
   '/workspace': {
     path: '/workspace',
     view: 'TERMINAL',
     title: 'Trading Workspace',
-    section: 'Market Intelligence',
-    description: '3-panel resizable watchlist, advanced chart, AI structure intelligence & live positions drawer',
+    section: 'Markets',
+    description: '3-panel watchlist, chart, decision panel & live execution drawer',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'trading-workspace'
+  },
+  '/strategies': {
+    path: '/strategies',
+    view: 'STRATEGIES',
+    title: 'Strategy Marketplace',
+    section: 'Strategies',
+    description: 'Browse verified strategies, inspect performance metrics & choose active rules',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'backtesting-replay'
   },
   '/scanner': {
     path: '/scanner',
@@ -124,9 +144,9 @@ export const ROUTE_TABLE = {
   '/paper': {
     path: '/paper',
     view: 'PAPER',
-    title: 'Strategies, Portfolio & Risk',
-    section: 'Algorithmic Trading',
-    description: 'Strategy Registry, Autonomous Paper Bot, 13-Gate Risk Firewall & Execution Desk',
+    title: 'Strategy Risk Desk',
+    section: 'Risk & Execution',
+    description: 'Simple risk-per-trade settings, stop/target controls, order sizing & Paper vs Live mode',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'risk-paper-execution'
@@ -134,9 +154,9 @@ export const ROUTE_TABLE = {
   '/backtesting': {
     path: '/backtesting',
     view: 'RESEARCH',
-    title: 'Backtesting & Time Machine',
+    title: 'AI Backtesting Studio',
     section: 'Analytics',
-    description: 'Point-in-time historical BacktestEngine, 70/30 Walk-Forward OOS, Concept Edge Lab & CUSUM Drift',
+    description: 'Describe a strategy in plain English, confirm extracted rules & verify on historical bars',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'backtesting-replay'
@@ -195,9 +215,9 @@ export const ROUTE_TABLE = {
 
 export const PATH_ALIASES = {
   '/overview': '/dashboard',
+  '/home': '/dashboard',
   '/terminal': '/workspace',
   '/analysis': '/workspace',
-  '/strategies': '/paper',
   '/portfolio': '/paper',
   '/risk': '/paper',
   '/account': '/settings',

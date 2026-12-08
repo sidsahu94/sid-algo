@@ -15,6 +15,8 @@ const SYMBOL_MAP = {
   XAGUSD: 'SI=F',
   USOIL: 'CL=F',
   BRENT: 'BZ=F',
+  BTCUSD: 'BTC-USD',
+  ETHUSD: 'ETH-USD',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
@@ -149,7 +151,9 @@ export class YahooProvider extends MarketDataProvider {
     }
 
     try {
-      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}&includePrePost=true`;
+      const isEquityLike = !ySym.endsWith('-USD') && !ySym.includes('=X') && !ySym.includes('=F') && !ySym.startsWith('^');
+      const includePrePost = !isEquityLike;
+      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}&includePrePost=${includePrePost}`;
       const json = await this._fetchJson(path);
       const res = json?.chart?.result?.[0];
       if (!res) return [];
@@ -169,7 +173,7 @@ export class YahooProvider extends MarketDataProvider {
         ? 3600000
         : (timeframe === '3m' ? 60000 : (TIMEFRAME_MS[timeframe] || params.stepMs));
 
-      const rawBars = [];
+      const rawMap = new Map();
       for (let i = 0; i < timestamps.length; i++) {
         const tsSec = timestamps[i];
         const o = opens[i];
@@ -178,29 +182,45 @@ export class YahooProvider extends MarketDataProvider {
         const c = closes[i];
         if (tsSec == null || o == null || h == null || l == null || c == null) continue;
 
-        const tsMs = tsSec * 1000;
+        const rawTsMs = tsSec * 1000;
+        const tsMs = rawStepMs >= 86400000 ? rawTsMs : (Math.floor(rawTsMs / rawStepMs) * rawStepMs);
         const closeTime = tsMs + rawStepMs;
-        rawBars.push({
-          symbol: canon,
-          yahooSymbol: ySym,
-          timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
-          timestamp: tsMs,
-          closeTime,
-          open: Number(o),
-          high: Number(h),
-          low: Number(l),
-          close: Number(c),
-          volume: Number(volumes[i] || 0),
-          tickCount: 0,
-          feed: this.id,
-          priceSide: 'last',
-          volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
-          exchangeDelayMinutes: delayMinutes,
-          dataMode: closeTime > now ? (delayMinutes > 0 ? 'DELAYED' : 'LIVE') : 'HISTORICAL',
-          state: closeTime > now ? 'FORMING' : 'CLOSED',
-          isSynthetic: false
-        });
+        const vol = Number(volumes[i] || 0);
+        // Drop flat zero-volume phantom bars on equities to prevent after-hours dots
+        if (isEquityLike && vol === 0 && o === h && h === l && l === c && rawMap.size > 0) {
+          continue;
+        }
+        const existing = rawMap.get(tsMs);
+        if (existing) {
+          existing.high = Math.max(existing.high, Number(h));
+          existing.low = Math.min(existing.low, Number(l));
+          existing.close = Number(c);
+          existing.volume = Math.max(existing.volume, vol);
+          existing.state = closeTime > now ? 'FORMING' : 'CLOSED';
+        } else {
+          rawMap.set(tsMs, {
+            symbol: canon,
+            yahooSymbol: ySym,
+            timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
+            timestamp: tsMs,
+            closeTime,
+            open: Number(o),
+            high: Number(h),
+            low: Number(l),
+            close: Number(c),
+            volume: vol,
+            tickCount: 0,
+            feed: this.id,
+            priceSide: 'last',
+            volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
+            exchangeDelayMinutes: delayMinutes,
+            dataMode: closeTime > now ? (delayMinutes > 0 ? 'DELAYED' : 'LIVE') : 'HISTORICAL',
+            state: closeTime > now ? 'FORMING' : 'CLOSED',
+            isSynthetic: false
+          });
+        }
       }
+      const rawBars = Array.from(rawMap.values()).sort((a, b) => a.timestamp - b.timestamp);
 
       const gmtOffsetMs = Number.isFinite(Number(meta.gmtoffset)) ? Number(meta.gmtoffset) * 1000 : 0;
       const isContinuous24h = ySym.endsWith('-USD') || ySym.includes('=X') || ySym.includes('=F');

@@ -380,6 +380,7 @@ class MemoryStore {
     }
 
     if (candle.timestamp === series[n - 1].timestamp) {
+      if (series[n - 1].feed === 'bybit-spot' && candle.feed === 'yahoo-finance') return series[n - 1];
       series[n - 1] = candle;
       return candle;
     }
@@ -391,6 +392,7 @@ class MemoryStore {
       const mid = (lo + hi) >> 1;
       const midTs = series[mid].timestamp;
       if (midTs === candle.timestamp) {
+        if (series[mid].feed === 'bybit-spot' && candle.feed === 'yahoo-finance') return series[mid];
         series[mid] = candle;
         return candle;
       }

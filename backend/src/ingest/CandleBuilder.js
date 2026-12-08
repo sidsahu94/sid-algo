@@ -7,8 +7,8 @@
 
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
-const ROLLUP_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
-const HTF_ONLY = ['5m', '15m', '30m', '1H', '4H', '1D'];
+const ROLLUP_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
+const HTF_ONLY = ['3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
 export class CandleBuilder {
   constructor(onCandleClosed, onCandleForming, onCandleRevised = null) {

@@ -15,20 +15,23 @@ function loadPersistedDrawings() {
   return {};
 }
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [] }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
   const showGrid = chartPrefs.showGrid !== false;
+  const containerRef = useRef(null);
   const baseCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
   const [hoverState, setHoverState] = useState({ idx: null, pos: null });
   const [sizeRev, setSizeRev] = useState(0);
   const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | BAR | LINE | AREA
-  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | TRENDLINE | FIB | RECT
+  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | VLINE | TRENDLINE | FIB | FIB_EXT | RECT | TEXT
+  const [textDraft, setTextDraft] = useState('Key Level');
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [pendingAnchor, setPendingAnchor] = useState(null);
-  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings); // { [symbol]: [{ type, p1, t1, p2, t2 }, ...] }
+  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings);
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
@@ -243,6 +246,52 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.fillStyle = '#38bdf8';
         ctx.font = 'bold 9px JetBrains Mono, monospace';
         ctx.fillText(`H ${obj.p1.toFixed(precision)}`, 6, ly);
+      } else if (obj.type === 'VLINE' && Number.isFinite(obj.t1)) {
+        const xv = timeToX(obj.t1);
+        if (xv >= 0 && xv <= chartWidth) {
+          ctx.strokeStyle = 'rgba(185, 195, 204, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(xv, 0);
+          ctx.lineTo(xv, chartHeight);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      } else if (obj.type === 'TEXT' && Number.isFinite(obj.p1) && obj.label) {
+        const xt = Math.max(8, Math.min(chartWidth - 80, timeToX(obj.t1)));
+        const yt = Math.max(14, Math.min(chartHeight - 8, priceToY(obj.p1)));
+        ctx.font = 'bold 10px Inter, sans-serif';
+        const tw = Math.min(180, ctx.measureText(obj.label).width + 10);
+        ctx.fillStyle = 'rgba(29, 35, 42, 0.9)';
+        ctx.fillRect(xt - 4, yt - 12, tw, 16);
+        ctx.strokeStyle = '#d6b46a';
+        ctx.strokeRect(xt - 4, yt - 12, tw, 16);
+        ctx.fillStyle = '#f3f5f7';
+        ctx.fillText(String(obj.label).slice(0, 28), xt + 1, yt - 1);
+      } else if (obj.type === 'FIB_EXT' && Number.isFinite(obj.p2)) {
+        const span = Math.abs(obj.p2 - obj.p1);
+        const dir = obj.p2 >= obj.p1 ? 1 : -1;
+        if (span > 0) {
+          const extRatios = [1.0, 1.272, 1.618, 2.0];
+          const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
+          const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 90));
+          ctx.font = '9px JetBrains Mono, monospace';
+          for (const ratio of extRatios) {
+            const lvlPrice = obj.p1 + dir * span * ratio;
+            const y = priceToY(lvlPrice);
+            if (y < 0 || y > chartHeight) continue;
+            ctx.strokeStyle = ratio === 1.618 ? '#20C9A6' : 'rgba(214, 180, 106, 0.65)';
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xLeft, y);
+            ctx.lineTo(xRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#20C9A6';
+            ctx.fillText(`Ext ${ratio} (${lvlPrice.toFixed(precision)})`, xLeft + 4, Math.max(10, y - 2));
+          }
+        }
       } else if (obj.type === 'TRENDLINE' && Number.isFinite(obj.p2)) {
         const x1 = timeToX(obj.t1);
         const y1 = priceToY(obj.p1);
@@ -540,6 +589,26 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
       });
     } else {
+      // Render smooth connecting close-line behind thin/zero-range bars so flat quotes never appear as detached dots
+      let hasFlatBars = false;
+      for (let i = 0; i < visibleCandles.length; i++) {
+        if (visibleCandles[i].high === visibleCandles[i].low) {
+          hasFlatBars = true;
+          break;
+        }
+      }
+      if (hasFlatBars && visibleCandles.length > 1) {
+        ctx.strokeStyle = 'rgba(32, 201, 166, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        visibleCandles.forEach((c, i) => {
+          const x = i * stepX + stepX / 2;
+          const y = priceToY(c.close);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const isUp = c.close >= c.open;
@@ -547,16 +616,20 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.3;
+        const yH = priceToY(c.high);
+        const yL = priceToY(c.low);
         ctx.beginPath();
-        ctx.moveTo(x, priceToY(c.high));
-        ctx.lineTo(x, priceToY(c.low));
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
         ctx.stroke();
 
         const yOpen = priceToY(c.open);
         const yClose = priceToY(c.close);
-        const top = Math.min(yOpen, yClose);
+        const rawH = Math.abs(yClose - yOpen);
+        const bodyH = Math.max(2, rawH);
+        const top = rawH < 2 ? Math.min(yOpen, yClose) - 1 : Math.min(yOpen, yClose);
         ctx.fillStyle = color;
-        ctx.fillRect(x - candleWidth / 2, top, candleWidth, Math.max(1.5, Math.abs(yClose - yOpen)));
+        ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
       });
     }
 
@@ -821,7 +894,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     : visibleCandles[visibleCandles.length - 1];
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div
+      ref={containerRef}
+      style={isFullscreen
+        ? { position: 'fixed', inset: 0, zIndex: 8500, background: '#070a10', display: 'flex', flexDirection: 'column' }
+        : { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }
+      }
+    >
       {/* Top OHLCV Bar */}
       <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -863,10 +942,40 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           >
             <option value="NONE">✎ Draw Tool</option>
             <option value="HLINE">+ H-Line</option>
+            <option value="VLINE">+ V-Line</option>
             <option value="TRENDLINE">+ Trendline (2 clicks)</option>
-            <option value="FIB">+ Fibonacci (2 clicks)</option>
-            <option value="RECT">+ Zone Box (2 clicks)</option>
+            <option value="FIB">+ Fib Retrace (2 clicks)</option>
+            <option value="FIB_EXT">+ Fib Extension (2 clicks)</option>
+            <option value="RECT">+ Price Zone (2 clicks)</option>
+            <option value="TEXT">+ Text Note</option>
           </select>
+          {drawTool === 'TEXT' && (
+            <input
+              aria-label="Chart annotation text"
+              value={textDraft}
+              onChange={(e) => setTextDraft(e.target.value)}
+              placeholder="Annotation..."
+              style={{ padding: '2px 6px', width: '92px', fontSize: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '4px' }}
+            />
+          )}
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '2px 6px', fontSize: '10px', borderColor: isFullscreen ? 'var(--accent-cyan)' : undefined }}
+            onClick={() => {
+              const next = !isFullscreen;
+              setIsFullscreen(next);
+              if (next && containerRef.current?.requestFullscreen) {
+                containerRef.current.requestFullscreen().catch(() => {});
+              } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+              }
+              setTimeout(() => setSizeRev((v) => v + 1), 80);
+            }}
+            title="Expand chart to full screen"
+          >
+            {isFullscreen ? '✕ Exit Full' : '⛶ Full Screen'}
+          </button>
           {pendingAnchor && (
             <span style={{ fontSize: '9px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point...</span>
           )}
@@ -942,8 +1051,14 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
                 const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
                 const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)));
                 const tsAtClick = visibleCandles[barIdx]?.timestamp || Date.now();
-                if (drawTool === 'HLINE') {
-                  setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), { type: 'HLINE', p1: priceAtClick, t1: tsAtClick }] }));
+                if (drawTool === 'HLINE' || drawTool === 'VLINE' || drawTool === 'TEXT') {
+                  setDrawnLines(prev => ({
+                    ...prev,
+                    [symbol]: [
+                      ...(prev[symbol] || []),
+                      { type: drawTool, p1: priceAtClick, t1: tsAtClick, ...(drawTool === 'TEXT' ? { label: textDraft.trim() || 'Note' } : {}) }
+                    ]
+                  }));
                   setDrawTool('NONE');
                   setPendingAnchor(null);
                   return;

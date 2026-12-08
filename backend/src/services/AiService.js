@@ -379,4 +379,132 @@ export class AiService {
       timestamp: Date.now()
     };
   }
+
+  /**
+   * Parses natural-language strategy text into deterministic structured rules without guessing ambiguous logic.
+   */
+  parseStrategyDescription(description = '', defaults = {}) {
+    const raw = String(description || '').trim();
+    if (raw.length < 10) {
+      return {
+        ambiguous: true,
+        clarificationsNeeded: ['Please describe clear entry and exit conditions (e.g., "Buy when 20 EMA crosses above 50 EMA and RSI > 55. Exit on reverse cross.").'],
+        parsed: null
+      };
+    }
+
+    const lower = raw.toLowerCase();
+    const clarificationsNeeded = [];
+    const indicators = [];
+    const entryRules = [];
+    const exitRules = [];
+
+    // 1. Detect Moving Average cross (e.g. "20 EMA crosses above 50 EMA" or "EMA 12/26")
+    const crossMatch = raw.match(/(\d+)\s*(?:period\s*)?(ema|sma)[^.\n]*?(cross(?:es|ed)?\s*(?:above|over|under|below)|>|above|<|below)\s*(?:the\s*)?(\d+)\s*(?:period\s*)?(ema|sma)/i)
+      || raw.match(/(ema|sma)\s*\(?\s*(\d+)\s*(?:,|\/|\s+and\s+)\s*(\d+)\s*\)?/i);
+
+    let fastPeriod = 20;
+    let slowPeriod = 50;
+    let maType = 'EMA';
+    let hasMaRule = false;
+    let maDirectionBias = 'BOTH';
+
+    if (crossMatch) {
+      hasMaRule = true;
+      if (/^(ema|sma)$/i.test(crossMatch[1])) {
+        maType = crossMatch[1].toUpperCase();
+        fastPeriod = Number(crossMatch[2]);
+        slowPeriod = Number(crossMatch[3]);
+      } else {
+        fastPeriod = Number(crossMatch[1]);
+        maType = crossMatch[2].toUpperCase();
+        slowPeriod = Number(crossMatch[4]);
+      }
+      if (fastPeriod > slowPeriod) {
+        [fastPeriod, slowPeriod] = [slowPeriod, fastPeriod];
+      }
+      if (fastPeriod === slowPeriod) {
+        clarificationsNeeded.push(`Fast and slow ${maType} periods cannot be equal (${fastPeriod}).`);
+      }
+      const onlyBuy = /\bbuy\b/i.test(lower) && !/\bsell\b|\bshort\b/i.test(lower);
+      maDirectionBias = onlyBuy ? 'LONG_ONLY' : 'BOTH';
+      indicators.push(`${maType}(${fastPeriod})`, `${maType}(${slowPeriod})`);
+      entryRules.push(`${maType}(${fastPeriod}) crosses above ${maType}(${slowPeriod})`);
+    } else if (/\bsupertrend\b/i.test(lower)) {
+      indicators.push('SUPERTREND(10,3)');
+      entryRules.push('Supertrend directional flip confirmed on close');
+    } else if (/\bmacd\b/i.test(lower)) {
+      indicators.push('MACD(12,26,9)');
+      entryRules.push('MACD histogram shifts positive/negative');
+    } else if (/\bbollinger\b|\bbb\b/i.test(lower)) {
+      indicators.push('BOLLINGER(20,2)');
+      entryRules.push('Price rejects upper/lower Bollinger band extreme');
+    }
+
+    // 2. Detect RSI filter
+    let rsiRule = null;
+    const rsiMatch = raw.match(/rsi(?:\s*\(\s*\d+\s*\))?\s*(?:is\s*)?(?:above|greater than|>|>=)\s*(\d+)/i);
+    const rsiBelowMatch = raw.match(/rsi(?:\s*\(\s*\d+\s*\))?\s*(?:is\s*)?(?:below|less than|<|<=)\s*(\d+)/i);
+    if (rsiMatch) {
+      const thresh = Math.min(90, Math.max(10, Number(rsiMatch[1])));
+      rsiRule = { comparator: '>', threshold: thresh };
+      indicators.push('RSI(14)');
+      entryRules.push(`RSI(14) > ${thresh}`);
+    } else if (rsiBelowMatch) {
+      const thresh = Math.min(90, Math.max(10, Number(rsiBelowMatch[1])));
+      rsiRule = { comparator: '<', threshold: thresh };
+      indicators.push('RSI(14)');
+      entryRules.push(`RSI(14) < ${thresh}`);
+    } else if (/\brsi\b/i.test(lower)) {
+      clarificationsNeeded.push('You mentioned RSI without a numeric level (e.g., "RSI above 55" or "RSI below 35").');
+    }
+
+    // 3. Detect Exit rules (reverse crossover / ATR stops / RR targets / % SL)
+    const reverseCross = /(opposite|reverse)\s*cross/i.test(lower);
+    const slAtrMatch = raw.match(/(\d+(?:\.\d+)?)\s*x?\s*atr\s*(?:stop|sl)/i);
+    const tpAtrMatch = raw.match(/(\d+(?:\.\d+)?)\s*x?\s*atr\s*(?:target|tp|take\s*profit)/i);
+    const stopAtrMult = slAtrMatch ? Math.min(5, Math.max(0.5, Number(slAtrMatch[1]))) : 1.5;
+    const tpAtrMult = tpAtrMatch ? Math.min(10, Math.max(1.0, Number(tpAtrMatch[1]))) : 3.0;
+
+    if (reverseCross) {
+      exitRules.push('Exit when opposite crossover occurs');
+    }
+    exitRules.push(`Protective Stop Loss: ${stopAtrMult}x ATR(14)`);
+    exitRules.push(`Take Profit Target: ${tpAtrMult}x ATR(14)`);
+
+    // 4. Optional Instrument & Timeframe detection
+    const tfMatch = raw.match(/\b(1m|3m|5m|15m|30m|1h|4h|1d|1w)\b/i);
+    const timeframe = tfMatch ? (tfMatch[1].endsWith('m') ? tfMatch[1].toLowerCase() : tfMatch[1].toUpperCase()) : (defaults.timeframe || '5m');
+    const upperTokens = raw.toUpperCase().match(/\b[A-Z0-9]{3,10}\b/g) || [];
+    const matchedSymbol = upperTokens.find(t => SYMBOL_SPECS[t] || t === 'BTCUSD' || t === 'ETHUSD') || defaults.symbol || 'BTCUSDT';
+
+    if (entryRules.length === 0) {
+      clarificationsNeeded.push('Could not extract an explicit indicator or breakout entry rule (supported: EMA/SMA crossovers, RSI thresholds, MACD, Supertrend, Bollinger).');
+    }
+    if (/(certain profit|magic|best possible|auto profit|never lose)/i.test(lower)) {
+      clarificationsNeeded.push('Describe objective market rules rather than subjective profit goals.');
+    }
+
+    const ambiguous = clarificationsNeeded.length > 0;
+    return {
+      ambiguous,
+      clarificationsNeeded,
+      parsed: ambiguous ? null : {
+        ruleType: hasMaRule ? 'MA_CROSS' : (indicators[0]?.split('(')[0] || 'MA_CROSS'),
+        maType,
+        fastPeriod,
+        slowPeriod,
+        maDirectionBias,
+        rsiRule,
+        reverseCross,
+        stopAtrMult,
+        tpAtrMult,
+        symbol: matchedSymbol,
+        timeframe,
+        indicators: Array.from(new Set(indicators)),
+        entryRules,
+        exitRules
+      }
+    };
+  }
 }

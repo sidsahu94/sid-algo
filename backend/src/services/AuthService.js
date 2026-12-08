@@ -348,7 +348,7 @@ export class AuthService {
       'preferredMarket', 'experienceLevel', 'tradingStyle', 'chartLayout',
       'executionPreference', 'riskProfile', 'signalPreference', 'accentColor',
       'density', 'bullColor', 'bearColor', 'showGrid', 'showVolume',
-      'sidebarCollapsed', 'favoriteSymbols',
+      'sidebarCollapsed', 'favoriteSymbols', 'homeInstruments',
       'currency', 'timezone', 'language', 'numberFormat'
     ];
     const cleanPatch = {};

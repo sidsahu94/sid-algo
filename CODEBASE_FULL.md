@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-07T20:16:53.171Z`
-Total source/doc files included: **216**
+Generated at: `2026-12-08T06:39:32.486Z`
+Total source/doc files included: **218**
 
 ## Repository File Tree
 - .env.example
@@ -73,6 +73,7 @@ Total source/doc files included: **216**
 - frontend/src/components/Alerts/AlertsLedgerView.jsx
 - frontend/src/components/Auth/AuthViews.jsx
 - frontend/src/components/Chart/Chart.jsx
+- frontend/src/components/Chart/ChartsPage.jsx
 - frontend/src/components/Help/HelpCentreView.jsx
 - frontend/src/components/Journal/JournalView.jsx
 - frontend/src/components/Landing/LandingPage.jsx
@@ -88,6 +89,7 @@ Total source/doc files included: **216**
 - frontend/src/components/Shell/CommandPalette.jsx
 - frontend/src/components/Shell/PageHeader.jsx
 - frontend/src/components/Shell/Sidebar.jsx
+- frontend/src/components/Strategies/StrategyMarketplaceView.jsx
 - frontend/src/components/Watchlist/Watchlist.jsx
 - frontend/src/components/Workspace/TradingWorkspace.jsx
 - frontend/src/main.jsx
@@ -789,6 +791,7 @@ class MemoryStore {
     }
 
     if (candle.timestamp === series[n - 1].timestamp) {
+      if (series[n - 1].feed === 'bybit-spot' && candle.feed === 'yahoo-finance') return series[n - 1];
       series[n - 1] = candle;
       return candle;
     }
@@ -800,6 +803,7 @@ class MemoryStore {
       const mid = (lo + hi) >> 1;
       const midTs = series[mid].timestamp;
       if (midTs === candle.timestamp) {
+        if (series[mid].feed === 'bybit-spot' && candle.feed === 'yahoo-finance') return series[mid];
         series[mid] = candle;
         return candle;
       }
@@ -971,8 +975,8 @@ export const db = new MemoryStore();
 
 import { TIMEFRAME_MS } from '@trading-platform/shared';
 
-const ROLLUP_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
-const HTF_ONLY = ['5m', '15m', '30m', '1H', '4H', '1D'];
+const ROLLUP_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
+const HTF_ONLY = ['3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
 export class CandleBuilder {
   constructor(onCandleClosed, onCandleForming, onCandleRevised = null) {
@@ -1290,10 +1294,11 @@ export class DataHealthTracker {
       score = Math.min(score, 50);
     }
 
-    // Freshness against actual market quote timestamp (45s grace for REST polling; deeper degradation past 60s)
+    // Freshness against actual market quote timestamp (45s grace for WS/unknown feeds; 150s grace for REST pollers)
+    const staleGraceMs = stat.transport === 'POLL' ? 150000 : 45000;
     const tickAgeMs = Math.max(0, Date.now() - stat.lastTickTs);
-    if (tickAgeMs > 45000) {
-      score -= Math.min(55, Math.floor((tickAgeMs - 45000) / 3000));
+    if (tickAgeMs > staleGraceMs) {
+      score -= Math.min(55, Math.floor((tickAgeMs - staleGraceMs) / 3000));
     }
 
     // Outlier rate penalty
@@ -1977,6 +1982,7 @@ import { getSymbolSpec } from '@trading-platform/shared';
 
 const TIMEFRAME_MAP = {
   '1m': '1m',
+  '3m': '3m',
   '5m': '5m',
   '15m': '15m',
   '30m': '30m',
@@ -2001,7 +2007,7 @@ export class BinanceProvider extends MarketDataProvider {
     return {
       id: this.id,
       assetClasses: ['CRYPTO'],
-      timeframes: ['1m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
+      timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'],
       realtime: true,
       delayMinutes: 0,
       volumeType: 'real',
@@ -2959,13 +2965,21 @@ class ProviderRegistry {
     return Array.from(this.providers.values());
   }
 
+  normalizeSymbol(symbol) {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    if (sym === 'BTCUSD') return 'BTCUSDT';
+    if (sym === 'ETHUSD') return 'ETHUSDT';
+    if (sym === 'SOLUSD') return 'SOLUSDT';
+    return sym;
+  }
+
   isCryptoSymbol(symbol) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     return sym.endsWith('USDT') || sym.endsWith('USDC') || sym === 'BTCUSD' || sym === 'ETHUSD';
   }
 
   resolveProvider(symbol) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     if (sym.endsWith('USDT') || sym.endsWith('USDC')) {
       return this.bybit;
     }
@@ -2981,7 +2995,8 @@ class ProviderRegistry {
    * Only falls back to SyntheticProvider when allowSynthetic=true or ENABLE_SYNTHETIC_FALLBACK=true.
    */
   async fetchHistoricalWithFailover({ symbol, timeframe = '1m', limit = 200, customRange = null, allowSynthetic = false }) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const rawSym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    const sym = this.normalizeSymbol(rawSym);
     const primary = this.resolveProvider(sym);
     let bars = await primary.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
 
@@ -3001,11 +3016,11 @@ class ProviderRegistry {
       bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
-    return bars || [];
+    return (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
   }
 
   syncWatchlistSubscription(symbol, action = 'add') {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     if (!sym) return;
     const isCrypto = sym.endsWith('USDT') || sym.endsWith('USDC');
 
@@ -3228,6 +3243,8 @@ const SYMBOL_MAP = {
   XAGUSD: 'SI=F',
   USOIL: 'CL=F',
   BRENT: 'BZ=F',
+  BTCUSD: 'BTC-USD',
+  ETHUSD: 'ETH-USD',
   EURUSD: 'EURUSD=X',
   GBPUSD: 'GBPUSD=X',
   USDJPY: 'USDJPY=X',
@@ -3362,7 +3379,9 @@ export class YahooProvider extends MarketDataProvider {
     }
 
     try {
-      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}&includePrePost=true`;
+      const isEquityLike = !ySym.endsWith('-USD') && !ySym.includes('=X') && !ySym.includes('=F') && !ySym.startsWith('^');
+      const includePrePost = !isEquityLike;
+      const path = `/v8/finance/chart/${encodeURIComponent(ySym)}?range=${range}&interval=${interval}&includePrePost=${includePrePost}`;
       const json = await this._fetchJson(path);
       const res = json?.chart?.result?.[0];
       if (!res) return [];
@@ -3382,7 +3401,7 @@ export class YahooProvider extends MarketDataProvider {
         ? 3600000
         : (timeframe === '3m' ? 60000 : (TIMEFRAME_MS[timeframe] || params.stepMs));
 
-      const rawBars = [];
+      const rawMap = new Map();
       for (let i = 0; i < timestamps.length; i++) {
         const tsSec = timestamps[i];
         const o = opens[i];
@@ -3391,29 +3410,45 @@ export class YahooProvider extends MarketDataProvider {
         const c = closes[i];
         if (tsSec == null || o == null || h == null || l == null || c == null) continue;
 
-        const tsMs = tsSec * 1000;
+        const rawTsMs = tsSec * 1000;
+        const tsMs = rawStepMs >= 86400000 ? rawTsMs : (Math.floor(rawTsMs / rawStepMs) * rawStepMs);
         const closeTime = tsMs + rawStepMs;
-        rawBars.push({
-          symbol: canon,
-          yahooSymbol: ySym,
-          timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
-          timestamp: tsMs,
-          closeTime,
-          open: Number(o),
-          high: Number(h),
-          low: Number(l),
-          close: Number(c),
-          volume: Number(volumes[i] || 0),
-          tickCount: 0,
-          feed: this.id,
-          priceSide: 'last',
-          volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
-          exchangeDelayMinutes: delayMinutes,
-          dataMode: closeTime > now ? (delayMinutes > 0 ? 'DELAYED' : 'LIVE') : 'HISTORICAL',
-          state: closeTime > now ? 'FORMING' : 'CLOSED',
-          isSynthetic: false
-        });
+        const vol = Number(volumes[i] || 0);
+        // Drop flat zero-volume phantom bars on equities to prevent after-hours dots
+        if (isEquityLike && vol === 0 && o === h && h === l && l === c && rawMap.size > 0) {
+          continue;
+        }
+        const existing = rawMap.get(tsMs);
+        if (existing) {
+          existing.high = Math.max(existing.high, Number(h));
+          existing.low = Math.min(existing.low, Number(l));
+          existing.close = Number(c);
+          existing.volume = Math.max(existing.volume, vol);
+          existing.state = closeTime > now ? 'FORMING' : 'CLOSED';
+        } else {
+          rawMap.set(tsMs, {
+            symbol: canon,
+            yahooSymbol: ySym,
+            timeframe: timeframe === '4H' ? '1H' : (timeframe === '3m' ? '1m' : timeframe),
+            timestamp: tsMs,
+            closeTime,
+            open: Number(o),
+            high: Number(h),
+            low: Number(l),
+            close: Number(c),
+            volume: vol,
+            tickCount: 0,
+            feed: this.id,
+            priceSide: 'last',
+            volumeType: ySym.includes('=X') ? 'TICK' : 'REAL',
+            exchangeDelayMinutes: delayMinutes,
+            dataMode: closeTime > now ? (delayMinutes > 0 ? 'DELAYED' : 'LIVE') : 'HISTORICAL',
+            state: closeTime > now ? 'FORMING' : 'CLOSED',
+            isSynthetic: false
+          });
+        }
       }
+      const rawBars = Array.from(rawMap.values()).sort((a, b) => a.timestamp - b.timestamp);
 
       const gmtOffsetMs = Number.isFinite(Number(meta.gmtoffset)) ? Number(meta.gmtoffset) * 1000 : 0;
       const isContinuous24h = ySym.endsWith('-USD') || ySym.includes('=X') || ySym.includes('=F');
@@ -3642,6 +3677,11 @@ import {
   verifySignalChain,
   BacktestEngine,
   calculateEMA,
+  calculateSMA,
+  calculateRSI,
+  calculateMACD,
+  calculateBollingerBands,
+  calculateSupertrend,
   calculateATR,
   detectLiquidityPools,
   detectFractalSwings,
@@ -4170,8 +4210,9 @@ apiRouter.get('/docs', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
-  const sym = validateSymbolParam(req.params.symbol);
-  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
 
   const timeframe = String(req.query.timeframe || '1m');
   if (!VALID_TIMEFRAMES.has(timeframe)) {
@@ -4803,9 +4844,13 @@ apiRouter.post('/risk/kill-switch/release', requireOperatorAuth, (req, res) => {
   res.json({ data: { active: false, config: riskFirewall.getConfig(), portfolio: paperBroker.getPortfolio() } });
 });
 
-// 4D2. Configurable Strategy Builder & Engine CRUD
+// 4D2. Configurable Strategy Builder, Marketplace Catalog & Engine CRUD
 apiRouter.get('/strategies', (req, res) => {
   res.json({ data: strategyService.getStrategies() });
+});
+
+apiRouter.get('/strategies/marketplace', (req, res) => {
+  res.json({ data: strategyService.getMarketplaceCatalog() });
 });
 
 apiRouter.get('/strategies/performance', requireOperatorAuth, (req, res) => {
@@ -5489,6 +5534,128 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
   });
 
   res.json({ data: { params: { symbol: sym, timeframe: tf, fastPeriod, slowPeriod, stopMult, tpMult, lots }, ...result } });
+}));
+
+apiRouter.post('/backtest/parse-strategy', requireOperatorAuth, (req, res) => {
+  const out = aiService.parseStrategyDescription(req.body?.description || '', {
+    symbol: validateSymbolParam(req.body?.symbol) || 'BTCUSDT',
+    timeframe: VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m'
+  });
+  res.json({ data: out });
+});
+
+apiRouter.post('/backtest/run-rules', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const rules = req.body?.rules;
+  if (!rules || typeof rules !== 'object' || !rules.ruleType) {
+    return res.status(400).json({ error: { code: 'INVALID_RULES', message: 'Confirmed structured rules from AI rule parser are required.' } });
+  }
+  const reqSym = validateSymbolParam(req.body?.symbol || rules.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(reqSym) : reqSym;
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe || rules.timeframe)) ? String(req.body?.timeframe || rules.timeframe) : '5m';
+  const initialCapital = Math.min(1000000, Math.max(500, Number(req.body?.initialCapital) || 25000));
+  const lots = Math.min(20, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const spreadPips = Math.min(20, Math.max(0, Number(req.body?.spreadPips ?? 1.0)));
+  const slippagePips = Math.min(20, Math.max(0, Number(req.body?.slippagePips ?? 0.5)));
+  const commissionPerLot = Math.min(50, Math.max(0, Number(req.body?.commissionPerLot ?? 5.0)));
+  const limitBars = Math.min(1000, Math.max(60, Number(req.body?.limitBars) || 300));
+
+  let candles = db.getCandles(sym, tf, limitBars);
+  if (candles.length < 60) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: limitBars });
+  }
+  const slowPeriod = Math.min(200, Math.max(5, Number(rules.slowPeriod) || 50));
+  if (candles.length < Math.max(40, slowPeriod + 5)) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
+  }
+
+  const bt = new BacktestEngine({
+    symbol: sym,
+    timeframe: tf,
+    candles,
+    initialCapital,
+    spreadPips,
+    slippagePips,
+    commissionPerLot,
+    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+  });
+
+  const fastPeriod = Math.min(100, Math.max(2, Number(rules.fastPeriod) || 20));
+  const slMult = Math.min(5, Math.max(0.5, Number(rules.stopAtrMult) || 1.5));
+  const tpMult = Math.min(10, Math.max(1.0, Number(rules.tpAtrMult) || 3.0));
+  const rsiRule = rules.rsiRule || null;
+
+  const result = bt.run((view) => {
+    const bars = view.getBars();
+    if (bars.length <= slowPeriod + 2) return null;
+    const closes = bars.map(b => b.close);
+    const idx = closes.length - 1;
+    const prev = idx - 1;
+    const atr = calculateATR(bars, 14)[idx];
+    if (!atr) return null;
+
+    if (rsiRule) {
+      const rsi = calculateRSI(closes, 14)[idx];
+      if (rsi == null) return null;
+      if (rsiRule.comparator === '>' && !(rsi > rsiRule.threshold)) return null;
+      if (rsiRule.comparator === '<' && !(rsi < rsiRule.threshold)) return null;
+    }
+
+    if (rules.ruleType === 'SUPERTREND') {
+      const st = calculateSupertrend(bars, 10, 3.0);
+      if (!st[idx] || !st[prev]) return null;
+      if (st[prev].direction !== 'bull' && st[idx].direction === 'bull') {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      }
+      if (st[prev].direction !== 'bear' && st[idx].direction === 'bear') {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      }
+      return null;
+    }
+
+    if (rules.ruleType === 'MACD') {
+      const macd = calculateMACD(closes, 12, 26, 9);
+      if (!macd[idx] || !macd[prev]) return null;
+      if (macd[prev].histogram <= 0 && macd[idx].histogram > 0) {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      }
+      if (macd[prev].histogram >= 0 && macd[idx].histogram < 0) {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      }
+      return null;
+    }
+
+    if (rules.ruleType === 'BOLLINGER') {
+      const bb = calculateBollingerBands(closes, 20, 2)[idx];
+      if (!bb) return null;
+      if (closes[idx] <= bb.lower) return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      if (closes[idx] >= bb.upper) return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      return null;
+    }
+
+    const maFn = rules.maType === 'SMA' ? calculateSMA : calculateEMA;
+    const fast = maFn(closes, fastPeriod);
+    const slow = maFn(closes, slowPeriod);
+    if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev]) return null;
+    if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+      return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+    }
+    if (rules.maDirectionBias !== 'LONG_ONLY' && fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+      return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+    }
+    return null;
+  });
+
+  const testedPeriod = candles.length >= 2
+    ? `${new Date(candles[0].timestamp).toISOString().slice(0, 10)} to ${new Date(candles[candles.length - 1].timestamp).toISOString().slice(0, 10)} (${candles.length} bars)`
+    : `${candles.length} bars`;
+
+  res.json({
+    data: {
+      ...result,
+      testedPeriod,
+      rules
+    }
+  });
 }));
 
 apiRouter.post('/research/compare-strategies', requireOperatorAuth, asyncHandler(async (req, res) => {
@@ -6640,6 +6807,134 @@ export class AiService {
       timestamp: Date.now()
     };
   }
+
+  /**
+   * Parses natural-language strategy text into deterministic structured rules without guessing ambiguous logic.
+   */
+  parseStrategyDescription(description = '', defaults = {}) {
+    const raw = String(description || '').trim();
+    if (raw.length < 10) {
+      return {
+        ambiguous: true,
+        clarificationsNeeded: ['Please describe clear entry and exit conditions (e.g., "Buy when 20 EMA crosses above 50 EMA and RSI > 55. Exit on reverse cross.").'],
+        parsed: null
+      };
+    }
+
+    const lower = raw.toLowerCase();
+    const clarificationsNeeded = [];
+    const indicators = [];
+    const entryRules = [];
+    const exitRules = [];
+
+    // 1. Detect Moving Average cross (e.g. "20 EMA crosses above 50 EMA" or "EMA 12/26")
+    const crossMatch = raw.match(/(\d+)\s*(?:period\s*)?(ema|sma)[^.\n]*?(cross(?:es|ed)?\s*(?:above|over|under|below)|>|above|<|below)\s*(?:the\s*)?(\d+)\s*(?:period\s*)?(ema|sma)/i)
+      || raw.match(/(ema|sma)\s*\(?\s*(\d+)\s*(?:,|\/|\s+and\s+)\s*(\d+)\s*\)?/i);
+
+    let fastPeriod = 20;
+    let slowPeriod = 50;
+    let maType = 'EMA';
+    let hasMaRule = false;
+    let maDirectionBias = 'BOTH';
+
+    if (crossMatch) {
+      hasMaRule = true;
+      if (/^(ema|sma)$/i.test(crossMatch[1])) {
+        maType = crossMatch[1].toUpperCase();
+        fastPeriod = Number(crossMatch[2]);
+        slowPeriod = Number(crossMatch[3]);
+      } else {
+        fastPeriod = Number(crossMatch[1]);
+        maType = crossMatch[2].toUpperCase();
+        slowPeriod = Number(crossMatch[4]);
+      }
+      if (fastPeriod > slowPeriod) {
+        [fastPeriod, slowPeriod] = [slowPeriod, fastPeriod];
+      }
+      if (fastPeriod === slowPeriod) {
+        clarificationsNeeded.push(`Fast and slow ${maType} periods cannot be equal (${fastPeriod}).`);
+      }
+      const onlyBuy = /\bbuy\b/i.test(lower) && !/\bsell\b|\bshort\b/i.test(lower);
+      maDirectionBias = onlyBuy ? 'LONG_ONLY' : 'BOTH';
+      indicators.push(`${maType}(${fastPeriod})`, `${maType}(${slowPeriod})`);
+      entryRules.push(`${maType}(${fastPeriod}) crosses above ${maType}(${slowPeriod})`);
+    } else if (/\bsupertrend\b/i.test(lower)) {
+      indicators.push('SUPERTREND(10,3)');
+      entryRules.push('Supertrend directional flip confirmed on close');
+    } else if (/\bmacd\b/i.test(lower)) {
+      indicators.push('MACD(12,26,9)');
+      entryRules.push('MACD histogram shifts positive/negative');
+    } else if (/\bbollinger\b|\bbb\b/i.test(lower)) {
+      indicators.push('BOLLINGER(20,2)');
+      entryRules.push('Price rejects upper/lower Bollinger band extreme');
+    }
+
+    // 2. Detect RSI filter
+    let rsiRule = null;
+    const rsiMatch = raw.match(/rsi(?:\s*\(\s*\d+\s*\))?\s*(?:is\s*)?(?:above|greater than|>|>=)\s*(\d+)/i);
+    const rsiBelowMatch = raw.match(/rsi(?:\s*\(\s*\d+\s*\))?\s*(?:is\s*)?(?:below|less than|<|<=)\s*(\d+)/i);
+    if (rsiMatch) {
+      const thresh = Math.min(90, Math.max(10, Number(rsiMatch[1])));
+      rsiRule = { comparator: '>', threshold: thresh };
+      indicators.push('RSI(14)');
+      entryRules.push(`RSI(14) > ${thresh}`);
+    } else if (rsiBelowMatch) {
+      const thresh = Math.min(90, Math.max(10, Number(rsiBelowMatch[1])));
+      rsiRule = { comparator: '<', threshold: thresh };
+      indicators.push('RSI(14)');
+      entryRules.push(`RSI(14) < ${thresh}`);
+    } else if (/\brsi\b/i.test(lower)) {
+      clarificationsNeeded.push('You mentioned RSI without a numeric level (e.g., "RSI above 55" or "RSI below 35").');
+    }
+
+    // 3. Detect Exit rules (reverse crossover / ATR stops / RR targets / % SL)
+    const reverseCross = /(opposite|reverse)\s*cross/i.test(lower);
+    const slAtrMatch = raw.match(/(\d+(?:\.\d+)?)\s*x?\s*atr\s*(?:stop|sl)/i);
+    const tpAtrMatch = raw.match(/(\d+(?:\.\d+)?)\s*x?\s*atr\s*(?:target|tp|take\s*profit)/i);
+    const stopAtrMult = slAtrMatch ? Math.min(5, Math.max(0.5, Number(slAtrMatch[1]))) : 1.5;
+    const tpAtrMult = tpAtrMatch ? Math.min(10, Math.max(1.0, Number(tpAtrMatch[1]))) : 3.0;
+
+    if (reverseCross) {
+      exitRules.push('Exit when opposite crossover occurs');
+    }
+    exitRules.push(`Protective Stop Loss: ${stopAtrMult}x ATR(14)`);
+    exitRules.push(`Take Profit Target: ${tpAtrMult}x ATR(14)`);
+
+    // 4. Optional Instrument & Timeframe detection
+    const tfMatch = raw.match(/\b(1m|3m|5m|15m|30m|1h|4h|1d|1w)\b/i);
+    const timeframe = tfMatch ? (tfMatch[1].endsWith('m') ? tfMatch[1].toLowerCase() : tfMatch[1].toUpperCase()) : (defaults.timeframe || '5m');
+    const upperTokens = raw.toUpperCase().match(/\b[A-Z0-9]{3,10}\b/g) || [];
+    const matchedSymbol = upperTokens.find(t => SYMBOL_SPECS[t] || t === 'BTCUSD' || t === 'ETHUSD') || defaults.symbol || 'BTCUSDT';
+
+    if (entryRules.length === 0) {
+      clarificationsNeeded.push('Could not extract an explicit indicator or breakout entry rule (supported: EMA/SMA crossovers, RSI thresholds, MACD, Supertrend, Bollinger).');
+    }
+    if (/(certain profit|magic|best possible|auto profit|never lose)/i.test(lower)) {
+      clarificationsNeeded.push('Describe objective market rules rather than subjective profit goals.');
+    }
+
+    const ambiguous = clarificationsNeeded.length > 0;
+    return {
+      ambiguous,
+      clarificationsNeeded,
+      parsed: ambiguous ? null : {
+        ruleType: hasMaRule ? 'MA_CROSS' : (indicators[0]?.split('(')[0] || 'MA_CROSS'),
+        maType,
+        fastPeriod,
+        slowPeriod,
+        maDirectionBias,
+        rsiRule,
+        reverseCross,
+        stopAtrMult,
+        tpAtrMult,
+        symbol: matchedSymbol,
+        timeframe,
+        indicators: Array.from(new Set(indicators)),
+        entryRules,
+        exitRules
+      }
+    };
+  }
 }
 ```
 
@@ -7442,7 +7737,7 @@ export class AuthService {
       'preferredMarket', 'experienceLevel', 'tradingStyle', 'chartLayout',
       'executionPreference', 'riskProfile', 'signalPreference', 'accentColor',
       'density', 'bullColor', 'bearColor', 'showGrid', 'showVolume',
-      'sidebarCollapsed', 'favoriteSymbols',
+      'sidebarCollapsed', 'favoriteSymbols', 'homeInstruments',
       'currency', 'timezone', 'language', 'numberFormat'
     ];
     const cleanPatch = {};
@@ -12149,11 +12444,38 @@ export class ScannerService {
  * Manages configurable algorithmic strategy templates, activation states, parameters, and risk bounds.
  */
 
+import { BacktestEngine, calculateEMA, calculateRSI, calculateATR, calculateBollingerBands, calculateSupertrend } from '@trading-platform/engine';
+
 const DEFAULT_STRATEGIES = [
+  {
+    id: 'strat-shubham-personal',
+    name: "SHUBHAM'S STRATEGY",
+    category: 'CUSTOM',
+    styleTag: 'Personal',
+    pricingTier: 'FREE',
+    reserved: true,
+    available: false,
+    version: 'RESERVED',
+    enabled: false,
+    assets: ['XAUUSD', 'BTCUSDT'],
+    timeframes: ['5m', '15m'],
+    minConfluence: 70,
+    minRRR: 2.0,
+    stopRule: 'TBD',
+    entryRules: ['Pending explicit rule specification'],
+    exitRules: ['Pending explicit rule specification'],
+    limitations: 'Reserved personal slot. Remains unavailable until Shubham provides exact entry, exit, and risk rules.',
+    description: "Reserved slot for Shubham's personal strategy. No rules, indicators, or performance figures are assumed until configured.",
+    createdAt: 1700000000000
+  },
   {
     id: 'strat-smc-mtf',
     name: 'SMC Institutional Liquidity & MTF',
     category: 'SMC_ICT',
+    styleTag: 'Intraday',
+    pricingTier: 'FREE',
+    reserved: false,
+    available: true,
     version: '2.1.0',
     enabled: true,
     assets: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAUUSD', 'EURUSD'],
@@ -12161,13 +12483,20 @@ const DEFAULT_STRATEGIES = [
     minConfluence: 70,
     minRRR: 2.0,
     stopRule: 'ATR_1.5X',
-    description: 'Requires HTF directional alignment, fresh Order Block or FVG CE, and BOS/Liquidity Sweep confirmation.',
+    entryRules: ['Higher-timeframe trend alignment', 'Break of Structure or Liquidity Sweep', 'EMA momentum agreement'],
+    exitRules: ['Structural 1.5x ATR stop', '2.0R target projection'],
+    limitations: 'Reduced edge in tight sideways ranges before major news events.',
+    description: 'Combines higher-timeframe trend alignment with liquidity sweeps and structure breakouts.',
     createdAt: 1700000000000
   },
   {
     id: 'strat-orb-daytrader',
     name: '5m Opening Range Breakout + VWAP',
     category: 'BREAKOUT',
+    styleTag: 'Scalping',
+    pricingTier: 'FREE',
+    reserved: false,
+    available: true,
     version: '1.4.0',
     enabled: true,
     assets: ['TSLA', 'NVDA', 'AAPL', 'SPY', 'QQQ', 'BTCUSDT'],
@@ -12175,13 +12504,20 @@ const DEFAULT_STRATEGIES = [
     minConfluence: 68,
     minRRR: 1.5,
     stopRule: 'OR_MIDPOINT',
-    description: 'Tracks 09:30–09:35 NY / 00:00–00:15 UTC Opening Range breakout on >1.5x RVOL with VWAP alignment.',
+    entryRules: ['Breakout above/below session opening range', 'Volume confirmation (>1.3x)', 'VWAP directional agreement'],
+    exitRules: ['Opening range midpoint stop', '1.5R to 2.0R measured target'],
+    limitations: 'Requires liquid market open participation; false breaks occur on low volume.',
+    description: 'Captures session opening breakouts aligned with Volume-Weighted Average Price.',
     createdAt: 1700000000000
   },
   {
     id: 'strat-supertrend-adx',
     name: 'Supertrend + ADX Trend Follower',
     category: 'TREND_FOLLOWING',
+    styleTag: 'Swing',
+    pricingTier: 'FREE',
+    reserved: false,
+    available: true,
     version: '1.2.0',
     enabled: true,
     assets: ['BTCUSDT', 'SOLUSDT', 'XAUUSD', 'NVDA'],
@@ -12189,13 +12525,20 @@ const DEFAULT_STRATEGIES = [
     minConfluence: 65,
     minRRR: 2.0,
     stopRule: 'SUPERTREND_BAND',
-    description: 'Follows EMA(20)/EMA(50) + Supertrend(10,3) slope when ADX(14) > 22 indicates directional expansion.',
+    entryRules: ['EMA(20) > EMA(50) trend slope', 'Supertrend(10,3) alignment', 'ADX trend strength confirmation'],
+    exitRules: ['Supertrend trailing stop', '2.0R risk-reward exit'],
+    limitations: 'Lags fast V-reversals during sudden macro spikes.',
+    description: 'Rides established multi-hour directional trends with trailing ATR volatility stops.',
     createdAt: 1700000000000
   },
   {
     id: 'strat-vwap-reversion',
     name: 'VWAP + Bollinger Extremes Mean Reversion',
     category: 'MEAN_REVERSION',
+    styleTag: 'Scalping',
+    pricingTier: 'FREE',
+    reserved: false,
+    available: true,
     version: '1.0.0',
     enabled: false,
     assets: ['EURUSD', 'GBPUSD', 'AUDUSD', 'SPY'],
@@ -12203,7 +12546,10 @@ const DEFAULT_STRATEGIES = [
     minConfluence: 72,
     minRRR: 1.8,
     stopRule: 'ATR_1.2X',
-    description: 'Fades 2.0 SD Bollinger stretch back to Session VWAP when RSI/MFI show exhaustion without breaking HTF structure.',
+    entryRules: ['2.0 SD Bollinger outer band tag', 'RSI exhaustion', 'Price reverts toward VWAP'],
+    exitRules: ['1.2x ATR protective stop', 'Mean return target at VWAP/EMA20'],
+    limitations: 'Underperforms during strong news breakouts where trends extend beyond bands.',
+    description: 'Fades overstretched band excursions back toward intraday fair value.',
     createdAt: 1700000000000
   }
 ];
@@ -12219,8 +12565,125 @@ export class StrategyService {
   getStrategies() {
     if (!Array.isArray(this.db.strategies) || this.db.strategies.length === 0) {
       this.db.strategies = DEFAULT_STRATEGIES.map(s => ({ ...s }));
+    } else if (!this.db.strategies.some(s => s.id === 'strat-shubham-personal')) {
+      this.db.strategies.unshift({ ...DEFAULT_STRATEGIES[0] });
     }
     return this.db.strategies;
+  }
+
+  getMarketplaceCatalog() {
+    const list = this.getStrategies();
+    return list.map((strat) => {
+      if (strat.reserved) {
+        return {
+          ...strat,
+          pricingTier: 'FREE',
+          performance: {
+            sampleStatus: 'RESERVED_AWAITING_RULES',
+            winRate: null,
+            profitFactor: null,
+            maxDrawdownPct: null,
+            totalTrades: 0,
+            testingPeriod: 'Not configured',
+            expectancy: null
+          }
+        };
+      }
+
+      const primarySym = Array.isArray(strat.assets) && strat.assets[0] ? strat.assets[0] : 'BTCUSDT';
+      const primaryTf = Array.isArray(strat.timeframes) && strat.timeframes[0] ? strat.timeframes[0] : '5m';
+      const candles = this.db?.getCandles?.(primarySym, primaryTf, 500) || [];
+
+      if (candles.length < 40) {
+        return {
+          ...strat,
+          pricingTier: strat.pricingTier || 'FREE',
+          performance: {
+            sampleStatus: 'INSUFFICIENT_HISTORY',
+            symbolTested: primarySym,
+            timeframeTested: primaryTf,
+            winRate: null,
+            profitFactor: null,
+            maxDrawdownPct: null,
+            totalTrades: 0,
+            testingPeriod: `${candles.length} bars (<40 needed)`,
+            expectancy: null
+          }
+        };
+      }
+
+      const quoteRate = primarySym.endsWith('JPY') ? (1 / Math.max(1, candles[candles.length - 1].close || 150)) : 1.0;
+      const bt = new BacktestEngine({ symbol: primarySym, timeframe: primaryTf, candles, initialCapital: 25000, quoteToUsdRate: quoteRate });
+      const res = bt.run((view) => {
+        const bars = view.getBars();
+        if (bars.length < 28) return null;
+        const closes = bars.map(b => b.close);
+        const idx = closes.length - 1;
+        const prev = idx - 1;
+        const atr = calculateATR(bars, 14)[idx];
+        if (!atr) return null;
+
+        if (strat.category === 'MEAN_REVERSION') {
+          const bb = calculateBollingerBands(closes, 20, 2)[idx];
+          const rsi = calculateRSI(closes, 14)[idx];
+          if (!bb || !rsi) return null;
+          if (closes[idx] <= bb.lower && rsi < 42) {
+            return { signal: 'BUY', stopLoss: closes[idx] - 1.2 * atr, takeProfit: closes[idx] + 2.2 * atr, lots: 0.1 };
+          }
+          if (closes[idx] >= bb.upper && rsi > 58) {
+            return { signal: 'SELL', stopLoss: closes[idx] + 1.2 * atr, takeProfit: closes[idx] - 2.2 * atr, lots: 0.1 };
+          }
+          return null;
+        }
+
+        if (strat.category === 'TREND_FOLLOWING') {
+          const st = calculateSupertrend(bars, 10, 3.0);
+          const cur = st[idx];
+          const prv = st[prev];
+          if (!cur || !prv) return null;
+          if (prv.direction !== 'bull' && cur.direction === 'bull') {
+            return { signal: 'BUY', stopLoss: closes[idx] - 1.5 * atr, takeProfit: closes[idx] + 3.0 * atr, lots: 0.1 };
+          }
+          if (prv.direction !== 'bear' && cur.direction === 'bear') {
+            return { signal: 'SELL', stopLoss: closes[idx] + 1.5 * atr, takeProfit: closes[idx] - 3.0 * atr, lots: 0.1 };
+          }
+          return null;
+        }
+
+        const fast = calculateEMA(closes, 12);
+        const slow = calculateEMA(closes, 26);
+        if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev]) return null;
+        if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+          return { signal: 'BUY', stopLoss: closes[idx] - 1.5 * atr, takeProfit: closes[idx] + (1.5 * (strat.minRRR || 2.0)) * atr, lots: 0.1 };
+        }
+        if (fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+          return { signal: 'SELL', stopLoss: closes[idx] + 1.5 * atr, takeProfit: closes[idx] - (1.5 * (strat.minRRR || 2.0)) * atr, lots: 0.1 };
+        }
+        return null;
+      });
+
+      const firstDate = new Date(candles[0].timestamp).toISOString().slice(0, 10);
+      const lastDate = new Date(candles[candles.length - 1].timestamp).toISOString().slice(0, 10);
+      const tradesCount = res.trades.length;
+      const smallSampleNote = tradesCount < 5 ? 'Low sample size' : null;
+      return {
+        ...strat,
+        pricingTier: strat.pricingTier || 'FREE',
+        performance: {
+          sampleStatus: tradesCount > 0 ? 'VERIFIED' : 'NO_TRIGGERS_IN_WINDOW',
+          symbolTested: primarySym,
+          timeframeTested: primaryTf,
+          barsEvaluated: candles.length,
+          winRate: tradesCount > 0 ? res.metrics.winRate : null,
+          profitFactor: tradesCount > 0 ? res.metrics.profitFactor : null,
+          maxDrawdownPct: res.metrics.maxDrawdownPct,
+          expectancy: res.metrics.expectancy,
+          totalTrades: tradesCount,
+          testingPeriod: `${firstDate} to ${lastDate} (${candles.length} bars)`,
+          sampleWarning: smallSampleNote
+        }
+      };
+    });
   }
 
   validateStrategy(input = {}) {
@@ -12294,6 +12757,9 @@ export class StrategyService {
     const list = this.getStrategies();
     const target = list.find(s => s.id === id);
     if (!target) throw new Error('Strategy not found');
+    if (target.reserved && updates.enabled === true) {
+      throw new Error("SHUBHAM'S STRATEGY is reserved and remains unavailable until explicit rules are implemented.");
+    }
     if (typeof updates.name === 'string' && updates.name.trim()) target.name = updates.name.trim();
     if (typeof updates.category === 'string' && updates.category.trim()) target.category = updates.category.trim().toUpperCase();
     if (typeof updates.enabled === 'boolean') target.enabled = updates.enabled;
@@ -15296,6 +15762,8 @@ const UnauthorizedView = lazy(() => import('./components/Auth/AuthViews.jsx').th
 const OnboardingWizard = lazy(() => import('./components/Onboarding/OnboardingWizard.jsx').then(m => ({ default: m.OnboardingWizard })));
 
 const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const ChartsPage = lazy(() => import('./components/Chart/ChartsPage.jsx').then(m => ({ default: m.ChartsPage })));
+const StrategyMarketplaceView = lazy(() => import('./components/Strategies/StrategyMarketplaceView.jsx').then(m => ({ default: m.StrategyMarketplaceView })));
 const TradingWorkspace = lazy(() => import('./components/Workspace/TradingWorkspace.jsx').then(m => ({ default: m.TradingWorkspace })));
 const ScannerView = lazy(() => import('./components/Scanner/ScannerView.jsx').then(m => ({ default: m.ScannerView })));
 const ResearchView = lazy(() => import('./components/Research/ResearchView.jsx').then(m => ({ default: m.ResearchView })));
@@ -15939,7 +16407,7 @@ export function App() {
         />
 
         <main className="sid-main-stage">
-          {currentRoute.view !== 'TERMINAL' && (
+          {currentRoute.view !== 'TERMINAL' && currentRoute.view !== 'CHARTS' && (
             <PageHeader
               title={currentRoute.title}
               section={currentRoute.section}
@@ -15965,11 +16433,42 @@ export function App() {
                   wsStatus={wsStatus}
                   dataHealth={dataHealth}
                   userPrefs={userPrefs}
-                  onSelectInstrument={(sym) => {
+                  user={authState.user}
+                  onUpdatePrefs={updateUserPrefs}
+                  onSelectInstrument={(sym, openChart = false) => {
                     setSelectedSymbol(sym);
-                    navigate('/workspace');
+                    if (openChart) navigate('/charts');
                   }}
                   onNavigate={navigate}
+                />
+              )}
+
+              {currentRoute.view === 'CHARTS' && (
+                <ChartsPage
+                  selectedSymbol={selectedSymbol}
+                  setSelectedSymbol={setSelectedSymbol}
+                  selectedTimeframe={selectedTimeframe}
+                  setSelectedTimeframe={setSelectedTimeframe}
+                  watchlist={watchlist}
+                  candles={candles}
+                  analysis={analysis}
+                  dataMode={dataMode}
+                  dataHealth={dataHealth}
+                  userPrefs={userPrefs}
+                  overlays={overlays}
+                  toggleOverlay={toggleOverlay}
+                  paperPortfolio={paperPortfolio}
+                  tradeMarkers={tradeMarkers}
+                />
+              )}
+
+              {currentRoute.view === 'STRATEGIES' && (
+                <StrategyMarketplaceView
+                  onNavigate={navigate}
+                  onSelectStrategy={(st) => {
+                    if (st?.assets?.[0]) setSelectedSymbol(st.assets[0]);
+                  }}
+                  onNotice={pushToast}
                 />
               )}
 
@@ -16091,25 +16590,36 @@ export function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile 5-Tab Bottom Navigation: Home, Charts, Strategies, News, More */}
       <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
         {[
           { path: '/dashboard', label: 'Home', icon: '◈' },
-          { path: '/workspace', label: 'Workspace', icon: '▦' },
-          { path: '/ai', label: 'AI Intel', icon: '✦' },
-          { path: '/paper', label: 'Risk/Desk', icon: '⚖' },
-          { path: '/help', label: 'Guide', icon: '?' }
+          { path: '/charts', label: 'Charts', icon: '∿' },
+          { path: '/strategies', label: 'Strategies', icon: '★' },
+          { path: '/news', label: 'News', icon: '▤' }
         ].map((b) => (
           <button
             key={b.path}
             type="button"
-            onClick={() => navigate(b.path)}
+            onClick={() => {
+              setMobileNavOpen(false);
+              navigate(b.path);
+            }}
             className={`mobile-bottom-btn ${pathname === b.path ? 'active' : ''}`}
           >
             <span style={{ fontSize: '14px' }}>{b.icon}</span>
             <span>{b.label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen((v) => !v)}
+          className={`mobile-bottom-btn ${mobileNavOpen ? 'active' : ''}`}
+          aria-expanded={mobileNavOpen}
+        >
+          <span style={{ fontSize: '14px' }}>☰</span>
+          <span>More</span>
+        </button>
       </nav>
 
       {/* Global Ctrl+K Command Centre Modal */}
@@ -16862,6 +17372,7 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
   const [mode, setMode] = useState('ACCOUNT'); // ACCOUNT | OPERATOR
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [opToken, setOpToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -16877,12 +17388,9 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
         onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
       } else {
         if (!email.trim() || !password) throw new Error('Enter both email and password.');
-        const user = await onLoginUser({ email, password });
-        if (user && !user.onboardingComplete) {
-          onNavigate('/onboarding', { replace: true });
-        } else {
-          onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
-        }
+        await onLoginUser({ email, password });
+        // Always redirect cleanly to Home after login without trapping in setup screens
+        onNavigate(intendedPath && intendedPath !== '/login' ? intendedPath : '/dashboard', { replace: true });
       }
     } catch (err) {
       setError(err.message || 'Sign in failed');
@@ -16916,7 +17424,12 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
               </div>
               <div>
                 <label htmlFor="auth-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD</label>
-                <input id="auth-pass" type="password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+                <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+                  <input id="auth-pass" type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 56px 9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+                  <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', color: 'var(--accent-silver)', fontSize: '11px', cursor: 'pointer', fontWeight: 600 }}>
+                    {showPassword ? 'Hide' : 'Show'}
+                  </button>
+                </div>
               </div>
             </>
           ) : (
@@ -16948,6 +17461,7 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
@@ -16993,11 +17507,16 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
           </div>
           <div>
             <label htmlFor="reg-pass" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PASSWORD (MIN 8 CHARS)</label>
-            <input id="reg-pass" type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+              <input id="reg-pass" type={showPass ? 'text' : 'password'} required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 56px 9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+              <button type="button" onClick={() => setShowPass(v => !v)} aria-label={showPass ? 'Hide password' : 'Show password'} style={{ position: 'absolute', right: '8px', background: 'none', border: 'none', color: 'var(--accent-silver)', fontSize: '11px', cursor: 'pointer', fontWeight: 600 }}>
+                {showPass ? 'Hide' : 'Show'}
+              </button>
+            </div>
           </div>
           <div>
             <label htmlFor="reg-confirm" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>CONFIRM PASSWORD</label>
-            <input id="reg-confirm" type="password" required autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
+            <input id="reg-confirm" type={showPass ? 'text' : 'password'} required autoComplete="new-password" value={confirmPass} onChange={(e) => setConfirmPass(e.target.value)} placeholder="••••••••" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
           </div>
 
           {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
@@ -17209,20 +17728,23 @@ function loadPersistedDrawings() {
   return {};
 }
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [] }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
   const showGrid = chartPrefs.showGrid !== false;
+  const containerRef = useRef(null);
   const baseCanvasRef = useRef(null);
   const overlayCanvasRef = useRef(null);
   const [viewState, setViewState] = useState({ count: 90, offset: 0 });
   const [hoverState, setHoverState] = useState({ idx: null, pos: null });
   const [sizeRev, setSizeRev] = useState(0);
   const [chartType, setChartType] = useState('CANDLES'); // CANDLES | HEIKIN_ASHI | BAR | LINE | AREA
-  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | TRENDLINE | FIB | RECT
+  const [drawTool, setDrawTool] = useState('NONE'); // NONE | HLINE | VLINE | TRENDLINE | FIB | FIB_EXT | RECT | TEXT
+  const [textDraft, setTextDraft] = useState('Key Level');
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [pendingAnchor, setPendingAnchor] = useState(null);
-  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings); // { [symbol]: [{ type, p1, t1, p2, t2 }, ...] }
+  const [drawnLines, setDrawnLines] = useState(loadPersistedDrawings);
 
   const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 90 });
   const rafRef = useRef(null);
@@ -17437,6 +17959,52 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.fillStyle = '#38bdf8';
         ctx.font = 'bold 9px JetBrains Mono, monospace';
         ctx.fillText(`H ${obj.p1.toFixed(precision)}`, 6, ly);
+      } else if (obj.type === 'VLINE' && Number.isFinite(obj.t1)) {
+        const xv = timeToX(obj.t1);
+        if (xv >= 0 && xv <= chartWidth) {
+          ctx.strokeStyle = 'rgba(185, 195, 204, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([4, 4]);
+          ctx.beginPath();
+          ctx.moveTo(xv, 0);
+          ctx.lineTo(xv, chartHeight);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      } else if (obj.type === 'TEXT' && Number.isFinite(obj.p1) && obj.label) {
+        const xt = Math.max(8, Math.min(chartWidth - 80, timeToX(obj.t1)));
+        const yt = Math.max(14, Math.min(chartHeight - 8, priceToY(obj.p1)));
+        ctx.font = 'bold 10px Inter, sans-serif';
+        const tw = Math.min(180, ctx.measureText(obj.label).width + 10);
+        ctx.fillStyle = 'rgba(29, 35, 42, 0.9)';
+        ctx.fillRect(xt - 4, yt - 12, tw, 16);
+        ctx.strokeStyle = '#d6b46a';
+        ctx.strokeRect(xt - 4, yt - 12, tw, 16);
+        ctx.fillStyle = '#f3f5f7';
+        ctx.fillText(String(obj.label).slice(0, 28), xt + 1, yt - 1);
+      } else if (obj.type === 'FIB_EXT' && Number.isFinite(obj.p2)) {
+        const span = Math.abs(obj.p2 - obj.p1);
+        const dir = obj.p2 >= obj.p1 ? 1 : -1;
+        if (span > 0) {
+          const extRatios = [1.0, 1.272, 1.618, 2.0];
+          const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
+          const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 90));
+          ctx.font = '9px JetBrains Mono, monospace';
+          for (const ratio of extRatios) {
+            const lvlPrice = obj.p1 + dir * span * ratio;
+            const y = priceToY(lvlPrice);
+            if (y < 0 || y > chartHeight) continue;
+            ctx.strokeStyle = ratio === 1.618 ? '#20C9A6' : 'rgba(214, 180, 106, 0.65)';
+            ctx.setLineDash([4, 3]);
+            ctx.beginPath();
+            ctx.moveTo(xLeft, y);
+            ctx.lineTo(xRight, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = '#20C9A6';
+            ctx.fillText(`Ext ${ratio} (${lvlPrice.toFixed(precision)})`, xLeft + 4, Math.max(10, y - 2));
+          }
+        }
       } else if (obj.type === 'TRENDLINE' && Number.isFinite(obj.p2)) {
         const x1 = timeToX(obj.t1);
         const y1 = priceToY(obj.p1);
@@ -17734,6 +18302,26 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
       });
     } else {
+      // Render smooth connecting close-line behind thin/zero-range bars so flat quotes never appear as detached dots
+      let hasFlatBars = false;
+      for (let i = 0; i < visibleCandles.length; i++) {
+        if (visibleCandles[i].high === visibleCandles[i].low) {
+          hasFlatBars = true;
+          break;
+        }
+      }
+      if (hasFlatBars && visibleCandles.length > 1) {
+        ctx.strokeStyle = 'rgba(32, 201, 166, 0.35)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        visibleCandles.forEach((c, i) => {
+          const x = i * stepX + stepX / 2;
+          const y = priceToY(c.close);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      }
       visibleCandles.forEach((c, i) => {
         const x = i * stepX + stepX / 2;
         const isUp = c.close >= c.open;
@@ -17741,16 +18329,20 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.3;
+        const yH = priceToY(c.high);
+        const yL = priceToY(c.low);
         ctx.beginPath();
-        ctx.moveTo(x, priceToY(c.high));
-        ctx.lineTo(x, priceToY(c.low));
+        ctx.moveTo(x, yH);
+        ctx.lineTo(x, yL);
         ctx.stroke();
 
         const yOpen = priceToY(c.open);
         const yClose = priceToY(c.close);
-        const top = Math.min(yOpen, yClose);
+        const rawH = Math.abs(yClose - yOpen);
+        const bodyH = Math.max(2, rawH);
+        const top = rawH < 2 ? Math.min(yOpen, yClose) - 1 : Math.min(yOpen, yClose);
         ctx.fillStyle = color;
-        ctx.fillRect(x - candleWidth / 2, top, candleWidth, Math.max(1.5, Math.abs(yClose - yOpen)));
+        ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
       });
     }
 
@@ -18015,7 +18607,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     : visibleCandles[visibleCandles.length - 1];
 
   return (
-    <div style={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+    <div
+      ref={containerRef}
+      style={isFullscreen
+        ? { position: 'fixed', inset: 0, zIndex: 8500, background: '#070a10', display: 'flex', flexDirection: 'column' }
+        : { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }
+      }
+    >
       {/* Top OHLCV Bar */}
       <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
@@ -18057,10 +18655,40 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           >
             <option value="NONE">✎ Draw Tool</option>
             <option value="HLINE">+ H-Line</option>
+            <option value="VLINE">+ V-Line</option>
             <option value="TRENDLINE">+ Trendline (2 clicks)</option>
-            <option value="FIB">+ Fibonacci (2 clicks)</option>
-            <option value="RECT">+ Zone Box (2 clicks)</option>
+            <option value="FIB">+ Fib Retrace (2 clicks)</option>
+            <option value="FIB_EXT">+ Fib Extension (2 clicks)</option>
+            <option value="RECT">+ Price Zone (2 clicks)</option>
+            <option value="TEXT">+ Text Note</option>
           </select>
+          {drawTool === 'TEXT' && (
+            <input
+              aria-label="Chart annotation text"
+              value={textDraft}
+              onChange={(e) => setTextDraft(e.target.value)}
+              placeholder="Annotation..."
+              style={{ padding: '2px 6px', width: '92px', fontSize: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '4px' }}
+            />
+          )}
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '2px 6px', fontSize: '10px', borderColor: isFullscreen ? 'var(--accent-cyan)' : undefined }}
+            onClick={() => {
+              const next = !isFullscreen;
+              setIsFullscreen(next);
+              if (next && containerRef.current?.requestFullscreen) {
+                containerRef.current.requestFullscreen().catch(() => {});
+              } else if (!next && document.fullscreenElement && document.exitFullscreen) {
+                document.exitFullscreen().catch(() => {});
+              }
+              setTimeout(() => setSizeRev((v) => v + 1), 80);
+            }}
+            title="Expand chart to full screen"
+          >
+            {isFullscreen ? '✕ Exit Full' : '⛶ Full Screen'}
+          </button>
           {pendingAnchor && (
             <span style={{ fontSize: '9px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point...</span>
           )}
@@ -18136,8 +18764,14 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
                 const priceAtClick = geometry.paddedMax - (y / chartH) * geometry.paddedRange;
                 const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor((x / chartW) * visibleCandles.length)));
                 const tsAtClick = visibleCandles[barIdx]?.timestamp || Date.now();
-                if (drawTool === 'HLINE') {
-                  setDrawnLines(prev => ({ ...prev, [symbol]: [...(prev[symbol] || []), { type: 'HLINE', p1: priceAtClick, t1: tsAtClick }] }));
+                if (drawTool === 'HLINE' || drawTool === 'VLINE' || drawTool === 'TEXT') {
+                  setDrawnLines(prev => ({
+                    ...prev,
+                    [symbol]: [
+                      ...(prev[symbol] || []),
+                      { type: drawTool, p1: priceAtClick, t1: tsAtClick, ...(drawTool === 'TEXT' ? { label: textDraft.trim() || 'Note' } : {}) }
+                    ]
+                  }));
                   setDrawTool('NONE');
                   setPendingAnchor(null);
                   return;
@@ -18171,6 +18805,126 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           onTouchEnd={handleTouchEnd}
           onDoubleClick={() => setViewState({ count: 90, offset: 0 })}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
+        />
+      </div>
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/Chart/ChartsPage.jsx`
+```jsx
+import React, { useState } from 'react';
+import { Chart } from './Chart.jsx';
+
+const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
+
+export function ChartsPage({
+  selectedSymbol,
+  setSelectedSymbol,
+  selectedTimeframe,
+  setSelectedTimeframe,
+  watchlist = [],
+  candles = [],
+  analysis,
+  dataMode,
+  dataHealth,
+  userPrefs = {},
+  overlays = {},
+  toggleOverlay,
+  paperPortfolio,
+  tradeMarkers
+}) {
+  const [toolsExpanded, setToolsExpanded] = useState(false);
+
+  const popular = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
+  const symbolOptions = Array.from(new Set([selectedSymbol, ...popular, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-primary)' }}>
+      {/* Clean Dedicated Chart Controls Strip */}
+      <div style={{ padding: '8px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <select
+            aria-label="Chart instrument"
+            value={selectedSymbol}
+            onChange={(e) => setSelectedSymbol(e.target.value)}
+            style={{ padding: '5px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px' }}
+          >
+            {symbolOptions.map((sym) => (
+              <option key={sym} value={sym}>{sym}</option>
+            ))}
+          </select>
+
+          <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setSelectedTimeframe(tf)}
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: '4px',
+                  border: '1px solid var(--border-color)',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                  color: selectedTimeframe === tf ? '#101316' : 'var(--text-muted)'
+                }}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={() => setToolsExpanded((v) => !v)}
+            className="btn"
+            style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
+          >
+            Indicators &amp; Layers ({Object.values(overlays).filter(Boolean).length}) ▾
+          </button>
+
+          {toolsExpanded && (
+            <div style={{ position: 'absolute', right: 0, top: '34px', width: '215px', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
+              {[
+                { key: 'ema', label: 'EMA (20 / 50)' },
+                { key: 'sr', label: 'Support & Resistance' },
+                { key: 'bollinger', label: 'Bollinger Bands' },
+                { key: 'keltner', label: 'Keltner Channels' },
+                { key: 'rsi', label: 'RSI(14) Sub-Pane' },
+                { key: 'smc', label: 'Market Structure / OB / FVG' },
+                { key: 'plan', label: 'Trade Entry / SL / TP' }
+              ].map((ov) => (
+                <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay?.(ov.key)} />
+                  {ov.label}
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Full-Height Dedicated Chart Area */}
+      <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
+        <Chart
+          symbol={selectedSymbol}
+          timeframe={selectedTimeframe}
+          candles={candles}
+          overlays={overlays}
+          analysis={analysis}
+          dataMode={dataMode}
+          dataHealth={dataHealth}
+          chartPrefs={userPrefs}
+          activePositions={paperPortfolio?.positions || []}
+          pendingOrders={paperPortfolio?.pendingOrders || []}
+          tradeMarkers={tradeMarkers}
+          compactToolbar={true}
         />
       </div>
     </div>
@@ -18503,6 +19257,8 @@ export function JournalView({ onNotice }) {
   const [analytics, setAnalytics] = useState(null);
   const [taxonomy, setTaxonomy] = useState([]);
   const [filterQuadrant, setFilterQuadrant] = useState('ALL');
+  const [sectionTab, setSectionTab] = useState('OVERVIEW'); // OVERVIEW | CALENDAR | ALL | WINNING | LOSING | OPEN | CLOSED
+  const [searchQuery, setSearchQuery] = useState('');
   const [newTradeOpen, setNewTradeOpen] = useState(false);
   const [selectedTrade, setSelectedTrade] = useState(null);
   const [editDraft, setEditDraft] = useState(null);
@@ -18518,6 +19274,10 @@ export function JournalView({ onNotice }) {
     exitPrice: 51500,
     pnl: 250,
     rMultiple: 1.5,
+    plannedRisk: 150,
+    strategy: 'Manual Setup',
+    entryReason: '',
+    exitReason: '',
     mistakes: '',
     notes: ''
   });
@@ -18562,9 +19322,12 @@ export function JournalView({ onNotice }) {
           exitPrice: Number(form.exitPrice),
           pnl: Number(form.pnl),
           rMultiple: Number(form.rMultiple),
+          plannedRisk: Number(form.plannedRisk) || null,
+          strategyId: form.strategy || 'MANUAL_JOURNAL',
+          setupContext: form.entryReason || '',
           mistakes: mistakesArr,
           planFollowed: mistakesArr.length === 0,
-          notes: form.notes
+          notes: [form.entryReason ? `Entry: ${form.entryReason}` : '', form.exitReason ? `Exit: ${form.exitReason}` : '', form.notes].filter(Boolean).join(' | ')
         })
       });
       if (res.status === 401) {
@@ -18724,26 +19487,77 @@ export function JournalView({ onNotice }) {
     }
   };
 
-  const filteredTrades = filterQuadrant === 'ALL'
-    ? trades
-    : trades.filter(t => t.quality?.quadrant === filterQuadrant);
+  const filteredTrades = trades.filter((t) => {
+    if (filterQuadrant !== 'ALL' && t.quality?.quadrant !== filterQuadrant) return false;
+    if (sectionTab === 'WINNING' && Number(t.pnl || 0) <= 0) return false;
+    if (sectionTab === 'LOSING' && Number(t.pnl || 0) > 0) return false;
+    if (sectionTab === 'OPEN' && t.exitPrice != null) return false;
+    if (sectionTab === 'CLOSED' && t.exitPrice == null) return false;
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim().toLowerCase();
+      if (!t.symbol?.toLowerCase().includes(q) && !t.notes?.toLowerCase().includes(q) && !t.strategyId?.toLowerCase().includes(q)) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const nowMs = Date.now();
+  const dayStart = nowMs - 86400000;
+  const weekStart = nowMs - 7 * 86400000;
+  const monthStart = nowMs - 30 * 86400000;
+  const calcWindowPnl = (sinceMs) => trades
+    .filter((t) => Number(t.closedAt || t.createdAt || 0) >= sinceMs)
+    .reduce((s, t) => s + Number(t.pnl || 0), 0);
+
+  const calendarGroups = Object.values(
+    trades.reduce((acc, t) => {
+      const key = new Date(t.closedAt || t.createdAt || Date.now()).toISOString().slice(0, 10);
+      if (!acc[key]) acc[key] = { date: key, count: 0, pnl: 0, wins: 0 };
+      acc[key].count += 1;
+      acc[key].pnl += Number(t.pnl || 0);
+      if (Number(t.pnl || 0) > 0) acc[key].wins += 1;
+      return acc;
+    }, {})
+  ).sort((a, b) => b.date.localeCompare(a.date));
 
   const quadrants = analytics?.quadrants || {
     DESERVED_WIN: 0, BAD_BEAT: 0, LUCKY_WIN: 0, DESERVED_LOSS: 0
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Trade Journal &amp; Behavioral Analytics
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Win Rate: {analytics?.winRate ?? 0}% • Expectancy: {analytics?.expectancyR ?? 0}R • Profit Factor: {analytics?.profitFactor ?? 0} • Click any row to review / attach / run AI Post-Mortem
-          </span>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '14px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Daily Journal Tabs + Search + Actions */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'OVERVIEW', label: 'Overview' },
+            { id: 'ALL', label: `All (${trades.length})` },
+            { id: 'WINNING', label: 'Winning' },
+            { id: 'LOSING', label: 'Losing' },
+            { id: 'OPEN', label: 'Open' },
+            { id: 'CLOSED', label: 'Closed' },
+            { id: 'CALENDAR', label: 'Calendar' }
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setSectionTab(tab.id)}
+              className={sectionTab === tab.id ? 'btn btn-primary' : 'btn'}
+              style={{ fontSize: '11px', padding: '5px 10px' }}
+            >
+              {tab.label}
+            </button>
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            aria-label="Search journal trades"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search symbol/strategy..."
+            style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+          />
           <button onClick={() => setNewTradeOpen(!newTradeOpen)} className="btn btn-primary">+ Log Trade</button>
           <label className="btn" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
             Import CSV
@@ -18752,6 +19566,47 @@ export function JournalView({ onNotice }) {
           <button type="button" onClick={handleCsvExport} className="btn">Export CSV</button>
         </div>
       </div>
+
+      {/* Daily / Weekly / Monthly Summary Strip */}
+      <div className="responsive-4col" style={{ fontSize: '12px' }}>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>TODAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(dayStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(dayStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>7-DAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(weekStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(weekStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>30-DAY P&amp;L</span>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(monthStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(monthStart).toFixed(2)}</strong>
+        </div>
+        <div className="card">
+          <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE / PF</span>
+          <strong className="mono" style={{ fontSize: '16px' }}>{analytics?.winRate ?? 0}% · PF {analytics?.profitFactor ?? 0}</strong>
+        </div>
+      </div>
+
+      {sectionTab === 'CALENDAR' && (
+        <div className="card">
+          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-gold)', marginBottom: '10px' }}>Trading Activity Calendar</h3>
+          {calendarGroups.length === 0 ? (
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No trading sessions logged yet. Execute paper trades or click + Log Trade to populate the calendar.</div>
+          ) : (
+            <div className="responsive-4col">
+              {calendarGroups.slice(0, 28).map((day) => (
+                <div key={day.date} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: `1px solid ${day.pnl >= 0 ? 'rgba(32,201,151,0.35)' : 'rgba(240,100,100,0.35)'}` }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{day.date}</div>
+                  <div className="mono" style={{ fontSize: '15px', fontWeight: 800, marginTop: '3px', color: day.pnl >= 0 ? '#20C997' : '#F06464' }}>
+                    {day.pnl >= 0 ? `+$${day.pnl.toFixed(2)}` : `-$${Math.abs(day.pnl).toFixed(2)}`}
+                  </div>
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{day.count} trades ({day.wins} wins)</div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {equityCurve.length > 0 && (
         <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '12px' }}>
@@ -18805,6 +19660,22 @@ export function JournalView({ onNotice }) {
               <option value="">None (Clean Execution)</option>
               {taxonomy.map(m => <option key={m} value={m}>{m}</option>)}
             </select>
+          </div>
+          <div>
+            <label htmlFor="jt-strat" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STRATEGY</label>
+            <input id="jt-strat" value={form.strategy} onChange={e => setForm({ ...form, strategy: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-risk" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>PLANNED RISK ($)</label>
+            <input id="jt-risk" type="number" step="any" value={form.plannedRisk} onChange={e => setForm({ ...form, plannedRisk: e.target.value })} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-er" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY REASON</label>
+            <input id="jt-er" value={form.entryReason} onChange={e => setForm({ ...form, entryReason: e.target.value })} placeholder="Why did you enter?" style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="jt-xr" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>EXIT REASON</label>
+            <input id="jt-xr" value={form.exitReason} onChange={e => setForm({ ...form, exitReason: e.target.value })} placeholder="Why did you exit?" style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="jt-notes" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>NOTES</label>
@@ -19721,34 +20592,21 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
 ```jsx
 import React, { useState } from 'react';
 
-const STEPS = [
-  { key: 'welcome', title: 'Welcome to SID ALGO', badge: 'Step 1 of 8' },
-  { key: 'areas', title: 'Platform Architecture Overview', badge: 'Step 2 of 8' },
-  { key: 'market', title: 'Select Preferred Market', badge: 'Step 3 of 8' },
-  { key: 'experience', title: 'Select Experience Level', badge: 'Step 4 of 8' },
-  { key: 'style', title: 'Select Trading Approach', badge: 'Step 5 of 8' },
-  { key: 'risk', title: 'Workspaces & Risk Controls', badge: 'Step 6 of 8' },
-  { key: 'feeds', title: 'Live Data & Connection Transparency', badge: 'Step 7 of 8' },
-  { key: 'ready', title: 'Ready to Enter SID ALGO', badge: 'Step 8 of 8' }
-];
-
-export function OnboardingWizard({ user, userPrefs, onComplete, onSkip, onNavigate }) {
-  const [stepIdx, setStepIdx] = useState(0);
-  const [preferredMarket, setPreferredMarket] = useState(userPrefs?.preferredMarket || 'CRYPTO');
-  const [experienceLevel, setExperienceLevel] = useState(userPrefs?.experienceLevel || 'INTERMEDIATE');
-  const [tradingStyle, setTradingStyle] = useState(userPrefs?.tradingStyle || 'INTRADAY');
-  const [chartLayout, setChartLayout] = useState(userPrefs?.chartLayout || 'ADVANCED');
+export function OnboardingWizard({ user, userPrefs, onComplete, onNavigate }) {
+  const [preferredMarket, setPreferredMarket] = useState(userPrefs?.preferredMarket || 'ALL');
+  const [experienceLevel, setExperienceLevel] = useState(userPrefs?.experienceLevel || 'BEGINNER');
+  const [tradingMode, setTradingMode] = useState('PAPER');
   const [saving, setSaving] = useState(false);
-
-  const current = STEPS[stepIdx];
 
   const handleFinish = async (skipped = false) => {
     setSaving(true);
     await onComplete({
       preferredMarket,
       experienceLevel,
-      tradingStyle,
-      chartLayout: experienceLevel === 'BEGINNER' ? 'SIMPLE' : chartLayout,
+      tradingStyle: experienceLevel === 'BEGINNER' ? 'SWING' : 'INTRADAY',
+      chartLayout: experienceLevel === 'BEGINNER' ? 'SIMPLE' : 'ADVANCED',
+      executionPreference: tradingMode,
+      homeInstruments: ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD'],
       skipped
     });
     setSaving(false);
@@ -19757,13 +20615,13 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onSkip, onNaviga
 
   return (
     <div className="auth-shell">
-      <div className="card" style={{ width: '100%', maxWidth: '640px', padding: '26px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="card" style={{ width: '100%', maxWidth: '540px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/icon-192.png" alt="SID ALGO" style={{ width: '32px', height: '32px', borderRadius: '6px' }} />
+            <img src="/logo-sid-algo.webp" alt="SID ALGO" style={{ height: '34px', width: 'auto', objectFit: 'contain' }} />
             <div>
-              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700, textTransform: 'uppercase' }}>{current.badge}</div>
-              <h1 style={{ fontSize: '18px', fontWeight: 800 }}>{current.title}</h1>
+              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>Quick Setup</div>
+              <h1 style={{ fontSize: '18px', fontWeight: 800 }}>Personalize SID ALGO{user?.name ? `, ${user.name}` : ''}</h1>
             </div>
           </div>
           <button type="button" onClick={() => handleFinish(true)} className="btn" style={{ fontSize: '11px' }}>
@@ -19771,168 +20629,97 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onSkip, onNaviga
           </button>
         </div>
 
-        {/* Step Progress Strip */}
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${STEPS.length}, 1fr)`, gap: '4px' }}>
-          {STEPS.map((s, idx) => (
-            <div key={s.key} style={{ height: '4px', borderRadius: '2px', background: idx <= stepIdx ? 'var(--accent-cyan)' : 'var(--border-color)' }} />
-          ))}
-        </div>
-
-        {/* Step Body */}
-        {stepIdx === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '14px', lineHeight: 1.6, color: 'var(--accent-silver)' }}>
-            <p>Welcome{user?.name ? `, ${user.name}` : ''}. SID ALGO is an institutional quantitative intelligence workstation built for structured market research, strategy validation, and risk-controlled execution.</p>
-            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '12px' }}>
-              <strong style={{ color: 'var(--accent-cyan)' }}>Important Safeguard:</strong> Preferences configured here adapt your layout and default filters only—they never enable automated trading or unlock real-money orders.
-            </div>
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase' }}>
+            1. Preferred Instruments
           </div>
-        )}
-
-        {stepIdx === 1 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', fontSize: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             {[
-              { name: 'Control Centre', desc: 'SID Intelligence Centre, data status & next-step guidance.' },
-              { name: 'Trading Workspace', desc: '3 resizable panels: Watchlist, Chart, AI Structure & Orders.' },
-              { name: 'Risk & Paper Desk', desc: '13-Gate Risk Firewall, position sizer & kill switch.' },
-              { name: 'Backtesting & Replay', desc: 'PIT historical simulations, 70/30 OOS & candle replay.' }
-            ].map((a) => (
-              <div key={a.name} style={{ padding: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
-                <strong style={{ color: 'var(--accent-cyan)' }}>{a.name}</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>{a.desc}</div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {stepIdx === 2 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            {[
-              { id: 'CRYPTO', label: 'Cryptocurrency', sub: 'BTCUSDT, ETHUSDT, SOLUSDT + L2 Depth' },
-              { id: 'FOREX', label: 'Foreign Exchange', sub: 'EURUSD, GBPUSD, USDJPY, AUDUSD' },
-              { id: 'COMMODITY_METALS', label: 'Commodities & Metals', sub: 'XAUUSD (Gold), XAGUSD (Silver)' },
-              { id: 'EQUITY', label: 'Indices & US Equities', sub: 'SPY, QQQ, NVDA, TSLA, AAPL' }
+              { id: 'ALL', label: 'Multi-Asset (Gold, Crypto, FX)' },
+              { id: 'COMMODITY_METALS', label: 'Gold & Silver (XAUUSD)' },
+              { id: 'CRYPTO', label: 'Crypto (BTCUSD, ETHUSD)' },
+              { id: 'FOREX', label: 'Forex (EURUSD, GBPUSD)' }
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => setPreferredMarket(m.id)}
-                className="card"
+                className="btn"
                 style={{
+                  justifyContent: 'flex-start',
                   textAlign: 'left',
-                  cursor: 'pointer',
-                  borderColor: preferredMarket === m.id ? 'var(--accent-cyan)' : 'var(--border-color)',
-                  background: preferredMarket === m.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
+                  padding: '9px 10px',
+                  fontSize: '12px',
+                  borderColor: preferredMarket === m.id ? 'var(--accent-cyan)' : undefined,
+                  background: preferredMarket === m.id ? 'rgba(32, 201, 166, 0.1)' : undefined
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: '14px', color: 'var(--text-main)' }}>{m.label}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{m.sub}</div>
+                {m.label}
               </button>
             ))}
           </div>
-        )}
+        </div>
 
-        {stepIdx === 3 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase' }}>
+            2. Trading Experience
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
             {[
-              { id: 'BEGINNER', label: 'Beginner Workspace', sub: 'Simplified chart overlays, inline tooltips & guided prompts' },
-              { id: 'INTERMEDIATE', label: 'Intermediate', sub: 'Standard technical + SMC structure & Risk Checklist' },
-              { id: 'ADVANCED', label: 'Advanced Workstation', sub: 'Full MTF matrix, L2 liquidity walls & custom backtests' },
-              { id: 'PROFESSIONAL', label: 'Professional Desk', sub: 'Maximum density, CUSUM drift, PIT Replay & Vault tools' }
+              { id: 'BEGINNER', label: 'Beginner' },
+              { id: 'INTERMEDIATE', label: 'Intermediate' },
+              { id: 'ADVANCED', label: 'Advanced' }
             ].map((lvl) => (
               <button
                 key={lvl.id}
                 type="button"
                 onClick={() => setExperienceLevel(lvl.id)}
-                className="card"
+                className="btn"
                 style={{
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  borderColor: experienceLevel === lvl.id ? 'var(--accent-cyan)' : 'var(--border-color)',
-                  background: experienceLevel === lvl.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
+                  justifyContent: 'center',
+                  padding: '9px',
+                  fontSize: '12px',
+                  borderColor: experienceLevel === lvl.id ? 'var(--accent-cyan)' : undefined,
+                  background: experienceLevel === lvl.id ? 'rgba(32, 201, 166, 0.1)' : undefined
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-main)' }}>{lvl.label}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{lvl.sub}</div>
+                {lvl.label}
               </button>
             ))}
           </div>
-        )}
-
-        {stepIdx === 4 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            {[
-              { id: 'SCALPING', label: 'Scalping (1m–5m)', sub: 'Short intraday horizon, rapid L2/ORB focus' },
-              { id: 'INTRADAY', label: 'Intraday (5m–15m)', sub: 'Session liquidity sweeps, ORB & R:R structures' },
-              { id: 'SWING', label: 'Swing Trading (1H–4H)', sub: 'Multi-day order blocks, FVGs & macro yields' },
-              { id: 'POSITION', label: 'Position Trading (1D)', sub: 'High-timeframe regime, CFTC & DXY positioning' }
-            ].map((st) => (
-              <button
-                key={st.id}
-                type="button"
-                onClick={() => setTradingStyle(st.id)}
-                className="card"
-                style={{
-                  textAlign: 'left',
-                  cursor: 'pointer',
-                  borderColor: tradingStyle === st.id ? 'var(--accent-cyan)' : 'var(--border-color)',
-                  background: tradingStyle === st.id ? 'rgba(32, 201, 166, 0.09)' : 'var(--bg-secondary)'
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: '13px', color: 'var(--text-main)' }}>{st.label}</div>
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>{st.sub}</div>
-              </button>
-            ))}
-          </div>
-        )}
-
-        {stepIdx === 5 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '13px', color: 'var(--accent-silver)' }}>
-            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-              <strong style={{ color: 'var(--accent-gold)' }}>Manual Approval by Default:</strong> Signals in AI Intelligence do not automatically open trades. Every order passes through Position Sizing and the 13-Gate Risk Firewall.
-            </div>
-            <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-              <span style={{ fontSize: '12px' }}>Chart Layout Mode:</span>
-              <button type="button" onClick={() => setChartLayout('SIMPLE')} className={chartLayout === 'SIMPLE' ? 'btn btn-primary' : 'btn'}>Simple Chart</button>
-              <button type="button" onClick={() => setChartLayout('ADVANCED')} className={chartLayout === 'ADVANCED' ? 'btn btn-primary' : 'btn'}>Advanced Multi-Overlay</button>
-            </div>
-          </div>
-        )}
-
-        {stepIdx === 6 && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
-            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-live">LIVE</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Fresh real-time tick stream passing health &gt;= 60.</div></div>
-            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-synthetic">DELAYED</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Exchange-delayed quotes (flagged explicitly).</div></div>
-            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-synthetic">STALE / CLOSED</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Market closed or quiet feed; automation gated.</div></div>
-            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px' }}><span className="badge badge-health-warn">OFFLINE</span><div style={{ marginTop: '5px', color: 'var(--text-muted)' }}>Disconnected; execution safely disabled.</div></div>
-          </div>
-        )}
-
-        {stepIdx === 7 && (
-          <div style={{ padding: '14px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '13px', lineHeight: 1.6 }}>
-            <div><strong>Selected Profile Summary:</strong></div>
-            <div style={{ marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px', color: 'var(--accent-cyan)' }}>
-              Market: {preferredMarket} · Tier: {experienceLevel} · Style: {tradingStyle} · Layout: {chartLayout}
-            </div>
-            <div style={{ marginTop: '8px', color: 'var(--text-muted)', fontSize: '12px' }}>
-              You can change these settings anytime in Account Preferences or replay this tour from the User Menu.
-            </div>
-          </div>
-        )}
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid var(--border-color)', paddingTop: '14px' }}>
-          <button type="button" disabled={stepIdx === 0} onClick={() => setStepIdx((i) => Math.max(0, i - 1))} className="btn">
-            ← Previous
-          </button>
-          {stepIdx < STEPS.length - 1 ? (
-            <button type="button" onClick={() => setStepIdx((i) => Math.min(STEPS.length - 1, i + 1))} className="btn btn-primary">
-              Next Step →
-            </button>
-          ) : (
-            <button type="button" disabled={saving} onClick={() => handleFinish(false)} className="btn btn-primary">
-              {saving ? 'Saving Preferences...' : 'Enter Control Centre →'}
-            </button>
-          )}
         </div>
+
+        <div>
+          <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase' }}>
+            3. Preferred Trading Mode
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            {[
+              { id: 'PAPER', label: 'Paper Simulation (Safe)' },
+              { id: 'ANALYSIS_ONLY', label: 'Signals & Research Only' }
+            ].map((md) => (
+              <button
+                key={md.id}
+                type="button"
+                onClick={() => setTradingMode(md.id)}
+                className="btn"
+                style={{
+                  justifyContent: 'center',
+                  padding: '9px',
+                  fontSize: '12px',
+                  borderColor: tradingMode === md.id ? 'var(--accent-cyan)' : undefined,
+                  background: tradingMode === md.id ? 'rgba(32, 201, 166, 0.1)' : undefined
+                }}
+              >
+                {md.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button type="button" disabled={saving} onClick={() => handleFinish(false)} className="btn btn-primary" style={{ padding: '11px', fontSize: '13px', marginTop: '4px' }}>
+          {saving ? 'Saving...' : 'Enter Home →'}
+        </button>
       </div>
     </div>
   );
@@ -19941,7 +20728,23 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onSkip, onNaviga
 
 ## File: `frontend/src/components/Overview/OverviewView.jsx`
 ```jsx
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+
+const DEFAULT_HOME_SYMBOLS = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD'];
+
+function normalizeFeedSym(displaySym) {
+  if (displaySym === 'BTCUSD') return 'BTCUSDT';
+  if (displaySym === 'ETHUSD') return 'ETHUSDT';
+  if (displaySym === 'SOLUSD') return 'SOLUSDT';
+  return displaySym;
+}
+
+function getGreeting() {
+  const hr = new Date().getHours();
+  if (hr < 12) return 'GOOD MORNING';
+  if (hr < 17) return 'GOOD AFTERNOON';
+  return 'GOOD EVENING';
+}
 
 export function OverviewView({
   watchlist = [],
@@ -19949,215 +20752,277 @@ export function OverviewView({
   analysis,
   paperPortfolio,
   executionState,
-  autoTraderStatus,
   wsStatus = 'connected',
   dataHealth = 0,
-  userPrefs,
+  userPrefs = {},
+  user = null,
+  onUpdatePrefs,
   onSelectInstrument,
   onNavigate
 }) {
-  const [assetFilter, setAssetFilter] = useState('ALL');
-  const [minScore, setMinScore] = useState(0);
-  const [dirFilter, setDirFilter] = useState(userPrefs?.signalPreference || 'BOTH');
+  const [editingCards, setEditingCards] = useState(false);
+  const [recentAlerts, setRecentAlerts] = useState([]);
 
-  const filteredMarkets = useMemo(() => {
-    return watchlist.filter(item => {
-      if (assetFilter === 'CRYPTO' && item.assetClass !== 'CRYPTO') return false;
-      if (assetFilter === 'METALS_FX' && !['COMMODITY_METALS', 'FOREX'].includes(item.assetClass)) return false;
-      if (assetFilter === 'EQUITY' && !['EQUITY', 'ETF'].includes(item.assetClass)) return false;
-      if ((item.confluenceScore || 0) < minScore) return false;
-      if (dirFilter === 'BUY' && item.direction !== 'bull') return false;
-      if (dirFilter === 'SELL' && item.direction !== 'bear') return false;
-      return true;
+  const homeSymbols = Array.isArray(userPrefs?.homeInstruments) && userPrefs.homeInstruments.length > 0
+    ? userPrefs.homeInstruments.slice(0, 4)
+    : DEFAULT_HOME_SYMBOLS;
+
+  useEffect(() => {
+    fetch('/api/alerts', { credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (j?.notifications) setRecentAlerts(j.notifications.slice(0, 3));
+        else if (j?.data?.rules) setRecentAlerts([]);
+      })
+      .catch(() => {});
+  }, []);
+
+  const cardsData = useMemo(() => {
+    return homeSymbols.map((dispSym) => {
+      const feedSym = normalizeFeedSym(dispSym);
+      const item = watchlist.find((w) => w.symbol === feedSym || w.symbol === dispSym);
+      const health = item?.dataHealth ?? 0;
+      const mode = item?.dataMode || 'OFFLINE';
+      return {
+        displaySymbol: dispSym,
+        feedSymbol: feedSym,
+        name: item?.name || (dispSym === 'XAUUSD' ? 'Gold' : dispSym === 'BTCUSD' ? 'Bitcoin' : dispSym === 'ETHUSD' ? 'Ethereum' : dispSym),
+        price: item?.price ?? null,
+        precision: item?.pricePrecision ?? (dispSym === 'EURUSD' ? 5 : 2),
+        changePct: item?.changePct ?? null,
+        mode,
+        health,
+        isLive: mode === 'LIVE' && health >= 60
+      };
     });
-  }, [watchlist, assetFilter, minScore, dirFilter]);
+  }, [homeSymbols, watchlist]);
 
-  const topOpportunities = useMemo(() => {
-    return [...filteredMarkets]
-      .sort((a, b) => (b.confluenceScore || 0) - (a.confluenceScore || 0))
-      .slice(0, 6);
-  }, [filteredMarkets]);
+  const decision = analysis?.decisionSummary?.tradeDecision;
+  const market = analysis?.decisionSummary?.marketAnalysis;
+  const execGate = analysis?.decisionSummary?.executionDecision;
+  const decisionBadgeColor = decision?.status === 'BUY_OPPORTUNITY'
+    ? 'var(--accent-green)'
+    : decision?.status === 'SELL_OPPORTUNITY'
+    ? 'var(--accent-red)'
+    : decision?.status === 'SETUP_INVALIDATED'
+    ? 'var(--accent-red)'
+    : decision?.status === 'WAITING_FOR_CONFIRMATION'
+    ? 'var(--accent-gold)'
+    : 'var(--accent-silver)';
 
-  // Real state-driven Next Action Guidance (never manufactures fake trade prompts)
-  const nextActions = useMemo(() => {
-    const list = [];
-    if (watchlist.length === 0) {
-      list.push({ title: 'Build Your Watchlist', reason: 'No instruments are currently tracked.', cta: 'Open Scanner', path: '/scanner', tone: 'gold' });
-    }
-    if (wsStatus !== 'connected') {
-      list.push({ title: 'WebSocket Reconnecting', reason: 'Real-time tick transport is reconnecting. Wait before placing orders.', cta: 'Check System Health', path: '/alerts', tone: 'red' });
-    } else if (dataHealth < 60 || (analysis?.dataMode && analysis.dataMode !== 'LIVE')) {
-      list.push({ title: `${selectedSymbol} Feed is ${analysis?.dataMode || 'DEGRADED'}`, reason: `Data quality score is ${dataHealth}/100. Inspect provider telemetry or switch to a live symbol.`, cta: 'View Workspace', path: '/workspace', tone: 'gold' });
-    }
-    if (!analysis) {
-      list.push({ title: `Run Analysis on ${selectedSymbol}`, reason: 'Market structure and multi-timeframe telemetry are warming up.', cta: 'Open Workspace', path: '/workspace', tone: 'cyan' });
-    } else if (analysis.signal?.state === 'NO_TRADE') {
-      list.push({ title: `No Qualified Setup on ${selectedSymbol}`, reason: analysis.signal.risks?.[0] || 'Current structure favors restraint (NO_TRADE). Review higher timeframes or wait for cleaner alignment.', cta: 'Inspect AI Reasoning', path: '/ai', tone: 'silver' });
+  const tsRaw = analysis?.asOf || analysis?.timestamp;
+  const updatedText = tsRaw ? new Date(tsRaw).toLocaleTimeString() : '--';
+
+  const handleToggleHomeCard = (sym) => {
+    const exists = homeSymbols.includes(sym);
+    let next;
+    if (exists && homeSymbols.length > 3) {
+      next = homeSymbols.filter((s) => s !== sym);
+    } else if (!exists) {
+      next = [...homeSymbols.slice(0, 3), sym];
     } else {
-      list.push({ title: `Review ${analysis.signal?.state} Setup on ${selectedSymbol}`, reason: `Score ${analysis.signal?.score}/100. Verify entry/SL/TP and run Position Sizing before action.`, cta: 'Review Risk & Size', path: '/paper', tone: 'cyan' });
+      return;
     }
-    if (executionState?.operatingMode === 'ANALYSIS_ONLY') {
-      list.push({ title: 'Review Risk & Backtesting Before Paper Execution', reason: 'Terminal is in safe ANALYSIS_ONLY mode. Test rules or backtest strategies before enabling Manual Paper Desk.', cta: 'Open Backtesting', path: '/backtesting', tone: 'silver' });
-    }
-    if (paperPortfolio?.killSwitchActive) {
-      list.push({ title: 'Kill Switch Active', reason: 'Emergency Kill Switch is engaged; all new order entry is halted.', cta: 'Manage Kill Switch', path: '/paper', tone: 'red' });
-    }
-    return list.slice(0, 4);
-  }, [watchlist.length, wsStatus, dataHealth, analysis, selectedSymbol, executionState?.operatingMode, paperPortfolio?.killSwitchActive]);
+    onUpdatePrefs?.({ homeInstruments: next });
+  };
 
-  const activeTickItem = watchlist.find(w => w.symbol === selectedSymbol);
-  const tsRaw = analysis?.timestamp || analysis?.generatedAt || activeTickItem?.timestamp || (watchlist[0]?.timestamp);
-  const analysisTs = tsRaw ? new Date(tsRaw).toLocaleTimeString() : new Date().toLocaleTimeString();
+  const selectablePool = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL', 'BRENT'];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 20px', overflowY: 'auto', height: '100%' }}>
-      {/* Top 4 KPI Control Summary Cards */}
-      <div className="responsive-4col">
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Selected Instrument ({selectedSymbol})</div>
-          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
-            {analysis?.currentPrice ?? activeTickItem?.price ?? '--'}
+      {/* Clean Welcome & Feed Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', letterSpacing: '1px' }}>
+            {getGreeting()}{user?.name ? `, ${user.name.toUpperCase()}` : ''}
           </div>
-          <div style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginTop: '2px' }}>
-            {analysis?.structure?.trend || 'WAITING'} · {userPrefs?.tradingStyle || 'INTRADAY'}
-          </div>
+          <h2 style={{ fontSize: '20px', fontWeight: 800, marginTop: '2px' }}>Your market, simplified.</h2>
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
+            Track key markets, read clear AI decisions, and manage your strategies.
+          </p>
         </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Paper Portfolio Equity</div>
-          <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
-            ${(paperPortfolio?.equity ?? 25000).toLocaleString()}
-          </div>
-          <div style={{ fontSize: '11px', color: (paperPortfolio?.dailyRealizedPnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', marginTop: '2px' }}>
-            Realized: ${(paperPortfolio?.dailyRealizedPnl ?? 0).toFixed(2)} · Open: {paperPortfolio?.positions?.length ?? 0}
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Execution &amp; Data State</div>
-          <div style={{ fontSize: '15px', fontWeight: 800, marginTop: '6px', color: executionState?.environment === 'LIVE' ? 'var(--accent-red)' : 'var(--accent-cyan)' }}>
-            {executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER SIMULATION'}
-          </div>
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Mode: <strong>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</strong> · WS: <strong>{wsStatus.toUpperCase()}</strong>
-          </div>
-        </div>
-
-        <div className="card">
-          <div style={{ fontSize: '10px', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Quick Workspaces</div>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '8px' }}>
-            <button onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ fontSize: '11px', padding: '4px 9px' }}>Trading Desk</button>
-            <button onClick={() => onNavigate('/ai')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>AI Intel</button>
-            <button onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '11px', padding: '4px 9px' }}>Risk &amp; Paper</button>
-            <button onClick={() => onNavigate('/help')} className="btn btn-gold" style={{ fontSize: '11px', padding: '4px 9px' }}>Guide</button>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <span className={wsStatus === 'connected' ? 'badge badge-live' : 'badge badge-synthetic'}>
+            <span className="pulse-dot" />
+            Feed {wsStatus === 'connected' ? 'Connected' : 'Reconnecting'}
+          </span>
+          <span className="badge" style={{ background: 'var(--bg-card)', color: 'var(--text-muted)', border: '1px solid var(--border-color)' }}>
+            Mode: {executionState?.operatingMode || 'MANUAL'} ({executionState?.environment || 'PAPER'})
+          </span>
         </div>
       </div>
 
-      {/* SID INTELLIGENCE CENTRE (5-Pillars with Real Timestamp & Source) + NEXT ACTION PANEL */}
-      <div className="responsive-2col">
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-gold)' }}>
-              SID Intelligence Centre
-            </h2>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-              Updated: {analysisTs} · {analysis?.dataSource || activeTickItem?.feed || 'Live Pipeline'}
-            </span>
+      {/* Top 4 Configurable Market Watch Cards */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+            Market Watch
+          </span>
+          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ padding: '3px 9px', fontSize: '11px' }}>
+            {editingCards ? 'Done' : 'Customize Cards'}
+          </button>
+        </div>
+
+        {editingCards && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', padding: '8px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            {selectablePool.map((sym) => {
+              const active = homeSymbols.includes(sym);
+              return (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => handleToggleHomeCard(sym)}
+                  className={active ? 'btn btn-primary' : 'btn'}
+                  style={{ padding: '4px 8px', fontSize: '11px' }}
+                >
+                  {active ? `✓ ${sym}` : `+ ${sym}`}
+                </button>
+              );
+            })}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '12px' }}>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
-              <strong>1. Market Intelligence:</strong> {selectedSymbol} is <strong>{analysis?.structure?.trend || 'ANALYZING'}</strong> ({analysis?.dataMode || activeTickItem?.dataMode || 'OFFLINE'}). HTF bias: <strong>{analysis?.htfBias?.bias || 'Neutral'}</strong>.
+        )}
+
+        <div className="responsive-4col">
+          {cardsData.map((card) => {
+            const isSelected = selectedSymbol === card.feedSymbol || selectedSymbol === card.displaySymbol;
+            const up = (card.changePct ?? 0) >= 0;
+            return (
+              <div
+                key={card.displaySymbol}
+                onClick={() => onSelectInstrument(card.feedSymbol, false)}
+                style={{
+                  padding: '12px',
+                  background: isSelected ? 'rgba(32, 201, 166, 0.08)' : 'var(--bg-secondary)',
+                  border: `1px solid ${isSelected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                  borderRadius: '8px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div>
+                    <strong style={{ fontSize: '14px' }}>{card.displaySymbol}</strong>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{card.name}</div>
+                  </div>
+                  <span className={card.isLive ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
+                    {card.mode}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: '4px' }}>
+                  <span style={{ fontSize: '18px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+                    {card.price != null ? card.price.toFixed(card.precision) : '--'}
+                  </span>
+                  <span style={{ fontSize: '12px', fontWeight: 700, fontFamily: 'var(--font-mono)', color: card.changePct == null ? 'var(--text-muted)' : (up ? 'var(--accent-green)' : 'var(--accent-red)') }}>
+                    {card.changePct != null ? `${up ? '▲ +' : '▼ '}${card.changePct}%` : '--'}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Primary Today's Market Decision Card */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderColor: decisionBadgeColor }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              Today&apos;s Market Decision · {selectedSymbol}
+            </span>
+            <h3 style={{ fontSize: '18px', fontWeight: 800, color: decisionBadgeColor, marginTop: '2px' }}>
+              {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'LOADING VERIFIED ANALYSIS...')}
+            </h3>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <button type="button" onClick={() => onNavigate('/charts')} className="btn btn-primary" style={{ fontSize: '11px', padding: '6px 12px' }}>
+              Open Chart →
+            </button>
+            <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '11px', padding: '6px 12px' }}>
+              Configure Risk
+            </button>
+          </div>
+        </div>
+
+        <div className="responsive-3col" style={{ fontSize: '12px' }}>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>WHY THIS DECISION</span>
+            <strong>{decision?.reason || market?.summary || 'Evaluating live multi-timeframe data...'}</strong>
+          </div>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>RISK &amp; INVALIDATION</span>
+            <strong>{decision?.riskLevel || 'MODERATE'} Risk</strong>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              {decision?.invalidation || 'No active structural level triggered'}
             </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-gold)' }}>
-              <strong>2. Opportunity Intelligence:</strong> Signal state is <strong>{analysis?.signal?.state || 'PENDING'}</strong> ({analysis?.signal?.score ?? 0}/100) — {analysis?.signal?.state === 'NO_TRADE' ? 'Conditions favor patience / restraint.' : 'Setup satisfies technical checklist; confirm risk before action.'}
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${paperPortfolio?.killSwitchActive ? 'var(--accent-red)' : 'var(--accent-green)'}` }}>
-              <strong>3. Risk Intelligence:</strong> Kill Switch <strong>{paperPortfolio?.killSwitchActive ? 'ACTIVE (HALTED)' : 'Armed'}</strong> · Open Positions <strong>{paperPortfolio?.positions?.length ?? 0}</strong> · Trades Today <strong>{paperPortfolio?.tradesToday ?? 0}</strong>.
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: '3px solid var(--accent-silver)' }}>
-              <strong>4. Strategy Intelligence:</strong> Auto-Algo Bot is <strong>{autoTraderStatus?.config?.enabled ? 'ACTIVE (Paper)' : 'PAUSED'}</strong> · Evaluated {autoTraderStatus?.stats?.evaluatedSignals ?? 0} signals · Executed {autoTraderStatus?.stats?.executedOrders ?? 0}.
-            </div>
-            <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '5px', borderLeft: `3px solid ${wsStatus === 'connected' ? 'var(--accent-green)' : 'var(--accent-red)'}` }}>
-              <strong>5. System Intelligence:</strong> WebSocket <strong>{wsStatus.toUpperCase()}</strong> · Quote Health <strong>{dataHealth}/100</strong> · Tracked Symbols <strong>{watchlist.length}</strong>.
+          </div>
+          <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>EXECUTION STATUS</span>
+            <strong>{execGate?.status || 'PAPER_SAFE'}</strong>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+              Updated: {updatedText} · Health {analysis?.dataHealth ?? dataHealth}/100
             </div>
           </div>
         </div>
 
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        {analysis && (
+          <details style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--accent-silver)' }}>
+              Learn More — Market Structure &amp; Key Levels
+            </summary>
+            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', marginTop: '8px', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', fontFamily: 'var(--font-mono)' }}>
+              <span>Trend: <strong style={{ color: 'var(--text-main)' }}>{market?.trend || analysis.structure?.trend || '--'}</strong></span>
+              <span>RSI(14): <strong style={{ color: 'var(--text-main)' }}>{market?.rsi ?? analysis.indicators?.rsi14 ?? '--'}</strong></span>
+              <span>Support: <strong style={{ color: 'var(--accent-green)' }}>{market?.keySupport ?? '--'}</strong></span>
+              <span>Resistance: <strong style={{ color: 'var(--accent-red)' }}>{market?.keyResistance ?? '--'}</strong></span>
+            </div>
+          </details>
+        )}
+      </div>
+
+      {/* Bottom Row: Active Alerts + Quick Access */}
+      <div className="responsive-2col">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <h2 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px', color: 'var(--accent-cyan)' }}>
-              Recommended Next Actions
-            </h2>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>State-driven guidance</span>
+            <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>Active Alerts</span>
+            <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '11px', cursor: 'pointer' }}>Manage Alerts →</button>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {nextActions.map((act) => (
-              <div key={act.title} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', border: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-                <div>
-                  <div style={{ fontSize: '12px', fontWeight: 700, color: act.tone === 'red' ? 'var(--accent-red)' : act.tone === 'gold' ? 'var(--accent-gold)' : 'var(--text-main)' }}>{act.title}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{act.reason}</div>
-                </div>
-                <button type="button" onClick={() => onNavigate(act.path)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
-                  {act.cta} →
-                </button>
+          {recentAlerts.length > 0 ? (
+            recentAlerts.map((al, idx) => (
+              <div key={al.id || idx} style={{ padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '5px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
+                <span><strong>{al.symbol}</strong> — {al.message || al.condition}</span>
+                <span style={{ color: 'var(--text-muted)' }}>{al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}</span>
               </div>
+            ))
+          ) : (
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '5px', fontSize: '12px', color: 'var(--text-muted)' }}>
+              No alert triggers yet. Open Alerts to monitor price crosses or setups · Paper Equity: <strong style={{ color: 'var(--text-main)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
+            </div>
+          )}
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>Quick Access</span>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
+            {[
+              { path: '/charts', label: 'Charts' },
+              { path: '/strategies', label: 'Strategies' },
+              { path: '/backtesting', label: 'Backtesting' },
+              { path: '/news', label: 'News' },
+              { path: '/journal', label: 'Trade Journal' }
+            ].map((nav) => (
+              <button
+                key={nav.path}
+                type="button"
+                onClick={() => onNavigate(nav.path)}
+                className="btn"
+                style={{ justifyContent: 'center', padding: '9px', fontSize: '12px', fontWeight: 600 }}
+              >
+                {nav.label}
+              </button>
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* Multi-Asset Opportunity & Coverage Radar */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Multi-Asset Coverage Radar ({filteredMarkets.length} Instruments)
-          </h3>
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <select aria-label="Filter asset class" value={assetFilter} onChange={(e) => setAssetFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value="ALL">All Markets</option>
-              <option value="CRYPTO">Crypto</option>
-              <option value="METALS_FX">Commodities &amp; Forex</option>
-              <option value="EQUITY">Indices &amp; Equities</option>
-            </select>
-            <select aria-label="Filter direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value="BOTH">Both Directions</option>
-              <option value="BUY">Bullish Bias</option>
-              <option value="SELL">Bearish Bias</option>
-            </select>
-            <select aria-label="Filter minimum score" value={minScore} onChange={(e) => setMinScore(Number(e.target.value))} style={{ padding: '4px 7px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
-              <option value={0}>Score &ge; 0</option>
-              <option value={40}>Score &ge; 40</option>
-              <option value={65}>Score &ge; 65</option>
-            </select>
-          </div>
-        </div>
-
-        <div className="responsive-3col">
-          {topOpportunities.map(item => (
-            <div
-              key={item.symbol}
-              onClick={() => onSelectInstrument(item.symbol)}
-              style={{ padding: '10px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer' }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ fontSize: '14px' }}>{item.symbol}</strong>
-                <span className={item.dataMode === 'LIVE' && (item.dataHealth ?? 0) >= 60 ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '9px', padding: '1px 5px' }}>
-                  {item.dataHealth < 60 && item.dataMode === 'LIVE' ? 'STALE' : (item.dataMode || 'OFFLINE')}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
-                <span>{item.price != null ? item.price.toFixed(item.pricePrecision ?? 2) : '--'}</span>
-                <span style={{ color: (item.changePct || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                  {item.changePct != null ? `${item.changePct >= 0 ? '+' : ''}${item.changePct}%` : '--'}
-                </span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '6px', fontSize: '11px', color: 'var(--text-muted)' }}>
-                <span>Signal: <strong>{item.signalState || 'NO_TRADE'}</strong></span>
-                <span>Score: <strong>{item.confluenceScore || 0}/100</strong></span>
-              </div>
-            </div>
-          ))}
         </div>
       </div>
     </div>
@@ -20218,6 +21083,10 @@ export function PaperDesk({
   const [shadowTrades, setShadowTrades] = useState([]);
   const [corrMatrix, setCorrMatrix] = useState(null);
   const [editingStrat, setEditingStrat] = useState(null);
+  const [selectedStratId, setSelectedStratId] = useState('');
+  const [sizingMode, setSizingMode] = useState('AUTO');
+  const [slMode, setSlMode] = useState('AUTO');
+  const [tpMode, setTpMode] = useState('AUTO');
   const [newStrat, setNewStrat] = useState({ name: '', category: 'SMC_ICT', minConfluence: 70, minRRR: 2.0 });
 
   const loadConfig = async () => {
@@ -20668,43 +21537,111 @@ export function PaperDesk({
 
   const botEnabled = Boolean(autoTraderStatus?.config?.enabled);
   const killActive = Boolean(portfolio?.killSwitchActive);
+  const activeStrategies = strategies.filter((s) => !s.reserved);
+  const currentMaxLoss = Number(cfgDraft?.max_loss_per_trade_usd ?? riskConfig?.max_loss_per_trade_usd ?? 250);
+  const currentBudget = Number(portfolio?.equity ?? cfgDraft?.budget ?? 25000);
+  const riskPctEstimate = currentBudget > 0 ? Number(((currentMaxLoss / currentBudget) * 100).toFixed(2)) : 1.0;
+  const riskLevelLabel = riskPctEstimate <= 1.0 ? 'LOW' : (riskPctEstimate <= 2.5 ? 'MODERATE' : 'ELEVATED');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Paper Execution Desk, Strategy Engine & Autonomous Algo Trader
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            13-Gate Risk Firewall + Global Kill Switch + Configurable Strategies + Automatic Execution + Trailing Breakeven
-          </span>
-        </div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button onClick={() => setConfigOpen(!configOpen)} className="btn">
-            ⚙ Risk Rules ({configOpen ? 'Hide' : 'Edit'})
-          </button>
-          <button onClick={handleResetAccount} className="btn" title="Reset paper balance to starting cash">
-            ↺ Reset Account
-          </button>
-          <button onClick={onToggleAutoTrader} className="btn" style={{ borderColor: botEnabled ? '#10b981' : '#f59e0b', color: botEnabled ? '#34d399' : '#fbbf24' }}>
-            🤖 Auto-Algo: {botEnabled ? 'ACTIVE (Pause)' : 'PAUSED (Enable)'}
-          </button>
-          {(portfolio?.positions?.length || 0) > 0 && (
-            <button onClick={handleFlattenAll} className="btn" style={{ borderColor: '#f59e0b', color: '#fbbf24' }}>
-              Flatten All ({portfolio.positions.length})
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Simple Strategy & Risk Summary Card */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+          <div>
+            <h2 style={{ fontSize: '16px', fontWeight: 800 }}>Strategy Risk Settings &amp; Execution Control</h2>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Essential risk guardrails verified server-side before any order executes.
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button onClick={() => setConfigOpen(!configOpen)} className="btn" style={{ fontSize: '11px' }}>
+              ⚙ {configOpen ? 'Hide Advanced Firewall' : 'Advanced Settings'}
             </button>
-          )}
-          <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#10b981' : '#ef4444', color: '#030712', borderColor: killActive ? '#10b981' : '#ef4444', fontWeight: 800 }}>
-            {killActive ? '🔓 Release Kill Switch' : '🛑 EMERGENCY KILL SWITCH'}
-          </button>
+            <button onClick={handleResetAccount} className="btn" style={{ fontSize: '11px' }}>↺ Reset Balance</button>
+            <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#20C997' : '#F06464', color: '#101316', border: 'none', fontWeight: 800, fontSize: '11px' }}>
+              {killActive ? '🔓 Resume Trading' : '🛑 Emergency Stop'}
+            </button>
+          </div>
+        </div>
+
+        {/* Simple User-Facing Risk Configuration Row */}
+        <form onSubmit={handleSaveRiskConfig} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', alignItems: 'end' }}>
+          <div>
+            <label htmlFor="sd-strat" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SELECTED STRATEGY</label>
+            <select id="sd-strat" value={selectedStratId || (activeStrategies[0]?.id || '')} onChange={(e) => setSelectedStratId(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              {activeStrategies.map((s) => (
+                <option key={s.id} value={s.id}>{s.name} ({s.enabled ? 'Active' : 'Paused'})</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sd-riskamt" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>RISK PER TRADE ($ / {riskPctEstimate}%)</label>
+            <input id="sd-riskamt" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={(e) => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-daily" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>DAILY LOSS LIMIT ($)</label>
+            <input id="sd-daily" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={(e) => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-maxopen" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>MAX OPEN TRADES</label>
+            <input id="sd-maxopen" type="number" min="1" max="20" value={cfgDraft.max_open_positions ?? 8} onChange={(e) => setCfgDraft({ ...cfgDraft, max_open_positions: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          </div>
+          <div>
+            <label htmlFor="sd-mode" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>TRADING MODE</label>
+            <select id="sd-mode" value={executionState?.operatingMode || 'MANUAL'} onChange={(e) => onSetOperatingMode?.(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+              <option value="MANUAL">Paper Desk (Manual)</option>
+              <option value="SHADOW">Shadow Simulation</option>
+              <option value="AUTOMATED">Automated Paper</option>
+              <option value="ANALYSIS_ONLY">Signals Only (Locked)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="sd-sizing" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SIZING / SL / TP</label>
+            <div style={{ display: 'flex', gap: '4px' }}>
+              <select id="sd-sizing" aria-label="Position sizing mode" value={sizingMode} onChange={(e) => setSizingMode(e.target.value)} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                <option value="AUTO">Auto Size</option>
+                <option value="MANUAL">Manual Size</option>
+              </select>
+              <select aria-label="Stop and Target mode" value={slMode} onChange={(e) => { setSlMode(e.target.value); setTpMode(e.target.value); }} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                <option value="AUTO">Auto SL/TP</option>
+                <option value="MANUAL">Manual SL/TP</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '12px' }}>Save Risk Rules</button>
+        </form>
+
+        {/* Compact 5-Item Risk Summary */}
+        <div className="responsive-5col" style={{ fontSize: '12px', paddingTop: '8px', borderTop: '1px solid var(--border-color)' }}>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RISK LEVEL</span>
+            <strong style={{ color: riskLevelLabel === 'LOW' ? '#20C997' : (riskLevelLabel === 'MODERATE' ? '#D6B46A' : '#F06464') }}>{riskLevelLabel} ({riskPctEstimate}%)</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>POTENTIAL LOSS / TRADE</span>
+            <strong className="mono">${currentMaxLoss.toFixed(2)}</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVAILABLE BALANCE</span>
+            <strong className="mono">${(portfolio?.cash ?? 25000).toLocaleString()}</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>CURRENT EXPOSURE</span>
+            <strong className="mono">{exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${exposure?.totalNotionalUsd?.toLocaleString?.() ?? 0})</strong>
+          </div>
+          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PERMISSION STATUS</span>
+            <strong style={{ color: killActive ? '#F06464' : '#20C997' }}>
+              {killActive ? 'HALTED (KILL SWITCH)' : (executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER READY')}
+            </strong>
+          </div>
         </div>
       </div>
 
       {killActive && (
         <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.18)', border: '1px solid #ef4444', borderRadius: '6px', color: '#fca5a5', fontSize: '12px', fontWeight: 700 }}>
-          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall Gate 0.
+          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall.
         </div>
       )}
 
@@ -21583,6 +22520,117 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   const [sensitivityGrid, setSensitivityGrid] = useState(null);
   const [quantLoading, setQuantLoading] = useState(false);
 
+  // AI Natural-Language Strategy Studio (Side-by-Side)
+  const [studioTab, setStudioTab] = useState('AI_STUDIO'); // AI_STUDIO | COMPARE | TIME_MACHINE
+  const [nlDesc, setNlDesc] = useState('Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit when the opposite crossover occurs.');
+  const [parseOut, setParseOut] = useState(null);
+  const [parsedRules, setParsedRules] = useState(null);
+  const [aiSymbol, setAiSymbol] = useState(symbol);
+  const [aiTimeframe, setAiTimeframe] = useState('5m');
+  const [aiCapital, setAiCapital] = useState(25000);
+  const [aiLots, setAiLots] = useState(0.1);
+  const [aiCommission, setAiCommission] = useState(5.0);
+  const [aiSlippage, setAiSlippage] = useState(0.5);
+  const [aiResult, setAiResult] = useState(null);
+  const [aiBusy, setAiBusy] = useState(false);
+
+  useEffect(() => {
+    setAiSymbol(symbol);
+  }, [symbol]);
+
+  const handleParseStrategy = async () => {
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/backtest/parse-strategy', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ description: nlDesc, symbol: aiSymbol, timeframe: aiTimeframe })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Rule extraction failed');
+      setParseOut(json.data);
+      setParsedRules(json.data?.parsed || null);
+      if (json.data?.parsed?.symbol) setAiSymbol(json.data.parsed.symbol);
+      if (json.data?.parsed?.timeframe) setAiTimeframe(json.data.parsed.timeframe);
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleRunAiBacktest = async () => {
+    if (!parsedRules) {
+      onNotice?.('Extract and confirm strategy rules before running backtest.', 'error');
+      return;
+    }
+    setAiBusy(true);
+    try {
+      const res = await fetch('/api/backtest/run-rules', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: aiSymbol,
+          timeframe: aiTimeframe,
+          rules: parsedRules,
+          initialCapital: Number(aiCapital) || 25000,
+          lots: Number(aiLots) || 0.1,
+          commissionPerLot: Number(aiCommission) || 5.0,
+          slippagePips: Number(aiSlippage) || 0.5
+        })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
+      setAiResult(json.data);
+      onNotice?.(`Backtest complete on ${aiSymbol} (${json.data.trades?.length || 0} trades)`, 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const handleSaveParsedStrategy = async () => {
+    if (!parsedRules) return;
+    try {
+      const res = await fetch('/api/strategies', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `Custom ${parsedRules.indicators?.join(' + ') || 'Rule'}`,
+          category: 'CUSTOM',
+          assets: [aiSymbol],
+          timeframes: [aiTimeframe],
+          entryRules: parsedRules.entryRules,
+          exitRules: parsedRules.exitRules,
+          indicators: parsedRules.indicators,
+          minConfluence: 65,
+          minRRR: 1.5,
+          description: nlDesc.slice(0, 260)
+        })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      if (!res.ok) throw new Error('Save failed');
+      onNotice?.('Saved tested strategy to Strategy Marketplace', 'success');
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
   const [selectedConcept, setSelectedConcept] = useState('BREAK_OF_STRUCTURE');
   const [horizonBars, setHorizonBars] = useState(5);
   const [studyResult, setStudyResult] = useState(null);
@@ -21737,6 +22785,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Backtest failed');
       setBtResult(json.data);
+      setStudioTab('TIME_MACHINE');
       onNotice?.(`Backtest complete: ${json.data.trades.length} real historical trades`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -21761,6 +22810,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Walk-Forward check failed');
       setWfResult(json.data);
+      setStudioTab('TIME_MACHINE');
       onNotice?.(`Walk-Forward OOS checked (${json.data.robustnessPct}% OOS/IS parity)`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -21865,6 +22915,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Strategy comparison failed');
       setCompareResults(json.data);
+      setStudioTab('COMPARE');
       onNotice?.(`Compared ${json.data.comparisons?.length || 0} variants on real ${symbol} bars`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -21889,6 +22940,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       const json = await res.json();
       if (!res.ok) throw new Error(json.error?.message || 'Sensitivity sweep failed');
       setSensitivityGrid(json.data);
+      setStudioTab('COMPARE');
       onNotice?.(`Sensitivity grid completed (${json.data.grid?.length || 0} combinations)`, 'success');
     } catch (err) {
       onNotice?.(err.message, 'error');
@@ -21898,31 +22950,222 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Quantitative Research Lab, Time Machine &amp; Drift CUSUM
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Bootstrapped intraday reality checks + Real Event-Driven BacktestEngine + Forward CUSUM Alpha Drift Detector
-          </span>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Clean Studio Navigation Strip */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'AI_STUDIO', label: '1. AI Strategy Backtesting Studio' },
+            { id: 'COMPARE', label: '2. Compare & Sensitivity' },
+            { id: 'TIME_MACHINE', label: '3. Time Machine & Drift' }
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setStudioTab(t.id)}
+              className={studioTab === t.id ? 'btn btn-primary' : 'btn'}
+              style={{ fontSize: '12px', padding: '6px 12px' }}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-          <button onClick={handleRunBacktest} disabled={btLoading} className="btn btn-primary">
-            {btLoading ? 'Running Backtest...' : `▶ Run Real EMA Backtest (${symbol})`}
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <button onClick={handleRunBacktest} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
+            {btLoading ? 'Running...' : `▶ Run Real EMA Backtest (${symbol})`}
           </button>
-          <button onClick={handleRunWalkForward} disabled={btLoading} className="btn">
-            🔀 Walk-Forward 70/30 OOS ({symbol})
+          <button onClick={handleRunWalkForward} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
+            🔀 Walk-Forward 70/30
           </button>
-          <button onClick={handleRunCompare} disabled={quantLoading} className="btn">
+          <button onClick={handleRunCompare} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
             ⚖ Compare Variants
           </button>
-          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn">
+          <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
             ⊞ Sensitivity Grid
           </button>
         </div>
       </div>
+
+      {/* SIDE-BY-SIDE AI BACKTESTING STUDIO */}
+      {studioTab === 'AI_STUDIO' && (
+        <div className="responsive-2col" style={{ alignItems: 'start' }}>
+          {/* LEFT: Natural-Language Input -> Extracted Rules -> Testing Config */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div>
+              <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
+                Step 1 — Describe Your Strategy in Plain English
+              </span>
+              <textarea
+                aria-label="Describe strategy rules"
+                rows={3}
+                value={nlDesc}
+                onChange={(e) => setNlDesc(e.target.value)}
+                placeholder="e.g., Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit on reverse crossover."
+                style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '12px' }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" onClick={handleParseStrategy} disabled={aiBusy} className="btn btn-primary" style={{ fontSize: '12px' }}>
+                  {aiBusy ? 'Analyzing Rules...' : '✦ Extract Rules with AI'}
+                </button>
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                  AI extracts explicit rules only; ambiguous prompts request clarification.
+                </span>
+              </div>
+            </div>
+
+            {parseOut?.ambiguous && (
+              <div style={{ padding: '10px', background: 'rgba(214,180,106,0.12)', border: '1px solid var(--accent-gold)', borderRadius: '6px', fontSize: '12px' }}>
+                <strong style={{ color: 'var(--accent-gold)' }}>Clarification Needed Before Testing:</strong>
+                <ul style={{ paddingLeft: '18px', marginTop: '4px' }}>
+                  {(parseOut.clarificationsNeeded || []).map((c, idx) => <li key={idx}>{c}</li>)}
+                </ul>
+              </div>
+            )}
+
+            {parsedRules && (
+              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid rgba(32,201,166,0.35)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                <strong style={{ color: 'var(--accent-cyan)' }}>Step 2 &amp; 3 — Review &amp; Confirm Extracted Rules</strong>
+                <div><strong>Indicators:</strong> {parsedRules.indicators?.join(', ') || '--'}</div>
+                <div><strong>Entry:</strong> {parsedRules.entryRules?.join(' AND ')}</div>
+                <div><strong>Exit:</strong> {parsedRules.exitRules?.join(' | ')}</div>
+
+                <div className="responsive-3col" style={{ marginTop: '4px', gap: '6px' }}>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>INSTRUMENT</label>
+                    <input value={aiSymbol} onChange={(e) => setAiSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>TIMEFRAME</label>
+                    <select value={aiTimeframe} onChange={(e) => setAiTimeframe(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                      <option value="1m">1m</option>
+                      <option value="5m">5m</option>
+                      <option value="15m">15m</option>
+                      <option value="1H">1H</option>
+                      <option value="4H">4H</option>
+                      <option value="1D">1D</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>CAPITAL ($)</label>
+                    <input type="number" value={aiCapital} onChange={(e) => setAiCapital(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SIZE (LOTS)</label>
+                    <input type="number" step="0.01" value={aiLots} onChange={(e) => setAiLots(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SLIPPAGE (PIPS)</label>
+                    <input type="number" step="0.1" value={aiSlippage} onChange={(e) => setAiSlippage(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>COMMISSION ($)</label>
+                    <input type="number" step="0.5" value={aiCommission} onChange={(e) => setAiCommission(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' }}>
+                  <button type="button" onClick={handleRunAiBacktest} disabled={aiBusy} className="btn btn-primary" style={{ flex: 1 }}>
+                    {aiBusy ? 'Running Engine...' : '▶ Run Verified Historical Backtest'}
+                  </button>
+                  <button type="button" onClick={handleSaveParsedStrategy} className="btn btn-gold">
+                    Save Strategy
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* RIGHT: Deterministic Results Panel (Side-by-Side with Expandable Full Report) */}
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
+                Verified Backtest Results (Deterministic Engine)
+              </h3>
+              {aiResult?.testedPeriod && (
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{aiResult.testedPeriod}</span>
+              )}
+            </div>
+
+            {!aiResult ? (
+              <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                Extract rules on the left, confirm parameters, and run the historical engine to inspect real trade statistics here. AI explains rules — BacktestEngine computes every metric from real candles.
+              </div>
+            ) : (
+              <>
+                {(() => {
+                  const wins = aiResult.trades.filter(t => t.pnl > 0);
+                  const losses = aiResult.trades.filter(t => t.pnl <= 0);
+                  const avgWin = wins.length ? (wins.reduce((s, t) => s + t.pnl, 0) / wins.length).toFixed(2) : '0.00';
+                  const avgLoss = losses.length ? (losses.reduce((s, t) => s + t.pnl, 0) / losses.length).toFixed(2) : '0.00';
+                  const netProfit = Number((aiResult.finalBalance - aiResult.initialCapital).toFixed(2));
+                  return (
+                    <div className="responsive-3col" style={{ fontSize: '11px' }}>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Total / W / L: <strong>{aiResult.trades.length}</strong> ({wins.length}W / {losses.length}L)</div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Win Rate: <strong>{aiResult.metrics?.winRate ?? 0}%</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Net Profit: <strong style={{ color: netProfit >= 0 ? '#20C997' : '#F06464' }}>${netProfit.toLocaleString()}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Profit Factor: <strong>{aiResult.metrics?.profitFactor ?? 0}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Max Drawdown: <strong style={{ color: '#F06464' }}>{aiResult.metrics?.maxDrawdownPct ?? 0}%</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Expectancy: <strong>{aiResult.metrics?.expectancy ?? 0}R</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Avg Win: <strong style={{ color: '#20C997' }}>${avgWin}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Avg Loss: <strong style={{ color: '#F06464' }}>${avgLoss}</strong></div>
+                      <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>Final Capital: <strong>${aiResult.finalBalance?.toLocaleString()}</strong></div>
+                    </div>
+                  );
+                })()}
+
+                {Array.isArray(aiResult.equityCurve) && aiResult.equityCurve.length > 1 && (() => {
+                  const pts = aiResult.equityCurve;
+                  const minB = Math.min(...pts.map(p => p.balance));
+                  const maxB = Math.max(...pts.map(p => p.balance));
+                  const span = maxB - minB || 1;
+                  const d = pts.map((p, idx) => {
+                    const x = (idx / (pts.length - 1)) * 320;
+                    const y = 52 - ((p.balance - minB) / span) * 44;
+                    return `${idx === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+                  }).join(' ');
+                  return (
+                    <div style={{ padding: '8px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginBottom: '4px' }}>Historical Equity Curve ({pts.length} checkpoints)</div>
+                      <svg viewBox="0 0 320 56" style={{ width: '100%', height: '56px', display: 'block' }}>
+                        <path d={d} fill="none" stroke={aiResult.finalBalance >= aiResult.initialCapital ? '#20C997' : '#F06464'} strokeWidth="2" />
+                      </svg>
+                    </div>
+                  );
+                })()}
+
+                <details style={{ fontSize: '11px' }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 700, color: 'var(--accent-cyan)' }}>
+                    Expand Full Trade History Report ({aiResult.trades.length} trades)
+                  </summary>
+                  <div style={{ overflowX: 'auto', maxHeight: '220px', marginTop: '8px' }}>
+                    <table className="data-table">
+                      <thead>
+                        <tr><th>#</th><th>Side</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>R</th><th>Fees</th></tr>
+                      </thead>
+                      <tbody>
+                        {aiResult.trades.map((tr) => (
+                          <tr key={tr.id}>
+                            <td className="mono">{tr.id}</td>
+                            <td style={{ color: tr.direction === 'BUY' ? '#20C997' : '#F06464' }}>{tr.direction}</td>
+                            <td className="mono">{tr.entryPrice}</td>
+                            <td className="mono">{tr.exitPrice}</td>
+                            <td className="mono" style={{ color: tr.pnl >= 0 ? '#20C997' : '#F06464' }}>${tr.pnl}</td>
+                            <td className="mono">{tr.rMultiple}R</td>
+                            <td className="mono">${tr.commission}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Secondary Quant Labs (Compare/Sensitivity & Time Machine/Drift) */}
+      <div style={{ display: studioTab !== 'AI_STUDIO' ? 'flex' : 'none', flexDirection: 'column', gap: '16px' }}>
 
       {/* HERO SECTION: INTRADAY TIME MACHINE */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -22219,6 +23462,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
@@ -23028,46 +24272,36 @@ import React from 'react';
 
 export const SIDEBAR_SECTIONS = [
   {
-    group: 'OVERVIEW',
+    group: 'HOME',
     items: [
-      { path: '/dashboard', label: 'Control Centre', icon: '◈' }
+      { path: '/dashboard', label: 'Home', icon: '◈' },
+      { path: '/charts', label: 'Charts', icon: '∿' },
+      { path: '/strategies', label: 'Strategies', icon: '★' },
+      { path: '/news', label: 'News', icon: '▤' }
     ]
   },
   {
-    group: 'MARKET INTELLIGENCE',
+    group: 'TRADING & RISK',
     items: [
-      { path: '/workspace', label: 'Trading Workspace', icon: '▦' },
-      { path: '/ai', label: 'AI Intelligence', icon: '✦' },
-      { path: '/scanner', label: 'Market Scanner', icon: '⌖' },
-      { path: '/news', label: 'News & Events', icon: '▤' },
-      { path: '/macro', label: 'Macro Context', icon: '◎' }
+      { path: '/workspace', label: 'Pro Workspace', icon: '▦' },
+      { path: '/paper', label: 'Strategy Risk Desk', icon: '⚖' },
+      { path: '/scanner', label: 'Market Scanner', icon: '⌖' }
     ]
   },
   {
-    group: 'ALGORITHMIC & RISK',
+    group: 'RESEARCH & JOURNAL',
     items: [
-      { path: '/paper', label: 'Strategies, Risk & Desk', icon: '⚖' }
-    ]
-  },
-  {
-    group: 'ANALYTICS',
-    items: [
-      { path: '/backtesting', label: 'Backtesting', icon: '⏱' },
+      { path: '/backtesting', label: 'AI Backtesting', icon: '⏱' },
       { path: '/replay', label: 'Market Replay', icon: '▶' },
-      { path: '/journal', label: 'Trade Journal', icon: '▤' }
+      { path: '/journal', label: 'Trade Journal', icon: '✎' }
     ]
   },
   {
-    group: 'SYSTEM & ACCOUNT',
+    group: 'SYSTEM & MORE',
     items: [
-      { path: '/alerts', label: 'Health, Alerts & Ledger', icon: '⛨' },
-      { path: '/settings', label: 'Account & Settings', icon: '⚙' }
-    ]
-  },
-  {
-    group: 'HELP',
-    items: [
-      { path: '/help', label: 'User Guide & Q&A', icon: '?' }
+      { path: '/alerts', label: 'Health & Alerts', icon: '⛨' },
+      { path: '/settings', label: 'Settings', icon: '⚙' },
+      { path: '/help', label: 'Help Guide', icon: '?' }
     ]
   }
 ];
@@ -23122,6 +24356,275 @@ export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, 
         </div>
       ))}
     </aside>
+  );
+}
+```
+
+## File: `frontend/src/components/Strategies/StrategyMarketplaceView.jsx`
+```jsx
+import React, { useState, useEffect, useMemo } from 'react';
+
+export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice }) {
+  const [catalog, setCatalog] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [filterCat, setFilterCat] = useState('ALL');
+  const [sortBy, setSortBy] = useState('PROFIT_FACTOR');
+  const [detailStrat, setDetailStrat] = useState(null);
+
+  const loadCatalog = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/strategies/marketplace', { credentials: 'include' });
+      const json = await res.json();
+      if (json.data) setCatalog(json.data);
+    } catch (err) {
+      onNotice?.(`Failed loading strategies: ${err.message}`, 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadCatalog();
+  }, []);
+
+  const handleToggleActive = async (strat) => {
+    if (strat.reserved) return;
+    try {
+      const res = await fetch(`/api/strategies/${encodeURIComponent(strat.id)}`, {
+        method: 'PATCH',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !strat.enabled })
+      });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Could not update strategy');
+      onNotice?.(`${strat.name} ${!strat.enabled ? 'activated' : 'paused'}`, 'success');
+      loadCatalog();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    }
+  };
+
+  const filtered = useMemo(() => {
+    const list = catalog.filter((s) => {
+      if (filterCat === 'ALL') return true;
+      if (filterCat === 'FREE') return (s.pricingTier || 'FREE') === 'FREE';
+      if (filterCat === 'PREMIUM') return s.pricingTier === 'PREMIUM';
+      if (filterCat === 'GOLD') return s.assets?.includes('XAUUSD') || s.assets?.includes('XAGUSD');
+      if (filterCat === 'FOREX') return s.assets?.some((a) => ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'].includes(a));
+      if (filterCat === 'CRYPTO') return s.assets?.some((a) => a.endsWith('USDT') || a.endsWith('USD'));
+      if (filterCat === 'SCALPING') return s.styleTag === 'Scalping' || s.timeframes?.includes('1m') || s.timeframes?.includes('5m');
+      if (filterCat === 'INTRADAY') return s.styleTag === 'Intraday' || s.timeframes?.includes('15m');
+      if (filterCat === 'SWING') return s.styleTag === 'Swing' || s.timeframes?.includes('1H') || s.timeframes?.includes('4H');
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (a.reserved && !b.reserved) return 1;
+      if (!a.reserved && b.reserved) return -1;
+      if (sortBy === 'PROFIT_FACTOR') return (b.performance?.profitFactor || 0) - (a.performance?.profitFactor || 0);
+      if (sortBy === 'LOW_DD') return (a.performance?.maxDrawdownPct ?? 999) - (b.performance?.maxDrawdownPct ?? 999);
+      if (sortBy === 'WIN_RATE') return (b.performance?.winRate || 0) - (a.performance?.winRate || 0);
+      if (sortBy === 'MOST_TESTED') return (b.performance?.totalTrades || 0) - (a.performance?.totalTrades || 0);
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  }, [catalog, filterCat, sortBy]);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', overflowY: 'auto', background: 'var(--bg-primary)' }}>
+      {/* Marketplace Filter & Sort Header */}
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'FREE', label: 'Free' },
+            { id: 'GOLD', label: 'Gold' },
+            { id: 'FOREX', label: 'Forex' },
+            { id: 'CRYPTO', label: 'Crypto' },
+            { id: 'SCALPING', label: 'Scalping' },
+            { id: 'INTRADAY', label: 'Intraday' },
+            { id: 'SWING', label: 'Swing' }
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setFilterCat(f.id)}
+              className={filterCat === f.id ? 'btn btn-primary' : 'btn'}
+              style={{ padding: '4px 10px', fontSize: '11px' }}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <select
+            aria-label="Sort strategies"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+            style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '11px' }}
+          >
+            <option value="PROFIT_FACTOR">Sort: Profit Factor</option>
+            <option value="LOW_DD">Sort: Lowest Drawdown</option>
+            <option value="WIN_RATE">Sort: Historical Win Rate</option>
+            <option value="MOST_TESTED">Sort: Most Tested</option>
+            <option value="RECENT">Sort: Recently Updated</option>
+          </select>
+          <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-gold" style={{ fontSize: '11px', padding: '5px 10px' }}>
+            + Create Custom in AI Backtesting
+          </button>
+        </div>
+      </div>
+
+      {/* Strategy Marketplace Grid */}
+      {loading ? (
+        <div className="responsive-2col">
+          <div className="skeleton" style={{ height: '180px' }} />
+          <div className="skeleton" style={{ height: '180px' }} />
+        </div>
+      ) : (
+        <div className="responsive-2col">
+          {filtered.map((st) => {
+            const perf = st.performance || {};
+            const hasVerifiedStats = perf.sampleStatus === 'VERIFIED';
+            return (
+              <div
+                key={st.id}
+                className="card"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'space-between',
+                  gap: '12px',
+                  borderColor: st.reserved ? 'var(--accent-gold)' : (st.enabled ? 'var(--accent-cyan)' : 'var(--border-color)')
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                    <div>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <strong style={{ fontSize: '15px' }}>{st.name}</strong>
+                        <span className="badge" style={{ fontSize: '9px', background: st.reserved ? 'rgba(214,180,106,0.16)' : 'rgba(32,201,166,0.12)', color: st.reserved ? 'var(--accent-gold)' : 'var(--accent-cyan)' }}>
+                          {st.reserved ? 'RESERVED SLOT' : (st.pricingTier || 'FREE')}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        {st.styleTag || st.category} · {(st.assets || []).slice(0, 4).join(', ')} · TF: {(st.timeframes || []).join(', ')}
+                      </div>
+                    </div>
+                    <span className="badge" style={{ fontSize: '9px', background: st.enabled ? 'rgba(32,201,151,0.16)' : 'var(--bg-secondary)', color: st.enabled ? 'var(--accent-green)' : 'var(--text-muted)' }}>
+                      {st.reserved ? 'UNAVAILABLE' : (st.enabled ? 'ACTIVE' : 'PAUSED')}
+                    </span>
+                  </div>
+
+                  <p style={{ fontSize: '12px', color: 'var(--accent-silver)', lineHeight: 1.5 }}>{st.description}</p>
+
+                  {st.reserved ? (
+                    <div style={{ padding: '10px', background: 'rgba(214,180,106,0.08)', border: '1px dashed rgba(214,180,106,0.4)', borderRadius: '6px', fontSize: '11px', color: 'var(--accent-gold)' }}>
+                      Awaiting Shubham&apos;s explicit entry/exit rules &amp; verification. No metrics or win rates are fabricated.
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '6px' }}>
+                      <div>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
+                        <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
+                        <strong className="mono">{hasVerifiedStats ? perf.profitFactor : '--'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
+                        <strong className="mono" style={{ color: 'var(--accent-red)' }}>{perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>
+                        <strong className="mono">{perf.totalTrades ?? 0} trades</strong>
+                      </div>
+                      <div style={{ gridColumn: '1 / span 4', fontSize: '10px', color: 'var(--text-muted)' }}>
+                        Testing Period ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
+                  <button type="button" onClick={() => setDetailStrat(st)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
+                    Strategy Details →
+                  </button>
+                  <div style={{ display: 'flex', gap: '6px' }}>
+                    {!st.reserved && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleActive(st)}
+                          className={st.enabled ? 'btn' : 'btn btn-primary'}
+                          style={{ fontSize: '11px', padding: '5px 12px' }}
+                        >
+                          {st.enabled ? 'Pause Strategy' : 'Select Strategy'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectStrategy?.(st);
+                            onNavigate('/paper');
+                          }}
+                          className="btn"
+                          style={{ fontSize: '11px', padding: '5px 10px' }}
+                        >
+                          Configure Risk
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Strategy Details Modal */}
+      {detailStrat && (
+        <div className="modal-backdrop" onClick={() => setDetailStrat(null)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+              <div>
+                <h3 style={{ fontSize: '16px', fontWeight: 800 }}>{detailStrat.name}</h3>
+                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{detailStrat.styleTag || detailStrat.category} · Version {detailStrat.version}</span>
+              </div>
+              <button type="button" onClick={() => setDetailStrat(null)} className="btn" style={{ padding: '4px 10px' }}>Close</button>
+            </div>
+            <div style={{ fontSize: '12px', lineHeight: 1.6 }}>
+              <strong>What it does:</strong> {detailStrat.description}
+            </div>
+            <div className="responsive-2col" style={{ fontSize: '12px' }}>
+              <div style={{ padding: '10px', background: 'var(--bg-primary)', borderRadius: '6px' }}>
+                <strong style={{ color: 'var(--accent-cyan)' }}>Entry Rules</strong>
+                <ul style={{ paddingLeft: '16px', marginTop: '6px' }}>
+                  {(detailStrat.entryRules || []).map((r, i) => <li key={i}>{r}</li>)}
+                </ul>
+              </div>
+              <div style={{ padding: '10px', background: 'var(--bg-primary)', borderRadius: '6px' }}>
+                <strong style={{ color: 'var(--accent-gold)' }}>Exit &amp; Risk Controls</strong>
+                <ul style={{ paddingLeft: '16px', marginTop: '6px' }}>
+                  {(detailStrat.exitRules || []).map((r, i) => <li key={i}>{r}</li>)}
+                  <li>Stop Rule: {detailStrat.stopRule} · Min R:R {detailStrat.minRRR}</li>
+                </ul>
+              </div>
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)', padding: '8px 10px', background: 'var(--bg-primary)', borderRadius: '6px' }}>
+              <strong>Limitations &amp; Disclosure:</strong> {detailStrat.limitations || 'Historical performance uses deterministic spread/slippage assumptions and does not represent future outcomes.'}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 ```
@@ -23393,7 +24896,7 @@ export function TradingWorkspace({
 
   useEffect(() => {
     if (!splitChartMode) return;
-    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}/${selectedTimeframe}?limit=200`)
+    fetch(`/api/candles/${encodeURIComponent(secondarySymbol)}?timeframe=${selectedTimeframe}&limit=200`)
       .then((r) => r.json())
       .then((j) => { if (j.data) setSecondaryCandles(j.data); })
       .catch(() => {});
@@ -24152,22 +25655,42 @@ export const ROUTE_TABLE = {
   '/dashboard': {
     path: '/dashboard',
     view: 'OVERVIEW',
-    title: 'Control Centre',
+    title: 'Home',
     section: 'Overview',
-    description: 'SID Intelligence Centre, market status, monitored assets, and contextual next steps',
+    description: 'Live market prices, today’s verified AI decision, alerts & quick navigation',
     parentPath: '/',
     protected: true,
     helpTopicId: 'navigation-command'
+  },
+  '/charts': {
+    path: '/charts',
+    view: 'CHARTS',
+    title: 'Charts',
+    section: 'Markets',
+    description: 'Dedicated full-screen interactive candlesticks, drawing tools & indicators',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'trading-workspace'
   },
   '/workspace': {
     path: '/workspace',
     view: 'TERMINAL',
     title: 'Trading Workspace',
-    section: 'Market Intelligence',
-    description: '3-panel resizable watchlist, advanced chart, AI structure intelligence & live positions drawer',
+    section: 'Markets',
+    description: '3-panel watchlist, chart, decision panel & live execution drawer',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'trading-workspace'
+  },
+  '/strategies': {
+    path: '/strategies',
+    view: 'STRATEGIES',
+    title: 'Strategy Marketplace',
+    section: 'Strategies',
+    description: 'Browse verified strategies, inspect performance metrics & choose active rules',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'backtesting-replay'
   },
   '/scanner': {
     path: '/scanner',
@@ -24212,9 +25735,9 @@ export const ROUTE_TABLE = {
   '/paper': {
     path: '/paper',
     view: 'PAPER',
-    title: 'Strategies, Portfolio & Risk',
-    section: 'Algorithmic Trading',
-    description: 'Strategy Registry, Autonomous Paper Bot, 13-Gate Risk Firewall & Execution Desk',
+    title: 'Strategy Risk Desk',
+    section: 'Risk & Execution',
+    description: 'Simple risk-per-trade settings, stop/target controls, order sizing & Paper vs Live mode',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'risk-paper-execution'
@@ -24222,9 +25745,9 @@ export const ROUTE_TABLE = {
   '/backtesting': {
     path: '/backtesting',
     view: 'RESEARCH',
-    title: 'Backtesting & Time Machine',
+    title: 'AI Backtesting Studio',
     section: 'Analytics',
-    description: 'Point-in-time historical BacktestEngine, 70/30 Walk-Forward OOS, Concept Edge Lab & CUSUM Drift',
+    description: 'Describe a strategy in plain English, confirm extracted rules & verify on historical bars',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'backtesting-replay'
@@ -24283,9 +25806,9 @@ export const ROUTE_TABLE = {
 
 export const PATH_ALIASES = {
   '/overview': '/dashboard',
+  '/home': '/dashboard',
   '/terminal': '/workspace',
   '/analysis': '/workspace',
-  '/strategies': '/paper',
   '/portfolio': '/paper',
   '/risk': '/paper',
   '/account': '/settings',
@@ -27537,14 +29060,14 @@ export function evaluateConfluence(evidenceList = []) {
   const totalEvidence = bullScore + bearScore;
 
   // Directional thresholds (out of 100 max group weight)
-  const direction = netDiff >= 10 ? 'bull' : netDiff <= -10 ? 'bear' : 'neutral';
+  const direction = netDiff >= 8 ? 'bull' : netDiff <= -8 ? 'bear' : 'neutral';
 
   const dominantGroups = direction === 'bear' ? bearGroups : bullGroups;
   const dominantScore = direction === 'bear' ? bearScore : bullScore;
   const opposingScore = direction === 'bear' ? bullScore : bearScore;
 
-  // Penalize dominant score smoothly when counter-evidence is strong
-  const penalty = opposingScore * 0.45;
+  // Penalize dominant score smoothly when counter-evidence is present
+  const penalty = opposingScore * 0.38;
   const effectiveScore = direction === 'neutral'
     ? Math.max(0, Math.min(55, Math.max(bullScore, bearScore) - penalty))
     : Math.max(0, Math.min(100, dominantScore - penalty));
@@ -29590,6 +31113,7 @@ import { detectChartPatterns } from '../classical/ChartPatterns.js';
 import { analyzeVolume, calculateVolumeProfile, calculateCVD } from '../volume/Volume.js';
 import { ORBScanner } from '../classical/ORBScanner.js';
 import { SignalEngine } from './SignalEngine.js';
+import { evaluateConfluence } from '../confluence/Confluence.js';
 import { riskEngine } from '../risk/RiskEngine.js';
 import { getSymbolSpec, VETO_REASONS, TIMEFRAME_MS } from '@trading-platform/shared';
 
@@ -29687,6 +31211,25 @@ export class AlgoAnalyzer {
           risks: ['Minimum 25 closed bars required for reliable analysis'],
           invalidation: 'Waiting for sufficient closed history',
           tradePlan: null
+        },
+        decisionSummary: {
+          marketAnalysis: {
+            trend: 'INSUFFICIENT_DATA',
+            momentum: 'Neutral',
+            summary: `Collected ${closedBars.length}/25 closed bars on ${symbol} ${timeframe}.`
+          },
+          tradeDecision: {
+            status: 'INSUFFICIENT_MARKET_DATA',
+            label: 'INSUFFICIENT MARKET DATA',
+            direction: 'neutral',
+            reason: `Need at least 25 closed bars for reliable analysis (${closedBars.length} loaded).`,
+            riskLevel: 'MODERATE',
+            invalidation: 'Waiting for sufficient market history'
+          },
+          executionDecision: {
+            status: 'BLOCKED',
+            reason: 'Insufficient historical bar depth'
+          }
         }
       };
     }
@@ -30125,6 +31668,79 @@ export class AlgoAnalyzer {
       invalidationText = `Close above key structural high ${latestHigh.price.toFixed(precision)}`;
     }
 
+    // Separate 3 clean institutional decision layers (Market Analysis vs Trade Decision vs Execution Decision)
+    const rawConfluence = evaluateConfluence(evidence);
+    const hasCriticalFeedGap = dataMode === 'OFFLINE' || (dataHealth < 40 && closedBars.length < 25);
+    const hasBlockedExecution = combinedVetoes.length > 0 || dataHealth < 60 || ['CLOSED', 'STALE', 'CACHED', 'OFFLINE', 'SYNTHETIC'].includes(dataMode);
+
+    let tradeStatus = 'NO_VALID_SETUP';
+    let tradeLabel = 'NO VALID SETUP';
+    let decisionDirection = signal.direction !== 'neutral' ? signal.direction : rawConfluence.direction;
+    let conciseReason = '';
+
+    if (hasCriticalFeedGap) {
+      tradeStatus = 'INSUFFICIENT_MARKET_DATA';
+      tradeLabel = 'INSUFFICIENT MARKET DATA';
+      conciseReason = 'Market feed is offline or has insufficient closed candles.';
+    } else if (signal.state === 'INVALIDATED') {
+      tradeStatus = 'SETUP_INVALIDATED';
+      tradeLabel = 'SETUP INVALIDATED';
+      conciseReason = invalidationText || 'Prior setup invalidated by opposing structure break.';
+    } else if (signal.state === 'CONFIRMED' || signal.state === 'POTENTIAL') {
+      tradeStatus = signal.direction === 'bear' ? 'SELL_OPPORTUNITY' : 'BUY_OPPORTUNITY';
+      tradeLabel = signal.direction === 'bear' ? 'SELL OPPORTUNITY' : 'BUY OPPORTUNITY';
+      conciseReason = signal.reasons.slice(0, 2).map(r => r.text).join(' • ') || `${structure.trend} structure & momentum aligned (${signal.score}/100).`;
+    } else if (
+      signal.state === 'WATCH' ||
+      (rawConfluence.direction !== 'neutral' && rawConfluence.score >= 38)
+    ) {
+      tradeStatus = 'WAITING_FOR_CONFIRMATION';
+      tradeLabel = 'WAITING FOR CONFIRMATION';
+      decisionDirection = rawConfluence.direction;
+      conciseReason = combinedVetoes.length > 0
+        ? `Bias is ${rawConfluence.direction === 'bull' ? 'bullish' : 'bearish'} (${structure.trend}), paused on ${combinedVetoes[0]}.`
+        : (rawConfluence.reasons[0]?.text || `Developing ${rawConfluence.direction} bias (${rawConfluence.score}/100) awaiting confirmation.`);
+    } else {
+      tradeStatus = 'NO_VALID_SETUP';
+      tradeLabel = 'NO VALID SETUP';
+      conciseReason = `Market is ${structure.trend.toLowerCase()} with mixed or balanced momentum (${rawConfluence.score}/100).`;
+    }
+
+    const riskLevel = (atr / analysisPrice) > 0.015 || combinedVetoes.some(v => v.includes('NEWS') || v.includes('SPREAD'))
+      ? 'HIGH'
+      : (signal.state === 'CONFIRMED' && htfInfo?.bias === decisionDirection ? 'LOW' : 'MODERATE');
+
+    const executionDecision = hasBlockedExecution
+      ? {
+          status: 'BLOCKED',
+          reason: combinedVetoes[0] || `Execution gated while market feed is ${dataMode} (health ${dataHealth}/100)`
+        }
+      : (dataMode === 'DELAYED'
+          ? { status: 'CAUTION', reason: 'Feed delayed; verify live quote before placing orders.' }
+          : { status: 'READY', reason: 'Live feed & pre-trade checks active in Paper Mode.' });
+
+    const decisionSummary = {
+      marketAnalysis: {
+        trend: structure.trend,
+        bias: rawConfluence.direction,
+        rsi: rsi ? Number(rsi.toFixed(1)) : null,
+        htfBias: htfInfo?.bias || 'neutral',
+        keySupport: nearestSupport?.level ? Number(nearestSupport.level.toFixed(precision)) : null,
+        keyResistance: nearestResistance?.level ? Number(nearestResistance.level.toFixed(precision)) : null,
+        summary: `${structure.trend}${rsi ? ` • RSI ${rsi.toFixed(0)}` : ''}${htfInfo?.bias && htfInfo.bias !== 'neutral' ? ` • HTF ${htfInfo.bias.toUpperCase()}` : ''}`
+      },
+      tradeDecision: {
+        status: tradeStatus,
+        label: tradeLabel,
+        direction: decisionDirection,
+        score: signal.score > 0 ? signal.score : rawConfluence.score,
+        reason: conciseReason,
+        riskLevel,
+        invalidation: invalidationText
+      },
+      executionDecision
+    };
+
     return {
       symbol,
       timeframe,
@@ -30213,7 +31829,8 @@ export class AlgoAnalyzer {
         ...signal,
         invalidation: invalidationText,
         tradePlan
-      }
+      },
+      decisionSummary
     };
   }
 }
@@ -30405,11 +32022,11 @@ export class SignalEngine {
         targetState = 'INVALIDATED';
       }
     } else {
-      if (confluence.score >= 70 && confluence.confidence >= 55 && confluence.direction !== 'neutral') {
+      if (confluence.score >= 68 && confluence.confidence >= 52 && confluence.direction !== 'neutral') {
         targetState = 'CONFIRMED';
-      } else if (confluence.score >= 55 && confluence.direction !== 'neutral') {
+      } else if (confluence.score >= 50 && confluence.direction !== 'neutral') {
         targetState = 'POTENTIAL';
-      } else if (confluence.score >= 40) {
+      } else if (confluence.score >= 35) {
         targetState = 'WATCH';
       } else {
         targetState = 'NO_TRADE';
@@ -54741,6 +56358,64 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     });
     assert.equal(restoreRes.status, 200);
     assert.equal((await restoreRes.json()).data.restored, true);
+
+    // REG-36..40: DecisionSummary 3 layers, SHUBHAM'S STRATEGY reserved slot, Marketplace real stats, AI rule parser & run-rules
+    const { AlgoAnalyzer } = await import('@trading-platform/engine');
+    const ana = AlgoAnalyzer.analyze({ symbol: 'BTCUSDT', timeframe: '5m', bars: tfBars, dataHealth: 95, dataMode: 'LIVE' });
+    assert.ok(ana.decisionSummary?.marketAnalysis);
+    assert.ok(['BUY_OPPORTUNITY', 'SELL_OPPORTUNITY', 'WAITING_FOR_CONFIRMATION', 'NO_VALID_SETUP', 'SETUP_INVALIDATED', 'INSUFFICIENT_MARKET_DATA'].includes(ana.decisionSummary.tradeDecision.status));
+    assert.ok(['READY', 'CAUTION', 'BLOCKED'].includes(ana.decisionSummary.executionDecision.status));
+
+    const mktRes = await fetch(`${srv.baseUrl}/api/strategies/marketplace`, { headers: { Authorization: `Bearer ${token}` } });
+    assert.equal(mktRes.status, 200);
+    const mktJson = await mktRes.json();
+    const shubhamSlot = mktJson.data.find(s => s.id === 'strat-shubham-personal');
+    assert.ok(shubhamSlot);
+    assert.equal(shubhamSlot.name, "SHUBHAM'S STRATEGY");
+    assert.equal(shubhamSlot.reserved, true);
+    assert.equal(shubhamSlot.available, false);
+    assert.equal(shubhamSlot.performance.winRate, null);
+
+    // Cannot activate SHUBHAM'S STRATEGY via PATCH until explicit rules are implemented
+    const enableShubham = await fetch(`${srv.baseUrl}/api/strategies/strat-shubham-personal`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ enabled: true })
+    });
+    assert.notEqual(enableShubham.status, 200);
+
+    // AI Strategy Rule Extraction (valid vs ambiguous)
+    const ambigRes = await fetch(`${srv.baseUrl}/api/backtest/parse-strategy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: 'Trade with RSI somehow when price moves.' })
+    });
+    assert.equal(ambigRes.status, 200);
+    const ambigJson = await ambigRes.json();
+    assert.equal(ambigJson.data.ambiguous, true);
+    assert.equal(ambigJson.data.parsed, null);
+
+    const parseRes = await fetch(`${srv.baseUrl}/api/backtest/parse-strategy`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ description: 'Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit when opposite crossover occurs.' })
+    });
+    assert.equal(parseRes.status, 200);
+    const parseJson = await parseRes.json();
+    assert.equal(parseJson.data.ambiguous, false);
+    assert.equal(parseJson.data.parsed.fastPeriod, 20);
+    assert.equal(parseJson.data.parsed.slowPeriod, 50);
+    assert.equal(parseJson.data.parsed.rsiRule.threshold, 55);
+
+    const runRulesRes = await fetch(`${srv.baseUrl}/api/backtest/run-rules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ symbol: 'BTCUSD', timeframe: '5m', rules: parseJson.data.parsed })
+    });
+    assert.equal(runRulesRes.status, 200);
+    const runRulesJson = await runRulesRes.json();
+    assert.ok(Array.isArray(runRulesJson.data.equityCurve));
+    assert.ok(runRulesJson.data.testedPeriod.includes('bars'));
   } finally {
     await srv.close();
   }

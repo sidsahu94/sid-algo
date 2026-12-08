@@ -102,11 +102,11 @@ export class SignalEngine {
         targetState = 'INVALIDATED';
       }
     } else {
-      if (confluence.score >= 70 && confluence.confidence >= 55 && confluence.direction !== 'neutral') {
+      if (confluence.score >= 68 && confluence.confidence >= 52 && confluence.direction !== 'neutral') {
         targetState = 'CONFIRMED';
-      } else if (confluence.score >= 55 && confluence.direction !== 'neutral') {
+      } else if (confluence.score >= 50 && confluence.direction !== 'neutral') {
         targetState = 'POTENTIAL';
-      } else if (confluence.score >= 40) {
+      } else if (confluence.score >= 35) {
         targetState = 'WATCH';
       } else {
         targetState = 'NO_TRADE';

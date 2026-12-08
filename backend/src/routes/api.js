@@ -20,6 +20,11 @@ import {
   verifySignalChain,
   BacktestEngine,
   calculateEMA,
+  calculateSMA,
+  calculateRSI,
+  calculateMACD,
+  calculateBollingerBands,
+  calculateSupertrend,
   calculateATR,
   detectLiquidityPools,
   detectFractalSwings,
@@ -548,8 +553,9 @@ apiRouter.get('/docs', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/candles/:symbol', asyncHandler(async (req, res) => {
-  const sym = validateSymbolParam(req.params.symbol);
-  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
 
   const timeframe = String(req.query.timeframe || '1m');
   if (!VALID_TIMEFRAMES.has(timeframe)) {
@@ -1181,9 +1187,13 @@ apiRouter.post('/risk/kill-switch/release', requireOperatorAuth, (req, res) => {
   res.json({ data: { active: false, config: riskFirewall.getConfig(), portfolio: paperBroker.getPortfolio() } });
 });
 
-// 4D2. Configurable Strategy Builder & Engine CRUD
+// 4D2. Configurable Strategy Builder, Marketplace Catalog & Engine CRUD
 apiRouter.get('/strategies', (req, res) => {
   res.json({ data: strategyService.getStrategies() });
+});
+
+apiRouter.get('/strategies/marketplace', (req, res) => {
+  res.json({ data: strategyService.getMarketplaceCatalog() });
 });
 
 apiRouter.get('/strategies/performance', requireOperatorAuth, (req, res) => {
@@ -1867,6 +1877,128 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
   });
 
   res.json({ data: { params: { symbol: sym, timeframe: tf, fastPeriod, slowPeriod, stopMult, tpMult, lots }, ...result } });
+}));
+
+apiRouter.post('/backtest/parse-strategy', requireOperatorAuth, (req, res) => {
+  const out = aiService.parseStrategyDescription(req.body?.description || '', {
+    symbol: validateSymbolParam(req.body?.symbol) || 'BTCUSDT',
+    timeframe: VALID_TIMEFRAMES.has(String(req.body?.timeframe)) ? String(req.body.timeframe) : '5m'
+  });
+  res.json({ data: out });
+});
+
+apiRouter.post('/backtest/run-rules', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const rules = req.body?.rules;
+  if (!rules || typeof rules !== 'object' || !rules.ruleType) {
+    return res.status(400).json({ error: { code: 'INVALID_RULES', message: 'Confirmed structured rules from AI rule parser are required.' } });
+  }
+  const reqSym = validateSymbolParam(req.body?.symbol || rules.symbol || 'BTCUSDT') || 'BTCUSDT';
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(reqSym) : reqSym;
+  const tf = VALID_TIMEFRAMES.has(String(req.body?.timeframe || rules.timeframe)) ? String(req.body?.timeframe || rules.timeframe) : '5m';
+  const initialCapital = Math.min(1000000, Math.max(500, Number(req.body?.initialCapital) || 25000));
+  const lots = Math.min(20, Math.max(0.01, Number(req.body?.lots) || 0.1));
+  const spreadPips = Math.min(20, Math.max(0, Number(req.body?.spreadPips ?? 1.0)));
+  const slippagePips = Math.min(20, Math.max(0, Number(req.body?.slippagePips ?? 0.5)));
+  const commissionPerLot = Math.min(50, Math.max(0, Number(req.body?.commissionPerLot ?? 5.0)));
+  const limitBars = Math.min(1000, Math.max(60, Number(req.body?.limitBars) || 300));
+
+  let candles = db.getCandles(sym, tf, limitBars);
+  if (candles.length < 60) {
+    candles = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: limitBars });
+  }
+  const slowPeriod = Math.min(200, Math.max(5, Number(rules.slowPeriod) || 50));
+  if (candles.length < Math.max(40, slowPeriod + 5)) {
+    return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
+  }
+
+  const bt = new BacktestEngine({
+    symbol: sym,
+    timeframe: tf,
+    candles,
+    initialCapital,
+    spreadPips,
+    slippagePips,
+    commissionPerLot,
+    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+  });
+
+  const fastPeriod = Math.min(100, Math.max(2, Number(rules.fastPeriod) || 20));
+  const slMult = Math.min(5, Math.max(0.5, Number(rules.stopAtrMult) || 1.5));
+  const tpMult = Math.min(10, Math.max(1.0, Number(rules.tpAtrMult) || 3.0));
+  const rsiRule = rules.rsiRule || null;
+
+  const result = bt.run((view) => {
+    const bars = view.getBars();
+    if (bars.length <= slowPeriod + 2) return null;
+    const closes = bars.map(b => b.close);
+    const idx = closes.length - 1;
+    const prev = idx - 1;
+    const atr = calculateATR(bars, 14)[idx];
+    if (!atr) return null;
+
+    if (rsiRule) {
+      const rsi = calculateRSI(closes, 14)[idx];
+      if (rsi == null) return null;
+      if (rsiRule.comparator === '>' && !(rsi > rsiRule.threshold)) return null;
+      if (rsiRule.comparator === '<' && !(rsi < rsiRule.threshold)) return null;
+    }
+
+    if (rules.ruleType === 'SUPERTREND') {
+      const st = calculateSupertrend(bars, 10, 3.0);
+      if (!st[idx] || !st[prev]) return null;
+      if (st[prev].direction !== 'bull' && st[idx].direction === 'bull') {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      }
+      if (st[prev].direction !== 'bear' && st[idx].direction === 'bear') {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      }
+      return null;
+    }
+
+    if (rules.ruleType === 'MACD') {
+      const macd = calculateMACD(closes, 12, 26, 9);
+      if (!macd[idx] || !macd[prev]) return null;
+      if (macd[prev].histogram <= 0 && macd[idx].histogram > 0) {
+        return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      }
+      if (macd[prev].histogram >= 0 && macd[idx].histogram < 0) {
+        return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      }
+      return null;
+    }
+
+    if (rules.ruleType === 'BOLLINGER') {
+      const bb = calculateBollingerBands(closes, 20, 2)[idx];
+      if (!bb) return null;
+      if (closes[idx] <= bb.lower) return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+      if (closes[idx] >= bb.upper) return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+      return null;
+    }
+
+    const maFn = rules.maType === 'SMA' ? calculateSMA : calculateEMA;
+    const fast = maFn(closes, fastPeriod);
+    const slow = maFn(closes, slowPeriod);
+    if (!fast[idx] || !slow[idx] || !fast[prev] || !slow[prev]) return null;
+    if (fast[prev] <= slow[prev] && fast[idx] > slow[idx]) {
+      return { signal: 'BUY', stopLoss: closes[idx] - slMult * atr, takeProfit: closes[idx] + tpMult * atr, lots };
+    }
+    if (rules.maDirectionBias !== 'LONG_ONLY' && fast[prev] >= slow[prev] && fast[idx] < slow[idx]) {
+      return { signal: 'SELL', stopLoss: closes[idx] + slMult * atr, takeProfit: closes[idx] - tpMult * atr, lots };
+    }
+    return null;
+  });
+
+  const testedPeriod = candles.length >= 2
+    ? `${new Date(candles[0].timestamp).toISOString().slice(0, 10)} to ${new Date(candles[candles.length - 1].timestamp).toISOString().slice(0, 10)} (${candles.length} bars)`
+    : `${candles.length} bars`;
+
+  res.json({
+    data: {
+      ...result,
+      testedPeriod,
+      rules
+    }
+  });
 }));
 
 apiRouter.post('/research/compare-strategies', requireOperatorAuth, asyncHandler(async (req, res) => {

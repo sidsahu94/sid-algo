@@ -38,13 +38,21 @@ class ProviderRegistry {
     return Array.from(this.providers.values());
   }
 
+  normalizeSymbol(symbol) {
+    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    if (sym === 'BTCUSD') return 'BTCUSDT';
+    if (sym === 'ETHUSD') return 'ETHUSDT';
+    if (sym === 'SOLUSD') return 'SOLUSDT';
+    return sym;
+  }
+
   isCryptoSymbol(symbol) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     return sym.endsWith('USDT') || sym.endsWith('USDC') || sym === 'BTCUSD' || sym === 'ETHUSD';
   }
 
   resolveProvider(symbol) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     if (sym.endsWith('USDT') || sym.endsWith('USDC')) {
       return this.bybit;
     }
@@ -60,7 +68,8 @@ class ProviderRegistry {
    * Only falls back to SyntheticProvider when allowSynthetic=true or ENABLE_SYNTHETIC_FALLBACK=true.
    */
   async fetchHistoricalWithFailover({ symbol, timeframe = '1m', limit = 200, customRange = null, allowSynthetic = false }) {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const rawSym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '').trim();
+    const sym = this.normalizeSymbol(rawSym);
     const primary = this.resolveProvider(sym);
     let bars = await primary.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
 
@@ -80,11 +89,11 @@ class ProviderRegistry {
       bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
-    return bars || [];
+    return (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
   }
 
   syncWatchlistSubscription(symbol, action = 'add') {
-    const sym = String(symbol || '').toUpperCase().replace(/[/_-]/g, '');
+    const sym = this.normalizeSymbol(symbol);
     if (!sym) return;
     const isCrypto = sym.endsWith('USDT') || sym.endsWith('USDC');
 

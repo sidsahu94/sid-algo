@@ -84,10 +84,11 @@ export class DataHealthTracker {
       score = Math.min(score, 50);
     }
 
-    // Freshness against actual market quote timestamp (45s grace for REST polling; deeper degradation past 60s)
+    // Freshness against actual market quote timestamp (45s grace for WS/unknown feeds; 150s grace for REST pollers)
+    const staleGraceMs = stat.transport === 'POLL' ? 150000 : 45000;
     const tickAgeMs = Math.max(0, Date.now() - stat.lastTickTs);
-    if (tickAgeMs > 45000) {
-      score -= Math.min(55, Math.floor((tickAgeMs - 45000) / 3000));
+    if (tickAgeMs > staleGraceMs) {
+      score -= Math.min(55, Math.floor((tickAgeMs - staleGraceMs) / 3000));
     }
 
     // Outlier rate penalty

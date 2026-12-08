@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-12-07T20:17:50.059Z",
+  "timestamp": "2026-12-08T06:40:35.138Z",
   "thresholds": {
     "apiHealthzP95Ms": 50,
     "apiAnalysisP95Ms": 250,
@@ -10,35 +10,35 @@
   "benchmarks": {
     "apiHealthz": {
       "requests": 100,
-      "throughputRps": 178.1,
-      "p50Ms": 67.58,
-      "p95Ms": 191.73,
-      "p99Ms": 196.34,
+      "throughputRps": 200.4,
+      "p50Ms": 61.74,
+      "p95Ms": 146.63,
+      "p99Ms": 160.31,
       "errorRatePct": 0
     },
     "apiAnalysis": {
       "requests": 25,
-      "throughputRps": 43.2,
-      "p50Ms": 3.49,
-      "p95Ms": 15.15,
-      "p99Ms": 485.15,
+      "throughputRps": 39.8,
+      "p50Ms": 3.44,
+      "p95Ms": 12.01,
+      "p99Ms": 521.33,
       "errorRatePct": 0
     },
     "websocketFanout": {
       "clients": 10,
       "framesBroadcast": 50,
       "totalFramesDelivered": 510,
-      "elapsedMs": 138.54
+      "elapsedMs": 149.96
     },
     "ingestion1000Ticks": {
       "ticks": 1000,
-      "elapsedMs": 35.53,
-      "ticksPerSec": 28143,
-      "heapDeltaMb": 1.47
+      "elapsedMs": 75.04,
+      "ticksPerSec": 13327,
+      "heapDeltaMb": 1.49
     },
     "backtest480Bars": {
       "bars": 480,
-      "elapsedMs": 61.34
+      "elapsedMs": 71.37
     }
   }
 }

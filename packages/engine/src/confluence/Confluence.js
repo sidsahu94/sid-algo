@@ -49,14 +49,14 @@ export function evaluateConfluence(evidenceList = []) {
   const totalEvidence = bullScore + bearScore;
 
   // Directional thresholds (out of 100 max group weight)
-  const direction = netDiff >= 10 ? 'bull' : netDiff <= -10 ? 'bear' : 'neutral';
+  const direction = netDiff >= 8 ? 'bull' : netDiff <= -8 ? 'bear' : 'neutral';
 
   const dominantGroups = direction === 'bear' ? bearGroups : bullGroups;
   const dominantScore = direction === 'bear' ? bearScore : bullScore;
   const opposingScore = direction === 'bear' ? bullScore : bearScore;
 
-  // Penalize dominant score smoothly when counter-evidence is strong
-  const penalty = opposingScore * 0.45;
+  // Penalize dominant score smoothly when counter-evidence is present
+  const penalty = opposingScore * 0.38;
   const effectiveScore = direction === 'neutral'
     ? Math.max(0, Math.min(55, Math.max(bullScore, bearScore) - penalty))
     : Math.max(0, Math.min(100, dominantScore - penalty));
