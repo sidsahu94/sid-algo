@@ -5,7 +5,7 @@
   ],
   "exitCode": 0,
   "ok": true,
-  "durationMs": 2202,
+  "durationMs": 1864,
   "total": 2,
   "passed": 1,
   "failed": 0,
@@ -16,5 +16,5 @@
     "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
   ],
   "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 1229.9257\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 9.8541\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 2077.6672\n"
+  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 939.2031\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 8.4209\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 1752.3759\n"
 }

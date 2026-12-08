@@ -38,11 +38,10 @@ export function OverviewView({
     : DEFAULT_HOME_SYMBOLS;
 
   useEffect(() => {
-    fetch('/api/alerts', { credentials: 'include' })
+    fetch('/api/alerts/notifications', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (j?.notifications) setRecentAlerts(j.notifications.slice(0, 3));
-        else if (j?.data?.rules) setRecentAlerts([]);
+        if (Array.isArray(j?.data)) setRecentAlerts(j.data.slice(0, 3));
       })
       .catch(() => {});
   }, []);

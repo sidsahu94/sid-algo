@@ -1,6 +1,6 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-08T06:39:32.486Z`
+Generated at: `2026-12-08T06:48:00.754Z`
 Total source/doc files included: **218**
 
 ## Repository File Tree
@@ -20768,11 +20768,10 @@ export function OverviewView({
     : DEFAULT_HOME_SYMBOLS;
 
   useEffect(() => {
-    fetch('/api/alerts', { credentials: 'include' })
+    fetch('/api/alerts/notifications', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (j?.notifications) setRecentAlerts(j.notifications.slice(0, 3));
-        else if (j?.data?.rules) setRecentAlerts([]);
+        if (Array.isArray(j?.data)) setRecentAlerts(j.data.slice(0, 3));
       })
       .catch(() => {});
   }, []);
@@ -22399,8 +22398,8 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
       </div>
 
       {/* Main Responsive Split Area */}
-      <div className="replay-layout">
-        <div style={{ minHeight: '260px', position: 'relative' }}>
+      <div className="replay-layout" style={{ flex: 1, minHeight: '420px' }}>
+        <div style={{ minHeight: '380px', height: '100%', position: 'relative' }}>
           <Chart
             symbol={symbol}
             timeframe={timeframe}

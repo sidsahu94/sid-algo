@@ -155,8 +155,8 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
       </div>
 
       {/* Main Responsive Split Area */}
-      <div className="replay-layout">
-        <div style={{ minHeight: '260px', position: 'relative' }}>
+      <div className="replay-layout" style={{ flex: 1, minHeight: '420px' }}>
+        <div style={{ minHeight: '380px', height: '100%', position: 'relative' }}>
           <Chart
             symbol={symbol}
             timeframe={timeframe}
