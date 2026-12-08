@@ -275,6 +275,7 @@ export function OverviewView({
           <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>Quick Access</span>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
             {[
+              { path: '/ema-observer', label: '10/200 EMA Observer' },
               { path: '/charts', label: 'Charts' },
               { path: '/strategies', label: 'Strategies' },
               { path: '/backtesting', label: 'Backtesting' },

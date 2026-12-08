@@ -5,6 +5,7 @@ export const SIDEBAR_SECTIONS = [
     group: 'HOME',
     items: [
       { path: '/dashboard', label: 'Home', icon: '◈' },
+      { path: '/ema-observer', label: '10/200 EMA Observer', icon: '◎' },
       { path: '/charts', label: 'Charts', icon: '∿' },
       { path: '/strategies', label: 'Strategies', icon: '★' },
       { path: '/news', label: 'News', icon: '▤' }

@@ -47,7 +47,8 @@ import {
   autoTrader,
   strategyService,
   authService,
-  helpService
+  helpService,
+  emaObserver
 } from '../services/platformContainer.js';
 import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
@@ -2337,3 +2338,166 @@ apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
   db.flushSnapshot?.();
   res.json({ data: { restored: true, keys: Object.keys(safePayload), restoredAt: Date.now() } });
 });
+
+// 12. SHUBHAM GADEKAR — 10 EMA REJECTION + 200 EMA MAGNETIC LINE (Market Observation & Alerts Only)
+apiRouter.get('/ema-observer/status', asyncHandler(async (req, res) => {
+  const cfg = emaObserver.configService.getConfig();
+  for (const sym of cfg.instruments) {
+    for (const tf of cfg.timeframes) {
+      if (db.getCandles(sym, tf, 300).length < 220) {
+        const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 }).catch(() => []);
+        for (const bar of bars) db.saveCandle(bar);
+      }
+    }
+  }
+  res.json({ data: emaObserver.getStatusSummary() });
+}));
+
+apiRouter.get('/ema-observer/config', (req, res) => {
+  res.json({ data: emaObserver.configService.getConfig() });
+});
+
+apiRouter.put('/ema-observer/config', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const updated = emaObserver.configService.updateConfig(req.body || {});
+  const watchlistSet = new Set(db.getWatchlist());
+  const nextWatchlist = [...watchlistSet];
+  let watchlistChanged = false;
+  for (const sym of updated.instruments) {
+    providerRegistry.syncWatchlistSubscription?.(sym, 'add');
+    if (!watchlistSet.has(sym)) {
+      nextWatchlist.push(sym);
+      watchlistChanged = true;
+    }
+  }
+  if (watchlistChanged) {
+    db.setWatchlist(nextWatchlist);
+  }
+  // Trigger background historical warmup without blocking settings save
+  emaObserver.warmupSubscribed().catch(() => {});
+  res.json({ data: updated });
+}));
+
+apiRouter.get('/ema-observer/candles/:symbol', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
+  }
+  const limit = Math.min(300, Math.max(20, Number(req.query.limit) || 260));
+  if (db.getCandles(sym, timeframe, 300).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  res.json({ data: emaObserver.getChartBundle(sym, timeframe, limit) });
+}));
+
+apiRouter.get('/ema-observer/alerts', (req, res) => {
+  const symbol = req.query.symbol ? String(req.query.symbol).toUpperCase().replace(/[/_-]/g, '') : 'ALL';
+  const timeframe = req.query.timeframe ? String(req.query.timeframe) : 'ALL';
+  const category = req.query.category ? String(req.query.category) : 'ALL';
+  const emaType = req.query.emaType ? String(req.query.emaType) : 'ALL';
+  const regime = req.query.regime ? String(req.query.regime) : 'ALL';
+  const deliveryState = req.query.deliveryState ? String(req.query.deliveryState) : 'ALL';
+  const state = req.query.state ? String(req.query.state) : 'ALL';
+  const dateFrom = req.query.dateFrom ? Number(req.query.dateFrom) : null;
+  const dateTo = req.query.dateTo ? Number(req.query.dateTo) : null;
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+
+  const events = emaObserver.lifecycle.queryEvents({ symbol, timeframe, category, emaType, regime, deliveryState, state, dateFrom, dateTo, limit });
+  const notifications = emaObserver.notifier.listNotifications(80);
+  res.json({
+    data: {
+      events,
+      unreadCount: notifications.unreadCount,
+      notifications: notifications.items
+    }
+  });
+});
+
+apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
+  }
+  if (db.getCandles(sym, timeframe, 300).length < 120) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const evaluated = emaObserver.evaluateSymbolTimeframe(sym, timeframe, { triggerMode: 'REGIME_QUERY', suppressAlerts: true });
+  res.json({
+    data: {
+      symbol: sym,
+      timeframe,
+      marketRegime: evaluated.snapshot.marketRegime,
+      interactionState: evaluated.snapshot.interactionState,
+      feedHealth: evaluated.snapshot.feedHealth
+    }
+  });
+}));
+
+apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.body?.symbol || 'XAUUSD');
+  const timeframe = String(req.body?.timeframe || '5m');
+  if (!rawSym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  if (db.getCandles(sym, timeframe, 500).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.runHistoricalValidation({
+    symbol: sym,
+    timeframe,
+    configPatch: req.body?.configPatch || {},
+    walkForwardSplitPct: req.body?.walkForwardSplitPct || 0.7
+  });
+  res.json({ data: result });
+}));
+
+apiRouter.get('/ema-observer/alerts/:id', (req, res) => {
+  const detail = emaObserver.lifecycle.getEventById(req.params.id);
+  if (!detail) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Observation alert event not found' } });
+  }
+  res.json({ data: detail });
+});
+
+apiRouter.post('/ema-observer/alerts/read-all', requireOperatorAuth, (req, res) => {
+  res.json({ data: emaObserver.notifier.markAllRead() });
+});
+
+apiRouter.post('/ema-observer/notifications/:id/read', requireOperatorAuth, (req, res) => {
+  const updated = emaObserver.notifier.markRead(req.params.id);
+  if (!updated) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Notification not found' } });
+  res.json({ data: updated });
+});
+
+apiRouter.post('/ema-observer/notifications/:id/ack', requireOperatorAuth, (req, res) => {
+  const acked = emaObserver.notifier.acknowledgeDelivery(req.params.id);
+  if (!acked) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Notification not found' } });
+  res.json({ data: acked });
+});
+
+apiRouter.post('/ema-observer/evaluate', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'XAUUSD');
+  const timeframe = String(req.body?.timeframe || '5m');
+  if (!sym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const normSym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(sym) : sym;
+  if (db.getCandles(normSym, timeframe, 300).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: normSym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.evaluateSymbolTimeframe(normSym, timeframe, {
+    triggerMode: 'MANUAL',
+    suppressAlerts: Boolean(req.body?.suppressAlerts)
+  });
+  res.json({ data: result });
+}));

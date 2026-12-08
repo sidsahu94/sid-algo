@@ -15,6 +15,7 @@ const UnauthorizedView = lazy(() => import('./components/Auth/AuthViews.jsx').th
 const OnboardingWizard = lazy(() => import('./components/Onboarding/OnboardingWizard.jsx').then(m => ({ default: m.OnboardingWizard })));
 
 const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const EmaObserverView = lazy(() => import('./components/EmaObserver/EmaObserverView.jsx').then(m => ({ default: m.EmaObserverView })));
 const ChartsPage = lazy(() => import('./components/Chart/ChartsPage.jsx').then(m => ({ default: m.ChartsPage })));
 const StrategyMarketplaceView = lazy(() => import('./components/Strategies/StrategyMarketplaceView.jsx').then(m => ({ default: m.StrategyMarketplaceView })));
 const TradingWorkspace = lazy(() => import('./components/Workspace/TradingWorkspace.jsx').then(m => ({ default: m.TradingWorkspace })));
@@ -106,6 +107,8 @@ export function App() {
     logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
+    lastEmaAlert,
+    lastEmaSnapshot,
     dataHealth,
     wsStatus,
     overlays,
@@ -792,6 +795,15 @@ export function App() {
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
               {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
               {currentRoute.view === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
+              {currentRoute.view === 'EMA_OBSERVER' && (
+                <EmaObserverView
+                  watchlist={watchlist}
+                  lastEmaAlert={lastEmaAlert}
+                  lastEmaSnapshot={lastEmaSnapshot}
+                  wsStatus={wsStatus}
+                  onNotice={pushToast}
+                />
+              )}
               {currentRoute.view === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
               {currentRoute.view === 'HELP' && <HelpCentreView onNavigate={navigate} initialTopicId={helpTopicId} onReplayOnboarding={() => navigate('/onboarding')} />}
               {currentRoute.view === 'SETTINGS' && (

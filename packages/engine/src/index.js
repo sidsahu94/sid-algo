@@ -48,3 +48,4 @@ export * from './backtest/MonteCarlo.js';
 export * from './backtest/ConceptEdgeLab.js';
 export * from './backtest/DriftDetector.js';
 export * from './backtest/TimeMachine.js';
+export * from './emaObserver/index.js';

@@ -28,6 +28,7 @@ import {
   alertService,
   macroService,
   calendarService,
+  emaObserver,
   setBroadcastHandler
 } from './services/platformContainer.js';
 
@@ -191,9 +192,11 @@ const pipeline = new IngestionPipeline(
     onTick: (tick) => {
       paperBroker.onTick(tick);
       autoTrader.onTick(tick);
+      emaObserver.onTick(tick);
     },
     onCandle: (candle) => {
       liveAnalyst.onMarketEvent({ ...candle, type: 'candle' });
+      emaObserver.onCandleEvent(candle);
     }
   }
 );
@@ -391,6 +394,9 @@ async function prefillInitialData() {
   runtimeState.lastCalendarSyncAt = Date.now();
 
   console.log(`[Macro/Calendar] Synced FRED=${macroRes?.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes?.cotLive}, Calendar=${calRes?.source} (${calRes?.count} events)`);
+  emaObserver.warmupSubscribed().then((w) => {
+    console.log(`[EmaObserver] SHUBHAM GADEKAR 10 EMA + 200 EMA MAGNETIC LINE warmed (${w.warmed} TF histories synced).`);
+  }).catch(() => {});
   console.log('[Ingestion] Staggered priority pre-fill, live macro sync & initial algo analysis complete.');
 }
 
@@ -454,6 +460,7 @@ async function startServer() {
       autoTrader.restoreFromDb();
       executionController.restoreFromDb();
       vaultService.restoreFromDb();
+      emaObserver.restoreFromDb();
     }
   } catch (err) {
     console.warn('[DB] PostgreSQL startup restore notice:', err.message);

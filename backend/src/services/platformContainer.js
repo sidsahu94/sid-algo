@@ -5,6 +5,8 @@
 
 import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
+import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
+import { EmaMarketObserverService } from './emaObserver/EmaMarketObserverService.js';
 import { JournalService } from './JournalService.js';
 import { MacroService } from './MacroService.js';
 import { CalendarService } from './CalendarService.js';
@@ -114,3 +116,10 @@ export const autoTrader = new AutoTraderService({
 });
 
 liveAnalyst.setClosedAnalysisHook((analysis) => autoTrader.onClosedAnalysis(analysis));
+
+export const emaObserver = new EmaMarketObserverService({
+  db,
+  providerRegistry,
+  dataHealthTracker,
+  broadcast: (evt) => broadcastFn(evt)
+});

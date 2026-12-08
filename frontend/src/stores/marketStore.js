@@ -56,6 +56,8 @@ export function useMarketStore() {
   });
   const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [lastEmaAlert, setLastEmaAlert] = useState(null);
+  const [lastEmaSnapshot, setLastEmaSnapshot] = useState(null);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
   const [lastMessageTs, setLastMessageTs] = useState(null);
@@ -752,6 +754,12 @@ export function useMarketStore() {
             } else if (payload.type === 'alert.fired') {
               setUnreadAlerts((c) => c + 1);
               pushToast(`🔔 ${payload.data?.message || 'Alert triggered'}`, 'info');
+            } else if (payload.type === 'ema_observer.alert') {
+              setUnreadAlerts((c) => c + 1);
+              setLastEmaAlert(payload.data);
+              pushToast(`◎ ${payload.data?.title || '10/200 EMA Observation'}`, 'info');
+            } else if (payload.type === 'ema_observer.snapshot') {
+              setLastEmaSnapshot(payload.data);
             }
           } catch {
             // ignore malformed frame
@@ -841,6 +849,8 @@ export function useMarketStore() {
     logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
+    lastEmaAlert,
+    lastEmaSnapshot,
     dataHealth,
     wsStatus,
     lastMessageTs,

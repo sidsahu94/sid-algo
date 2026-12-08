@@ -1,7 +1,7 @@
 # Complete Codebase Snapshot — Trading Platform v2.0
 
-Generated at: `2026-12-08T07:27:57.618Z`
-Total source/doc files included: **220**
+Generated at: `2026-12-08T11:37:40.298Z`
+Total source/doc files included: **235**
 
 ## Repository File Tree
 - .env.example
@@ -33,6 +33,11 @@ Total source/doc files included: **220**
 - backend/src/services/AuthService.js
 - backend/src/services/AutoTraderService.js
 - backend/src/services/CalendarService.js
+- backend/src/services/emaObserver/EmaMarketObserverService.js
+- backend/src/services/emaObserver/EmaNotificationService.js
+- backend/src/services/emaObserver/EventLifecycleManager.js
+- backend/src/services/emaObserver/SmartAlertFilter.js
+- backend/src/services/emaObserver/StrategyConfigurationService.js
 - backend/src/services/ExecutionController.js
 - backend/src/services/HelpService.js
 - backend/src/services/JournalService.js
@@ -50,6 +55,7 @@ Total source/doc files included: **220**
 - backend/test/alerts-and-drift.test.js
 - backend/test/audit_regression_and_autotrader.test.js
 - backend/test/daytrader_integration.test.js
+- backend/test/emaObserverService.test.js
 - backend/test/execution_and_failover.test.js
 - backend/test/ingest.test.js
 - backend/test/journal.test.js
@@ -76,6 +82,8 @@ Total source/doc files included: **220**
 - frontend/src/components/Auth/AuthViews.jsx
 - frontend/src/components/Chart/Chart.jsx
 - frontend/src/components/Chart/ChartsPage.jsx
+- frontend/src/components/EmaObserver/EmaObserverChart.jsx
+- frontend/src/components/EmaObserver/EmaObserverView.jsx
 - frontend/src/components/Help/HelpCentreView.jsx
 - frontend/src/components/Journal/JournalView.jsx
 - frontend/src/components/Landing/LandingPage.jsx
@@ -112,6 +120,12 @@ Total source/doc files included: **220**
 - packages/engine/src/classical/ChartPatterns.js
 - packages/engine/src/classical/ORBScanner.js
 - packages/engine/src/confluence/Confluence.js
+- packages/engine/src/emaObserver/CandleBehaviourAnalyzer.js
+- packages/engine/src/emaObserver/EMADetectors.js
+- packages/engine/src/emaObserver/EMAIndicatorService.js
+- packages/engine/src/emaObserver/HistoricalValidationEngine.js
+- packages/engine/src/emaObserver/index.js
+- packages/engine/src/emaObserver/SidewaysDetectionEngine.js
 - packages/engine/src/index.js
 - packages/engine/src/indicators/ADX.js
 - packages/engine/src/indicators/ATR.js
@@ -150,6 +164,7 @@ Total source/doc files included: **220**
 - packages/engine/test/algo_timemachine.test.js
 - packages/engine/test/audit_engine_fixes.test.js
 - packages/engine/test/classical_volume_risk.test.js
+- packages/engine/test/emaObserver.test.js
 - packages/engine/test/fixtures/goldenVectors.json
 - packages/engine/test/goldenVectors.test.js
 - packages/engine/test/independent_reference_math.test.js
@@ -443,6 +458,9 @@ class MemoryStore {
     this.strategies = [];
     this.alertRules = [];
     this.alertNotifications = [];
+    this.emaObserverConfig = null;
+    this.emaObserverEvents = [];
+    this.emaObserverNotifications = [];
     this.autoTraderConfig = null;
     this.autoTraderDecisions = [];
     this.autoTraderStats = null;
@@ -516,6 +534,9 @@ class MemoryStore {
     if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
     if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
     if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
+    if (raw.emaObserverConfig && typeof raw.emaObserverConfig === 'object') this.emaObserverConfig = raw.emaObserverConfig;
+    if (Array.isArray(raw.emaObserverEvents)) this.emaObserverEvents = raw.emaObserverEvents.slice(0, 1000);
+    if (Array.isArray(raw.emaObserverNotifications)) this.emaObserverNotifications = raw.emaObserverNotifications.slice(0, 400);
     if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
     if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
@@ -548,6 +569,9 @@ class MemoryStore {
       strategies: this.strategies,
       alertRules: this.alertRules,
       alertNotifications: this.alertNotifications.slice(0, 200),
+      emaObserverConfig: this.emaObserverConfig,
+      emaObserverEvents: Array.isArray(this.emaObserverEvents) ? this.emaObserverEvents.slice(0, 1000) : [],
+      emaObserverNotifications: Array.isArray(this.emaObserverNotifications) ? this.emaObserverNotifications.slice(0, 400) : [],
       autoTraderConfig: this.autoTraderConfig,
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
@@ -4401,7 +4425,8 @@ import {
   autoTrader,
   strategyService,
   authService,
-  helpService
+  helpService,
+  emaObserver
 } from '../services/platformContainer.js';
 import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
@@ -6691,6 +6716,169 @@ apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
   db.flushSnapshot?.();
   res.json({ data: { restored: true, keys: Object.keys(safePayload), restoredAt: Date.now() } });
 });
+
+// 12. SHUBHAM GADEKAR — 10 EMA REJECTION + 200 EMA MAGNETIC LINE (Market Observation & Alerts Only)
+apiRouter.get('/ema-observer/status', asyncHandler(async (req, res) => {
+  const cfg = emaObserver.configService.getConfig();
+  for (const sym of cfg.instruments) {
+    for (const tf of cfg.timeframes) {
+      if (db.getCandles(sym, tf, 300).length < 220) {
+        const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 }).catch(() => []);
+        for (const bar of bars) db.saveCandle(bar);
+      }
+    }
+  }
+  res.json({ data: emaObserver.getStatusSummary() });
+}));
+
+apiRouter.get('/ema-observer/config', (req, res) => {
+  res.json({ data: emaObserver.configService.getConfig() });
+});
+
+apiRouter.put('/ema-observer/config', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const updated = emaObserver.configService.updateConfig(req.body || {});
+  const watchlistSet = new Set(db.getWatchlist());
+  const nextWatchlist = [...watchlistSet];
+  let watchlistChanged = false;
+  for (const sym of updated.instruments) {
+    providerRegistry.syncWatchlistSubscription?.(sym, 'add');
+    if (!watchlistSet.has(sym)) {
+      nextWatchlist.push(sym);
+      watchlistChanged = true;
+    }
+  }
+  if (watchlistChanged) {
+    db.setWatchlist(nextWatchlist);
+  }
+  // Trigger background historical warmup without blocking settings save
+  emaObserver.warmupSubscribed().catch(() => {});
+  res.json({ data: updated });
+}));
+
+apiRouter.get('/ema-observer/candles/:symbol', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
+  }
+  const limit = Math.min(300, Math.max(20, Number(req.query.limit) || 260));
+  if (db.getCandles(sym, timeframe, 300).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  res.json({ data: emaObserver.getChartBundle(sym, timeframe, limit) });
+}));
+
+apiRouter.get('/ema-observer/alerts', (req, res) => {
+  const symbol = req.query.symbol ? String(req.query.symbol).toUpperCase().replace(/[/_-]/g, '') : 'ALL';
+  const timeframe = req.query.timeframe ? String(req.query.timeframe) : 'ALL';
+  const category = req.query.category ? String(req.query.category) : 'ALL';
+  const emaType = req.query.emaType ? String(req.query.emaType) : 'ALL';
+  const regime = req.query.regime ? String(req.query.regime) : 'ALL';
+  const deliveryState = req.query.deliveryState ? String(req.query.deliveryState) : 'ALL';
+  const state = req.query.state ? String(req.query.state) : 'ALL';
+  const dateFrom = req.query.dateFrom ? Number(req.query.dateFrom) : null;
+  const dateTo = req.query.dateTo ? Number(req.query.dateTo) : null;
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+
+  const events = emaObserver.lifecycle.queryEvents({ symbol, timeframe, category, emaType, regime, deliveryState, state, dateFrom, dateTo, limit });
+  const notifications = emaObserver.notifier.listNotifications(80);
+  res.json({
+    data: {
+      events,
+      unreadCount: notifications.unreadCount,
+      notifications: notifications.items
+    }
+  });
+});
+
+apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.params.symbol);
+  if (!rawSym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  const timeframe = String(req.query.timeframe || '5m');
+  if (!VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
+  }
+  if (db.getCandles(sym, timeframe, 300).length < 120) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const evaluated = emaObserver.evaluateSymbolTimeframe(sym, timeframe, { triggerMode: 'REGIME_QUERY', suppressAlerts: true });
+  res.json({
+    data: {
+      symbol: sym,
+      timeframe,
+      marketRegime: evaluated.snapshot.marketRegime,
+      interactionState: evaluated.snapshot.interactionState,
+      feedHealth: evaluated.snapshot.feedHealth
+    }
+  });
+}));
+
+apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const rawSym = validateSymbolParam(req.body?.symbol || 'XAUUSD');
+  const timeframe = String(req.body?.timeframe || '5m');
+  if (!rawSym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
+  if (db.getCandles(sym, timeframe, 500).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.runHistoricalValidation({
+    symbol: sym,
+    timeframe,
+    configPatch: req.body?.configPatch || {},
+    walkForwardSplitPct: req.body?.walkForwardSplitPct || 0.7
+  });
+  res.json({ data: result });
+}));
+
+apiRouter.get('/ema-observer/alerts/:id', (req, res) => {
+  const detail = emaObserver.lifecycle.getEventById(req.params.id);
+  if (!detail) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Observation alert event not found' } });
+  }
+  res.json({ data: detail });
+});
+
+apiRouter.post('/ema-observer/alerts/read-all', requireOperatorAuth, (req, res) => {
+  res.json({ data: emaObserver.notifier.markAllRead() });
+});
+
+apiRouter.post('/ema-observer/notifications/:id/read', requireOperatorAuth, (req, res) => {
+  const updated = emaObserver.notifier.markRead(req.params.id);
+  if (!updated) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Notification not found' } });
+  res.json({ data: updated });
+});
+
+apiRouter.post('/ema-observer/notifications/:id/ack', requireOperatorAuth, (req, res) => {
+  const acked = emaObserver.notifier.acknowledgeDelivery(req.params.id);
+  if (!acked) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Notification not found' } });
+  res.json({ data: acked });
+});
+
+apiRouter.post('/ema-observer/evaluate', requireOperatorAuth, asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.body?.symbol || 'XAUUSD');
+  const timeframe = String(req.body?.timeframe || '5m');
+  if (!sym || !VALID_TIMEFRAMES.has(timeframe)) {
+    return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
+  }
+  const normSym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(sym) : sym;
+  if (db.getCandles(normSym, timeframe, 300).length < 220) {
+    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: normSym, timeframe, limit: 300 }).catch(() => []);
+    for (const bar of bars) db.saveCandle(bar);
+  }
+  const result = emaObserver.evaluateSymbolTimeframe(normSym, timeframe, {
+    triggerMode: 'MANUAL',
+    suppressAlerts: Boolean(req.body?.suppressAlerts)
+  });
+  res.json({ data: result });
+}));
 ```
 
 ## File: `backend/src/server.js`
@@ -6725,6 +6913,7 @@ import {
   alertService,
   macroService,
   calendarService,
+  emaObserver,
   setBroadcastHandler
 } from './services/platformContainer.js';
 
@@ -6888,9 +7077,11 @@ const pipeline = new IngestionPipeline(
     onTick: (tick) => {
       paperBroker.onTick(tick);
       autoTrader.onTick(tick);
+      emaObserver.onTick(tick);
     },
     onCandle: (candle) => {
       liveAnalyst.onMarketEvent({ ...candle, type: 'candle' });
+      emaObserver.onCandleEvent(candle);
     }
   }
 );
@@ -7088,6 +7279,9 @@ async function prefillInitialData() {
   runtimeState.lastCalendarSyncAt = Date.now();
 
   console.log(`[Macro/Calendar] Synced FRED=${macroRes?.sources?.DFII10 || 'BOOTSTRAP'}, CFTC=${macroRes?.cotLive}, Calendar=${calRes?.source} (${calRes?.count} events)`);
+  emaObserver.warmupSubscribed().then((w) => {
+    console.log(`[EmaObserver] SHUBHAM GADEKAR 10 EMA + 200 EMA MAGNETIC LINE warmed (${w.warmed} TF histories synced).`);
+  }).catch(() => {});
   console.log('[Ingestion] Staggered priority pre-fill, live macro sync & initial algo analysis complete.');
 }
 
@@ -7151,6 +7345,7 @@ async function startServer() {
       autoTrader.restoreFromDb();
       executionController.restoreFromDb();
       vaultService.restoreFromDb();
+      emaObserver.restoreFromDb();
     }
   } catch (err) {
     console.warn('[DB] PostgreSQL startup restore notice:', err.message);
@@ -9261,6 +9456,1594 @@ export class CalendarService {
     if (idx >= 0) this.events[idx] = record;
     else this.events.push(record);
     return record;
+  }
+}
+```
+
+## File: `backend/src/services/emaObserver/EmaMarketObserverService.js`
+```javascript
+/**
+ * EMA Market Observer Service — SHUBHAM GADEKAR
+ * Strategy: 10 EMA REJECTION + 200 EMA MAGNETIC LINE
+ *
+ * Orchestrates historical warmup across independent timeframes (1m..1D), live tick & closed-candle
+ * observation, feed health suspension guards, candle-behaviour analysis, deduplication, lifecycle
+ * state tracking, and real-time notification dispatch.
+ *
+ * Strictly market observation ONLY — never generates BUY/SELL recommendations or executes trades.
+ */
+
+import { TIMEFRAME_MS } from '@trading-platform/shared';
+import {
+  CandleBehaviourAnalyzer,
+  EMAIndicatorService,
+  EMAProximityDetector,
+  EMATouchDetector,
+  EMARejectionDetector,
+  EMACrossoverDetector,
+  MagneticLineMonitor,
+  SidewaysMarketDetector,
+  MarketRegimeManager,
+  HistoricalValidationEngine
+} from '@trading-platform/engine';
+import { StrategyConfigurationService } from './StrategyConfigurationService.js';
+import { AlertDeduplicationService, EventLifecycleManager } from './EventLifecycleManager.js';
+import { EmaNotificationService } from './EmaNotificationService.js';
+import { SmartAlertFilter } from './SmartAlertFilter.js';
+
+export class EmaMarketObserverService {
+  constructor({ db = null, providerRegistry = null, dataHealthTracker = null, broadcast = null } = {}) {
+    this.db = db;
+    this.providerRegistry = providerRegistry;
+    this.dataHealthTracker = dataHealthTracker;
+    this.broadcast = broadcast || (() => {});
+
+    this.configService = new StrategyConfigurationService(db);
+    this.emaService = new EMAIndicatorService();
+    this.candleAnalyzer = new CandleBehaviourAnalyzer();
+    this.proximityDetector = new EMAProximityDetector();
+    this.touchDetector = new EMATouchDetector();
+    this.rejectionDetector = new EMARejectionDetector();
+    this.crossoverDetector = new EMACrossoverDetector();
+    this.magneticMonitor = new MagneticLineMonitor();
+    this.sidewaysDetector = new SidewaysMarketDetector();
+    this.regimeManager = new MarketRegimeManager();
+    this.smartFilter = new SmartAlertFilter();
+    this.validationEngine = new HistoricalValidationEngine();
+    this.lifecycle = new EventLifecycleManager(db);
+    this.dedup = new AlertDeduplicationService();
+    this.notifier = new EmaNotificationService({ db, broadcast: this.broadcast });
+
+    this.snapshots = new Map(); // key: `${symbol}:${timeframe}`
+    this.lastTickEvalAt = new Map();
+    this.tickEvalThrottleMs = 250;
+  }
+
+  restoreFromDb() {
+    this.configService = new StrategyConfigurationService(this.db);
+    this.lifecycle = new EventLifecycleManager(this.db);
+    this.notifier = new EmaNotificationService({ db: this.db, broadcast: this.broadcast });
+  }
+
+  getDataFeedStatus(symbol, barsCount = 0) {
+    const tick = this.db?.getLatestTick?.(symbol);
+    const freshness = this.dataHealthTracker?.getFeedFreshness?.(symbol);
+    const diag = this.dataHealthTracker?.getSymbolDiagnostics?.(symbol);
+
+    if (barsCount < 10) {
+      return { status: 'INSUFFICIENT_DATA', canEmitAlerts: false, reason: `Only ${barsCount} bars loaded (minimum 10 required for 10 EMA).` };
+    }
+    if (!tick && (!diag || !diag.known)) {
+      return { status: 'DISCONNECTED', canEmitAlerts: false, reason: 'No live ticks ingested for symbol.' };
+    }
+    const rawMode = diag?.dataMode || tick?.dataMode || 'OFFLINE';
+    if (rawMode === 'SYNTHETIC' || tick?.isSynthetic) {
+      return { status: 'DISCONNECTED', canEmitAlerts: false, reason: 'Live non-synthetic market feed required.' };
+    }
+    if (rawMode === 'CLOSED' || rawMode === 'OFFLINE') {
+      return { status: 'DISCONNECTED', canEmitAlerts: false, reason: `Feed status: ${rawMode}` };
+    }
+    if (freshness && freshness.known !== false && freshness.fresh === false) {
+      return { status: 'STALE', canEmitAlerts: false, reason: `Feed stale (${freshness.ageMs ?? '?'}ms old).` };
+    }
+    if (rawMode === 'DELAYED') {
+      return { status: 'DELAYED', canEmitAlerts: true, reason: 'Upstream feed flagged DELAYED.' };
+    }
+    return { status: 'LIVE', canEmitAlerts: true, reason: 'Live market stream active.' };
+  }
+
+  async warmupSubscribed({ force = false } = {}) {
+    if (!this.providerRegistry || !this.db) return { warmed: 0 };
+    const cfg = this.configService.getConfig();
+    let warmed = 0;
+
+    for (const sym of cfg.instruments) {
+      for (const tf of cfg.timeframes) {
+        const existing = this.db.getCandles(sym, tf, 300);
+        if (force || existing.length < 220) {
+          try {
+            const bars = await this.providerRegistry.fetchHistoricalWithFailover({
+              symbol: sym,
+              timeframe: tf,
+              limit: 300
+            });
+            for (const b of bars) this.db.saveCandle(b);
+            warmed++;
+          } catch (err) {
+            console.warn(`[EmaObserver] Warmup failed for ${sym}:${tf}:`, err.message);
+          }
+        }
+        this.evaluateSymbolTimeframe(sym, tf, { triggerMode: 'WARMUP', suppressAlerts: true });
+      }
+    }
+    return { warmed };
+  }
+
+  onTick(tick) {
+    if (!tick || !tick.symbol || !Number.isFinite(tick.price)) return;
+    const cfg = this.configService.getConfig();
+    if (!cfg.active || !cfg.instruments.includes(tick.symbol)) return;
+
+    const now = Date.now();
+    for (const tf of cfg.timeframes) {
+      const key = `${tick.symbol}:${tf}`;
+      const lastEval = this.lastTickEvalAt.get(key) || 0;
+      if (now - lastEval < this.tickEvalThrottleMs) continue;
+      this.lastTickEvalAt.set(key, now);
+      if (this.lastTickEvalAt.size > 500) {
+        const oldestKey = this.lastTickEvalAt.keys().next().value;
+        this.lastTickEvalAt.delete(oldestKey);
+      }
+      this.evaluateSymbolTimeframe(tick.symbol, tf, {
+        triggerMode: 'LIVE_TICK',
+        livePrice: tick.price,
+        suppressAlerts: false
+      });
+    }
+  }
+
+  onCandleEvent(candle) {
+    if (!candle || !candle.symbol || !candle.timeframe) return;
+    const cfg = this.configService.getConfig();
+    if (!cfg.active || !cfg.instruments.includes(candle.symbol) || !cfg.timeframes.includes(candle.timeframe)) {
+      return;
+    }
+    const isClosed = candle.state === 'CLOSED';
+    this.evaluateSymbolTimeframe(candle.symbol, candle.timeframe, {
+      triggerMode: isClosed ? 'CANDLE_CLOSE' : 'CANDLE_FORMING',
+      livePrice: candle.close,
+      suppressAlerts: false
+    });
+  }
+
+  _isEventTypeEnabled(eventType, cfg, state, behaviour) {
+    if (state === 'FORMING' && !cfg.enableFormingAlerts) return false;
+    if (state === 'CONFIRMED' && !cfg.enableClosedAlerts) return false;
+
+    const isBullObs = eventType.includes('BULLISH') || eventType.includes('ABOVE');
+    const isBearObs = eventType.includes('BEARISH') || eventType.includes('BELOW');
+    const isMagnetic = eventType.startsWith('MAGNETIC_LINE');
+
+    if (isBullObs && !cfg.showBullishObservations) return false;
+    if (isBearObs && !cfg.showBearishObservations) return false;
+    if (isMagnetic && !cfg.showMagneticLineObservations) return false;
+
+    switch (eventType) {
+      case 'APPROACHING_10_EMA': return cfg.enable10EmaProximity;
+      case 'TOUCHING_10_EMA': return cfg.enable10EmaTouch;
+      case 'FRESH_RETEST_10_EMA': return cfg.enable10EmaTouch && cfg.enableFreshRetest !== false;
+      case 'BULLISH_REJECTION_10_EMA': return cfg.enable10EmaBullishRejection;
+      case 'BEARISH_REJECTION_10_EMA': return cfg.enable10EmaBearishRejection;
+      case 'CROSS_ABOVE_10_EMA':
+      case 'CROSS_BELOW_10_EMA': return cfg.enable10EmaCrossover;
+      case 'SUSTAINED_ABOVE_10_EMA':
+      case 'SUSTAINED_BELOW_10_EMA': return cfg.enable10EmaSustainedBreakout;
+      case 'FAILED_TO_SUSTAIN_ABOVE_10_EMA':
+      case 'FAILED_TO_SUSTAIN_BELOW_10_EMA': return cfg.enable10EmaFailedBreakout;
+      case 'MAGNETIC_LINE_APPROACH': return cfg.enableMagneticProximity;
+      case 'MAGNETIC_LINE_TOUCH': return cfg.enableMagneticTouch;
+      case 'MAGNETIC_LINE_BULLISH_REJECTION': return cfg.enableMagneticBullishRejection;
+      case 'MAGNETIC_LINE_BEARISH_REJECTION': return cfg.enableMagneticBearishRejection;
+      case 'MAGNETIC_LINE_CROSS_ABOVE':
+      case 'MAGNETIC_LINE_CROSS_BELOW': return cfg.enableMagneticCrossover;
+      case 'MAGNETIC_LINE_MOVING_TOWARDS': return cfg.enableMagneticMovingTowards;
+      case 'MAGNETIC_LINE_MOVING_AWAY': return cfg.enableMagneticMovingAway;
+      case 'CANDLE_PATTERN_DETECTED': return cfg.enableCandlePatterns;
+      case 'FOLLOW_THROUGH_CONFIRMED': return cfg.enableFollowThrough;
+      case 'FAILED_REJECTION':
+      case 'FOLLOW_THROUGH_FAILED': return cfg.enableFailedRejection;
+      default: return Boolean(behaviour || true);
+    }
+  }
+
+  /**
+   * Evaluates one (symbol, timeframe) against genuine bars (or passed test bars in deterministic tests).
+   */
+  evaluateSymbolTimeframe(symbol, timeframe, opts = {}) {
+    const cfg = this.configService.getConfig();
+    const rawBars = Array.isArray(opts.bars)
+      ? opts.bars
+      : (this.db ? this.db.getCandles(symbol, timeframe, 300) : []);
+
+    const emaRes = this.emaService.calculate(rawBars, {
+      timeframe,
+      allowPeriodCustomization: cfg.allowPeriodCustomization,
+      ema10Period: cfg.ema10Period,
+      ema200Period: cfg.ema200Period
+    });
+
+    const candles = emaRes.candles;
+    const n = candles.length;
+    const latestCandle = n > 0 ? candles[n - 1] : null;
+    const prevCandle = n > 1 ? candles[n - 2] : null;
+    const livePrice = Number.isFinite(opts.livePrice)
+      ? Number(opts.livePrice)
+      : (this.db?.getLatestTick?.(symbol)?.price ?? latestCandle?.close ?? null);
+
+    const feedHealth = opts.feedStatusOverride
+      ? { status: opts.feedStatusOverride, canEmitAlerts: opts.feedStatusOverride === 'LIVE' || opts.feedStatusOverride === 'DELAYED', reason: opts.feedStatusOverride }
+      : this.getDataFeedStatus(symbol, n);
+
+    const candleBehaviour = n > 0 ? this.candleAnalyzer.analyze(candles, n - 1, cfg) : null;
+    const rawRegimeClass = this.sidewaysDetector.classify(candles, emaRes.ema10.series, cfg);
+    const marketRegime = this.regimeManager.update({
+      symbol,
+      timeframe,
+      classification: rawRegimeClass,
+      candleTimestamp: latestCandle?.timestamp || 0,
+      isClosedCandle: latestCandle ? latestCandle.state !== 'FORMING' : true,
+      config: cfg
+    });
+    const magnetic = this.magneticMonitor.evaluate({
+      symbol,
+      candles,
+      ema200Series: emaRes.ema200.series,
+      price: livePrice,
+      config: cfg
+    });
+
+    const ema10Val = emaRes.ema10.value;
+    const ema200Val = emaRes.ema200.value;
+    const dist10Abs = Number.isFinite(livePrice) && Number.isFinite(ema10Val) ? Number(Math.abs(livePrice - ema10Val).toFixed(6)) : null;
+    const dist10Pct = Number.isFinite(livePrice) && Number.isFinite(ema10Val) && ema10Val > 0 ? Number((((livePrice - ema10Val) / ema10Val) * 100).toFixed(4)) : null;
+
+    // Track separation before evaluating touch/retest eligibility
+    if (n > 0 && emaRes.ema10.available) {
+      this.smartFilter.interactionManager.updateZoneSeparation({
+        symbol,
+        timeframe,
+        emaType: '10_EMA',
+        price: livePrice,
+        emaValue: ema10Val,
+        atr: marketRegime.atrMetrics?.atr,
+        candleTimestamp: latestCandle.timestamp,
+        isClosedCandle: latestCandle.state !== 'FORMING',
+        config: cfg
+      });
+    }
+    const interState10 = this.smartFilter.interactionManager.getState(symbol, timeframe, '10_EMA');
+
+    const detectedRaw = [];
+    if (marketRegime.regimeChanged && cfg.enableRegimeChangeAlerts !== false) {
+      detectedRaw.push({
+        category: 'REGIME',
+        eventType: 'REGIME_CHANGED',
+        state: 'CONFIRMED',
+        details: `Market regime shifted from ${marketRegime.previousRegime || 'UNKNOWN'} to ${marketRegime.currentRegime} (rule evidence ${marketRegime.evidenceScore}/100): ${(marketRegime.contributingConditions || []).join('; ')}.`
+      });
+    }
+
+    if (n > 0 && emaRes.ema10.available) {
+      const prox10 = this.proximityDetector.evaluate({
+        candle: latestCandle,
+        prevCandle,
+        price: livePrice,
+        emaValue: ema10Val,
+        emaPrevValue: emaRes.ema10.prevValue,
+        label: '10 EMA',
+        config: cfg
+      });
+      if (prox10) detectedRaw.push(prox10);
+
+      const touch10 = this.touchDetector.evaluate({
+        candle: latestCandle,
+        price: livePrice,
+        emaValue: ema10Val,
+        label: '10 EMA',
+        config: cfg,
+        eligibleForFreshRetest: interState10.eligibleForFreshRetest
+      });
+      if (touch10) detectedRaw.push(touch10);
+
+      const rej10 = this.rejectionDetector.evaluate({
+        candles,
+        index: n - 1,
+        emaValue: ema10Val,
+        emaName: '10 EMA',
+        config: cfg
+      });
+      if (rej10) detectedRaw.push(rej10);
+
+      const cross10 = this.crossoverDetector.evaluate({
+        candles,
+        emaSeries: emaRes.ema10.series,
+        emaName: '10 EMA',
+        config: cfg
+      });
+      detectedRaw.push(...cross10);
+    }
+
+    if (magnetic.available) {
+      detectedRaw.push(...magnetic.events);
+    }
+
+    // Also inspect significant standalone candle pattern around EMAs when near either EMA
+    const nearAnyEma = (dist10Pct !== null && Math.abs(dist10Pct) <= cfg.proximityPct * 2)
+      || (magnetic.distance?.absPctDistance !== undefined && magnetic.distance.absPctDistance <= cfg.proximityPct * 2);
+    if (nearAnyEma && candleBehaviour && ['BULLISH_ENGULFING', 'BEARISH_ENGULFING', 'HAMMER', 'SHOOTING_STAR'].includes(candleBehaviour.primaryPattern)) {
+      detectedRaw.push({
+        category: 'CANDLE',
+        eventType: 'CANDLE_PATTERN_DETECTED',
+        classification: candleBehaviour.primaryPattern,
+        state: latestCandle.state === 'FORMING' ? 'FORMING' : 'CONFIRMED',
+        details: `${candleBehaviour.primaryPattern.replaceAll('_', ' ')} detected near EMA zone (rejection strength ${candleBehaviour.rejectionStrength}/100).`
+      });
+    }
+
+    const emittedEvents = [];
+    const notifications = [];
+    const stepMs = TIMEFRAME_MS[timeframe] || 300000;
+
+    if (!opts.suppressAlerts && feedHealth.canEmitAlerts && latestCandle) {
+      // Check follow-through / failed rejection updates cleanly on closed candles
+      if (latestCandle.state === 'CLOSED') {
+        const ftEvents = this.lifecycle.processClosedCandleUpdates({
+          symbol,
+          timeframe,
+          closedCandle: latestCandle,
+          ema10: ema10Val,
+          ema200: ema200Val,
+          config: cfg
+        });
+        for (const ft of ftEvents) {
+          emittedEvents.push(ft);
+          const nRec = this.notifier.dispatch(ft, cfg);
+          if (nRec) notifications.push(nRec);
+        }
+      }
+
+      for (const rawEvt of detectedRaw) {
+        if (!this._isEventTypeEnabled(rawEvt.eventType, cfg, rawEvt.state, candleBehaviour)) continue;
+        const dedupCheck = this.dedup.shouldEmit({
+          symbol,
+          timeframe,
+          eventType: rawEvt.eventType,
+          candleOpenTimestamp: latestCandle.timestamp,
+          state: rawEvt.state,
+          cooldownMs: cfg.cooldownSeconds * 1000
+        });
+        if (!dedupCheck.allowed) continue;
+
+        const filterDecision = this.smartFilter.evaluate({
+          symbol,
+          timeframe,
+          rawEvent: rawEvt,
+          regime: marketRegime.currentRegime,
+          candleBehaviour,
+          price: livePrice,
+          ema10: ema10Val,
+          ema200: ema200Val,
+          atr: marketRegime.atrMetrics?.atr,
+          candleTimestamp: latestCandle.timestamp,
+          barIndex: n - 1,
+          isClosedCandle: latestCandle.state !== 'FORMING',
+          config: cfg
+        });
+
+        const saved = this.lifecycle.recordEvent({
+          symbol,
+          timeframe,
+          currentPrice: livePrice,
+          ema10: ema10Val,
+          ema200: ema200Val,
+          dist10Abs,
+          dist10Pct,
+          dist200Abs: magnetic.distance?.absDistance ?? null,
+          dist200Pct: magnetic.distance?.pctDistance ?? null,
+          dist200Ticks: magnetic.distance?.tickDistance ?? null,
+          eventType: rawEvt.eventType,
+          category: rawEvt.category,
+          classification: rawEvt.classification || rawEvt.eventType,
+          candleBehaviour,
+          state: rawEvt.state,
+          candleOpenTimestamp: latestCandle.timestamp,
+          candleCloseTimestamp: latestCandle.closeTime || (latestCandle.timestamp + stepMs),
+          candleStatus: latestCandle.state,
+          confirmationDetails: filterDecision.suppressionReason
+            ? `${rawEvt.details} [Filtered: ${filterDecision.suppressionReason}]`
+            : rawEvt.details,
+          dataFeedStatus: feedHealth.status,
+          marketRegime: marketRegime.currentRegime,
+          sidewaysFilterStatus: filterDecision.sidewaysFilterStatus,
+          interactionState: filterDecision.interactionState,
+          deliveryState: filterDecision.deliveryState,
+          suppressionReason: filterDecision.suppressionReason,
+          rejectionDirection: rawEvt.rejectionDirection || null,
+          invalidationLevel: rawEvt.invalidationLevel ?? null,
+          continuationLevel: rawEvt.continuationLevel ?? null,
+          emaReference: rawEvt.emaReference ?? null
+        });
+
+        if (filterDecision.action === 'DELIVER') {
+          emittedEvents.push(saved);
+          const notif = this.notifier.dispatch(saved, cfg);
+          if (notif) notifications.push(notif);
+        }
+      }
+    }
+
+    const latestStored = this.lifecycle.queryEvents({ symbol, timeframe, deliveryState: 'DELIVERED', limit: 1 })[0] || null;
+    const proximityStatus = !emaRes.ema10.available
+      ? 'WARMING_UP'
+      : (detectedRaw.some((e) => e.eventType.includes('REJECTION'))
+          ? 'REJECTION_ACTIVE'
+          : (detectedRaw.some((e) => e.eventType.includes('TOUCH'))
+              ? 'TOUCHING_EMA'
+              : (detectedRaw.some((e) => e.eventType.includes('APPROACH'))
+                  ? 'APPROACHING_EMA'
+                  : (dist10Pct >= 0 ? 'ABOVE_10_EMA' : 'BELOW_10_EMA'))));
+
+    const snapshot = {
+      symbol,
+      timeframe,
+      strategyOwner: cfg.strategyOwner,
+      strategyName: cfg.strategyName,
+      livePrice,
+      ema10: {
+        name: '10 EMA',
+        color: cfg.ema10Color,
+        period: cfg.ema10Period,
+        value: ema10Val,
+        available: emaRes.ema10.available,
+        warmingUp: emaRes.ema10.warmingUp,
+        barsCount: emaRes.barsCount,
+        requiredBars: cfg.ema10Period,
+        distAbs: dist10Abs,
+        distPct: dist10Pct
+      },
+      ema200: {
+        name: 'MAGNETIC LINE',
+        color: cfg.ema200Color,
+        period: cfg.ema200Period,
+        value: ema200Val,
+        available: emaRes.ema200.available,
+        warmingUp: emaRes.ema200.warmingUp,
+        barsCount: emaRes.barsCount,
+        requiredBars: cfg.ema200Period,
+        distance: magnetic.distance
+      },
+      candleBehaviour,
+      marketRegime,
+      interactionState: {
+        ema10: this.smartFilter.interactionManager.getState(symbol, timeframe, '10_EMA'),
+        magneticLine: this.smartFilter.interactionManager.getState(symbol, timeframe, 'MAGNETIC_LINE')
+      },
+      proximityStatus,
+      feedHealth,
+      modifiedConfig: emaRes.modifiedConfig,
+      diagnostics: emaRes.diagnostics,
+      latestEvent: latestStored,
+      activeDetections: detectedRaw.map((e) => ({ eventType: e.eventType, state: e.state, details: e.details })),
+      updatedAt: Date.now()
+    };
+
+    this.snapshots.set(`${symbol}:${timeframe}`, snapshot);
+    if (opts.triggerMode !== 'WARMUP') {
+      try {
+        this.broadcast({
+          type: 'ema_observer.snapshot',
+          channel: 'analysis',
+          symbol,
+          timeframe,
+          data: snapshot
+        });
+      } catch {}
+    }
+
+    return { snapshot, emittedEvents, notifications, emaSeries: { ema10: emaRes.ema10.series, ema200: emaRes.ema200.series, candles } };
+  }
+
+  getChartBundle(symbol, timeframe = '5m', limit = 300) {
+    const res = this.evaluateSymbolTimeframe(symbol, timeframe, {
+      triggerMode: 'CHART_QUERY',
+      suppressAlerts: true
+    });
+    const sliceLen = Math.min(300, Math.max(20, Number(limit) || 300));
+    const candles = res.emaSeries.candles.slice(-sliceLen);
+    const offset = Math.max(0, res.emaSeries.candles.length - sliceLen);
+    const ema10Series = res.emaSeries.ema10.slice(offset);
+    const ema200Series = res.emaSeries.ema200.slice(offset);
+
+    const minTs = candles.length > 0 ? candles[0].timestamp : 0;
+    const events = this.lifecycle.queryEvents({ symbol, timeframe, deliveryState: 'DELIVERED', limit: 200 })
+      .filter((e) => e.candleOpenTimestamp >= minTs);
+
+    return {
+      snapshot: res.snapshot,
+      candles,
+      ema10Series,
+      ema200Series,
+      markers: events
+    };
+  }
+
+  runHistoricalValidation({ symbol = 'XAUUSD', timeframe = '5m', bars = null, configPatch = {}, walkForwardSplitPct = 0.7 } = {}) {
+    const cfg = { ...this.configService.getConfig(), ...(configPatch || {}) };
+    const sourceBars = Array.isArray(bars) ? bars : (this.db ? this.db.getCandles(symbol, timeframe, 500) : []);
+    return this.validationEngine.run({
+      symbol,
+      timeframe,
+      bars: sourceBars,
+      config: cfg,
+      walkForwardSplitPct
+    });
+  }
+
+  getStatusSummary() {
+    const cfg = this.configService.getConfig();
+    const cards = [];
+    for (const sym of cfg.instruments) {
+      const tfSnapshots = {};
+      for (const tf of cfg.timeframes) {
+        const snap = this.snapshots.get(`${sym}:${tf}`)
+          || this.evaluateSymbolTimeframe(sym, tf, { triggerMode: 'STATUS_SYNC', suppressAlerts: true }).snapshot;
+        tfSnapshots[tf] = snap;
+      }
+      const primaryTf = cfg.timeframes[0] || '5m';
+      cards.push({
+        symbol: sym,
+        primaryTimeframe: primaryTf,
+        primary: tfSnapshots[primaryTf],
+        byTimeframe: tfSnapshots
+      });
+    }
+
+    return {
+      strategyOwner: cfg.strategyOwner,
+      strategyName: cfg.strategyName,
+      disclaimer: 'Automated Market Observation & Notification Only · Zero BUY/SELL Calls · Zero Auto-Execution · Final Trading Decision Remains With User',
+      active: cfg.active,
+      config: cfg,
+      cards,
+      recentAlerts: this.lifecycle.queryEvents({ limit: 50 }),
+      notifications: this.notifier.listNotifications(50)
+    };
+  }
+}
+```
+
+## File: `backend/src/services/emaObserver/EmaNotificationService.js`
+```javascript
+/**
+ * EMA Observation Notification Service
+ * Tracks creation, WebSocket dispatch, explicit client acknowledgement (DELIVERED_CLIENT),
+ * read/unread state, sound triggers, and browser notification payloads independently of detection.
+ */
+
+import crypto from 'node:crypto';
+
+const MAX_NOTIFICATIONS = 400;
+
+export class EmaNotificationService {
+  constructor({ db = null, broadcast = null } = {}) {
+    this.db = db;
+    this.broadcast = broadcast || (() => {});
+    this.notifications = Array.isArray(db?.emaObserverNotifications) ? [...db.emaObserverNotifications] : [];
+  }
+
+  dispatch(eventRecord, config = {}) {
+    if (!eventRecord) return null;
+    if (config?.channels?.inApp === false && !config?.channels?.browser) return null;
+
+    const id = `emanotif-${crypto.randomBytes(5).toString('hex')}`;
+    const now = Date.now();
+    const isConfirmed = eventRecord.state === 'CONFIRMED';
+    const title = `${eventRecord.symbol} (${eventRecord.timeframe}) · ${eventRecord.eventType.replaceAll('_', ' ')}`;
+    const body = `[${eventRecord.candleStatus} · ${eventRecord.state}] Price ${eventRecord.currentPrice}`
+      + (Number.isFinite(eventRecord.ema10) ? ` | 10 EMA: ${eventRecord.ema10}` : '')
+      + (Number.isFinite(eventRecord.ema200) ? ` | MAGNETIC LINE: ${eventRecord.ema200}` : '');
+
+    const record = {
+      id,
+      eventId: eventRecord.id,
+      symbol: eventRecord.symbol,
+      timeframe: eventRecord.timeframe,
+      eventType: eventRecord.eventType,
+      state: eventRecord.state,
+      candleStatus: eventRecord.candleStatus,
+      title,
+      message: body,
+      createdAt: now,
+      dispatchedAt: null,
+      clientDeliveredAt: null,
+      readAt: null,
+      read: false,
+      deliveryStatus: 'CREATED',
+      playSound: Boolean(config?.channels?.sound),
+      browserNotify: Boolean(config?.channels?.browser),
+      urgency: isConfirmed || eventRecord.state === 'INVALIDATED' ? 'HIGH' : 'INFO',
+      event: eventRecord
+    };
+
+    try {
+      this.broadcast({
+        type: 'ema_observer.alert',
+        channel: 'alerts',
+        symbol: eventRecord.symbol,
+        timeframe: eventRecord.timeframe,
+        data: record
+      });
+      record.dispatchedAt = Date.now();
+      record.deliveryStatus = 'DISPATCHED_WS';
+    } catch {
+      record.deliveryStatus = 'DISPATCH_ERROR';
+    }
+
+    this.notifications.unshift(record);
+    if (this.notifications.length > MAX_NOTIFICATIONS) {
+      this.notifications.pop();
+    }
+    this._persist();
+    return record;
+  }
+
+  acknowledgeDelivery(id) {
+    const n = this.notifications.find((item) => item.id === id);
+    if (!n) return null;
+    n.clientDeliveredAt = Date.now();
+    n.deliveryStatus = 'DELIVERED_CLIENT';
+    this._persist();
+    return n;
+  }
+
+  markRead(id) {
+    const n = this.notifications.find((item) => item.id === id);
+    if (!n) return null;
+    n.read = true;
+    n.readAt = Date.now();
+    this._persist();
+    return n;
+  }
+
+  markAllRead() {
+    const now = Date.now();
+    for (const n of this.notifications) {
+      if (!n.read) {
+        n.read = true;
+        n.readAt = now;
+      }
+    }
+    this._persist();
+    return { readAll: true, unreadCount: 0 };
+  }
+
+  listNotifications(limit = 80) {
+    return {
+      unreadCount: this.notifications.filter((n) => !n.read).length,
+      items: this.notifications.slice(0, Math.min(200, Math.max(1, Number(limit) || 80)))
+    };
+  }
+
+  _persist() {
+    if (!this.db) return;
+    this.db.emaObserverNotifications = this.notifications.slice(0, MAX_NOTIFICATIONS);
+    this.db._scheduleSnapshotSave?.();
+  }
+}
+```
+
+## File: `backend/src/services/emaObserver/EventLifecycleManager.js`
+```javascript
+/**
+ * Event Lifecycle Manager & Alert Deduplication Service
+ * Enforces structured event states (DETECTED, FORMING, CONFIRMED, FAILED, INVALIDATED, EXPIRED),
+ * links follow-through updates to parent events, and prevents duplicate notifications on the same candle.
+ */
+
+import crypto from 'node:crypto';
+import { TIMEFRAME_MS } from '@trading-platform/shared';
+import { FollowThroughAnalyzer } from '@trading-platform/engine';
+
+const MAX_EVENTS = 1000;
+const MAX_DEDUP_KEYS = 4000;
+
+export class AlertDeduplicationService {
+  constructor() {
+    this.seenKeys = new Set();
+    this.cooldowns = new Map();
+  }
+
+  shouldEmit({ symbol, timeframe, eventType, candleOpenTimestamp, state, cooldownMs = 0, nowMs = Date.now() }) {
+    const exactKey = `${symbol}:${timeframe}:${eventType}:${candleOpenTimestamp}:${state}`;
+    if (this.seenKeys.has(exactKey)) {
+      return { allowed: false, reason: 'DUPLICATE_CANDLE_EVENT' };
+    }
+
+    if (cooldownMs > 0) {
+      const cdKey = `${symbol}:${timeframe}:${eventType}:${state}`;
+      const lastTs = this.cooldowns.get(cdKey) || 0;
+      if (nowMs - lastTs < cooldownMs) {
+        return { allowed: false, reason: 'COOLDOWN_ACTIVE' };
+      }
+      this.cooldowns.set(cdKey, nowMs);
+      if (this.cooldowns.size > 2000) {
+        const oldest = this.cooldowns.keys().next().value;
+        this.cooldowns.delete(oldest);
+      }
+    }
+
+    this.seenKeys.add(exactKey);
+    if (this.seenKeys.size > MAX_DEDUP_KEYS) {
+      const oldestKey = this.seenKeys.values().next().value;
+      this.seenKeys.delete(oldestKey);
+    }
+    return { allowed: true };
+  }
+}
+
+export class EventLifecycleManager {
+  constructor(db = null) {
+    this.db = db;
+    this.events = Array.isArray(db?.emaObserverEvents) ? [...db.emaObserverEvents] : [];
+    this.eventsById = new Map(this.events.map((e) => [e.id, e]));
+    this.followThrough = new FollowThroughAnalyzer();
+  }
+
+  recordEvent(rawEvent) {
+    const id = rawEvent.id || `emaevt-${crypto.randomBytes(5).toString('hex')}`;
+    const eventTimestamp = rawEvent.eventTimestamp || Date.now();
+    const record = {
+      id,
+      strategyOwner: 'SHUBHAM GADEKAR',
+      strategyName: '10 EMA REJECTION + 200 EMA MAGNETIC LINE',
+      symbol: rawEvent.symbol,
+      timeframe: rawEvent.timeframe,
+      currentPrice: rawEvent.currentPrice,
+      ema10: rawEvent.ema10 ?? null,
+      ema200: rawEvent.ema200 ?? null,
+      dist10Abs: rawEvent.dist10Abs ?? null,
+      dist10Pct: rawEvent.dist10Pct ?? null,
+      dist200Abs: rawEvent.dist200Abs ?? null,
+      dist200Pct: rawEvent.dist200Pct ?? null,
+      dist200Ticks: rawEvent.dist200Ticks ?? null,
+      eventType: rawEvent.eventType,
+      category: rawEvent.category || '10EMA',
+      classification: rawEvent.classification || rawEvent.eventType,
+      candleBehaviour: rawEvent.candleBehaviour || null,
+      state: rawEvent.state || 'DETECTED',
+      eventTimestamp,
+      candleOpenTimestamp: rawEvent.candleOpenTimestamp,
+      candleCloseTimestamp: rawEvent.candleCloseTimestamp || null,
+      candleStatus: rawEvent.candleStatus || 'CLOSED',
+      confirmationDetails: rawEvent.confirmationDetails || '',
+      dataFeedStatus: rawEvent.dataFeedStatus || 'LIVE',
+      marketRegime: rawEvent.marketRegime || 'DIRECTIONAL',
+      sidewaysFilterStatus: rawEvent.sidewaysFilterStatus || 'NORMAL',
+      interactionState: rawEvent.interactionState || null,
+      deliveryState: rawEvent.deliveryState || 'DELIVERED', // DELIVERED | SUPPRESSED | DUPLICATE | EXPIRED
+      suppressionReason: rawEvent.suppressionReason || null,
+      parentEventId: rawEvent.parentEventId || null,
+      rejectionDirection: rawEvent.rejectionDirection || null,
+      invalidationLevel: rawEvent.invalidationLevel ?? null,
+      continuationLevel: rawEvent.continuationLevel ?? null,
+      emaReference: rawEvent.emaReference ?? null,
+      followThroughResolved: Boolean(rawEvent.followThroughResolved),
+      lifecycleHistory: [
+        {
+          state: rawEvent.state || 'DETECTED',
+          timestamp: eventTimestamp,
+          candleStatus: rawEvent.candleStatus || 'CLOSED',
+          details: rawEvent.confirmationDetails || ''
+        }
+      ]
+    };
+
+    // If a FORMING event transitions on the same candle & eventType to CONFIRMED/FAILED, link parent cleanly
+    const priorForming = this.events.find((e) =>
+      e.symbol === record.symbol
+      && e.timeframe === record.timeframe
+      && e.eventType === record.eventType
+      && e.candleOpenTimestamp === record.candleOpenTimestamp
+      && (e.state === 'FORMING' || e.state === 'DETECTED')
+      && record.state === 'CONFIRMED'
+    );
+    if (priorForming) {
+      record.parentEventId = priorForming.id;
+      priorForming.lifecycleHistory.push({
+        state: 'CONFIRMED',
+        timestamp: eventTimestamp,
+        candleStatus: record.candleStatus,
+        details: `Upgraded to confirmed event ${record.id}`
+      });
+    }
+
+    this.events.unshift(record);
+    this.eventsById.set(record.id, record);
+    if (this.events.length > MAX_EVENTS) {
+      const removed = this.events.pop();
+      if (removed) this.eventsById.delete(removed.id);
+    }
+
+    this._persist();
+    return record;
+  }
+
+  /**
+   * Resolves pending rejection/breakout follow-through & expires stale unconfirmed FORMING bars
+   * whenever a closed candle arrives for (symbol, timeframe).
+   */
+  processClosedCandleUpdates({ symbol, timeframe, closedCandle, ema10, ema200, config }) {
+    if (!closedCandle || closedCandle.state === 'FORMING') return [];
+    const emitted = [];
+    const stepMs = TIMEFRAME_MS[timeframe] || 300000;
+    const maxWindowBars = Number(config?.followThroughWindowBars) || 3;
+
+    // 1. Expire old FORMING events whose candle has already passed without close confirmation
+    for (const evt of this.events) {
+      if (evt.symbol !== symbol || evt.timeframe !== timeframe) continue;
+      if (evt.state === 'FORMING' && evt.candleOpenTimestamp < closedCandle.timestamp) {
+        const hasConfirmedSibling = this.events.some((other) =>
+          other.symbol === symbol
+          && other.timeframe === timeframe
+          && other.candleOpenTimestamp === evt.candleOpenTimestamp
+          && other.eventType === evt.eventType
+          && other.state === 'CONFIRMED'
+        );
+        if (!hasConfirmedSibling) {
+          evt.state = 'EXPIRED';
+          evt.deliveryState = 'EXPIRED';
+          evt.lifecycleHistory.push({
+            state: 'EXPIRED',
+            timestamp: Date.now(),
+            candleStatus: 'CLOSED',
+            details: 'Intrabar forming condition did not hold at candle close.'
+          });
+        }
+      }
+    }
+
+    // 2. Check pending closed rejection / potential events for follow-through or invalidation
+    if (config?.enableFollowThrough !== false) {
+      for (const evt of this.events) {
+        if (evt.symbol !== symbol || evt.timeframe !== timeframe) continue;
+        if (evt.followThroughResolved) continue;
+        if (evt.candleOpenTimestamp >= closedCandle.timestamp) continue;
+        const isTrackableRejection = evt.eventType.includes('REJECTION') && (evt.state === 'CONFIRMED' || evt.state === 'DETECTED');
+        if (!isTrackableRejection) continue;
+
+        const barsElapsed = Math.max(1, Math.round((closedCandle.timestamp - evt.candleOpenTimestamp) / stepMs));
+        const refEma = evt.category === 'MAGNETIC_LINE' ? ema200 : ema10;
+        const outcome = this.followThrough.evaluatePending({
+          parentEvent: evt,
+          closedCandle,
+          emaValue: refEma,
+          barsElapsed,
+          maxWindowBars
+        });
+        if (!outcome) continue;
+
+        evt.followThroughResolved = true;
+        evt.lifecycleHistory.push({
+          state: outcome.state,
+          timestamp: Date.now(),
+          candleStatus: 'CLOSED',
+          details: outcome.details
+        });
+
+        const enabledOutcome = outcome.eventType === 'FAILED_REJECTION'
+          ? config?.enableFailedRejection !== false
+          : config?.enableFollowThrough !== false;
+
+        if (enabledOutcome) {
+          emitted.push(this.recordEvent({
+            symbol,
+            timeframe,
+            currentPrice: closedCandle.close,
+            ema10,
+            ema200,
+            dist10Abs: Number.isFinite(ema10) ? Math.abs(closedCandle.close - ema10) : null,
+            dist10Pct: Number.isFinite(ema10) ? ((closedCandle.close - ema10) / ema10) * 100 : null,
+            dist200Abs: Number.isFinite(ema200) ? Math.abs(closedCandle.close - ema200) : null,
+            dist200Pct: Number.isFinite(ema200) ? ((closedCandle.close - ema200) / ema200) * 100 : null,
+            eventType: outcome.eventType,
+            category: outcome.category,
+            classification: outcome.eventType,
+            state: outcome.state,
+            candleOpenTimestamp: closedCandle.timestamp,
+            candleCloseTimestamp: closedCandle.closeTime || (closedCandle.timestamp + stepMs),
+            candleStatus: 'CLOSED',
+            confirmationDetails: outcome.details,
+            dataFeedStatus: evt.dataFeedStatus || 'LIVE',
+            parentEventId: evt.id,
+            followThroughResolved: true
+          }));
+        }
+      }
+    }
+
+    this._persist();
+    return emitted;
+  }
+
+  getEventById(id) {
+    const evt = this.eventsById.get(id);
+    if (!evt) return null;
+    const children = this.events.filter((e) => e.parentEventId === evt.id);
+    const parent = evt.parentEventId ? (this.eventsById.get(evt.parentEventId) || null) : null;
+    return { ...evt, parentEvent: parent, followThroughEvents: children };
+  }
+
+  queryEvents({ symbol = null, timeframe = null, category = 'ALL', emaType = 'ALL', regime = 'ALL', deliveryState = 'ALL', state = 'ALL', dateFrom = null, dateTo = null, limit = 100 } = {}) {
+    let list = this.events;
+    if (symbol && symbol !== 'ALL') {
+      list = list.filter((e) => e.symbol === symbol);
+    }
+    if (timeframe && timeframe !== 'ALL') {
+      list = list.filter((e) => e.timeframe === timeframe);
+    }
+    if (category && category !== 'ALL') {
+      list = list.filter((e) => e.category === category);
+    }
+    if (emaType && emaType !== 'ALL') {
+      list = list.filter((e) => (emaType === 'MAGNETIC_LINE' ? e.category === 'MAGNETIC_LINE' : e.category === '10EMA'));
+    }
+    if (regime && regime !== 'ALL') {
+      list = list.filter((e) => e.marketRegime === regime);
+    }
+    if (deliveryState && deliveryState !== 'ALL') {
+      list = list.filter((e) => (e.deliveryState || 'DELIVERED') === deliveryState);
+    }
+    if (state && state !== 'ALL') {
+      if (state === 'FAILED_OR_INVALIDATED') {
+        list = list.filter((e) => e.state === 'FAILED' || e.state === 'INVALIDATED');
+      } else {
+        list = list.filter((e) => e.state === state);
+      }
+    }
+    if (Number.isFinite(Number(dateFrom)) && Number(dateFrom) > 0) {
+      list = list.filter((e) => e.eventTimestamp >= Number(dateFrom));
+    }
+    if (Number.isFinite(Number(dateTo)) && Number(dateTo) > 0) {
+      list = list.filter((e) => e.eventTimestamp <= Number(dateTo));
+    }
+    return list.slice(0, Math.min(500, Math.max(1, Number(limit) || 100)));
+  }
+
+  _persist() {
+    if (!this.db) return;
+    this.db.emaObserverEvents = this.events.slice(0, MAX_EVENTS);
+    this.db._scheduleSnapshotSave?.();
+  }
+}
+```
+
+## File: `backend/src/services/emaObserver/SmartAlertFilter.js`
+```javascript
+/**
+ * Smart Alert Filter, Interaction Lifecycle Manager & Candle-Based Cooldown System
+ * Implements:
+ *   - ONE CONTINUOUS EMA INTERACTION = ONE PRIMARY ALERT
+ *   - Multi-axis candle-based cooldowns (Instrument x Timeframe x EMA Type x Category x Regime)
+ *   - Sideways noise suppression for 10 EMA while keeping significant rejections/breakouts & independent MAGNETIC LINE monitoring active
+ *   - Zero silent drops (suppressed & duplicate events preserve explicit reasons for audit)
+ */
+
+const LIFECYCLE_PRIORITIES = {
+  REARMED: 0,
+  EXITED_ZONE: 0,
+  APPROACHING: 1,
+  TOUCHED: 2,
+  REJECTION_FORMING: 3,
+  REJECTION_CONFIRMED: 4,
+  FAILED: 5,
+  INVALIDATED: 5
+};
+
+export class InteractionLifecycleManager {
+  constructor() {
+    this.states = new Map(); // `${symbol}:${timeframe}:${emaType}` -> interaction state record
+  }
+
+  _getKey(symbol, timeframe, emaType) {
+    return `${symbol}:${timeframe}:${emaType}`;
+  }
+
+  getState(symbol, timeframe, emaType = '10_EMA') {
+    const key = this._getKey(symbol, timeframe, emaType);
+    if (!this.states.has(key)) {
+      this.states.set(key, {
+        lifecycleState: 'REARMED',
+        primaryAlertEmitted: false,
+        hasPreviouslyInteracted: false,
+        eligibleForFreshRetest: false,
+        exitedCandleCount: 0,
+        lastUpdatedCandleTs: 0,
+        interactionOpenedAt: null
+      });
+      if (this.states.size > 600) {
+        this.states.delete(this.states.keys().next().value);
+      }
+    }
+    return this.states.get(key);
+  }
+
+  /**
+   * Evaluates price separation after an interaction so rearming requires sufficient
+   * ATR/percentage distance AND minimum elapsed candles (never resets on tiny jitter).
+   */
+  updateZoneSeparation({ symbol, timeframe, emaType, price, emaValue, atr, candleTimestamp, isClosedCandle, config = {} }) {
+    const st = this.getState(symbol, timeframe, emaType);
+    if (!Number.isFinite(price) || !Number.isFinite(emaValue) || emaValue <= 0) return st;
+
+    const rearmPct = Number(config.rearmDistancePct) || 0.35;
+    const rearmAtrMult = Number(config.rearmAtrMultiple) || 0.75;
+    const minExitCandles = Math.max(1, Math.round(Number(config.rearmMinCandles) || 2));
+
+    const absDist = Math.abs(price - emaValue);
+    const minSeparationAbs = Number.isFinite(atr) && atr > 0
+      ? Math.max(emaValue * (rearmPct / 100), atr * rearmAtrMult)
+      : emaValue * (rearmPct / 100);
+
+    const isOutsideRearmZone = absDist >= minSeparationAbs;
+    const isNewBar = candleTimestamp && candleTimestamp > st.lastUpdatedCandleTs;
+
+    if (isOutsideRearmZone && st.lifecycleState !== 'REARMED') {
+      if (isClosedCandle || isNewBar) {
+        st.exitedCandleCount++;
+        st.lastUpdatedCandleTs = Math.max(st.lastUpdatedCandleTs, candleTimestamp || 0);
+      }
+      if (st.lifecycleState !== 'EXITED_ZONE' && st.lifecycleState !== 'FAILED' && st.lifecycleState !== 'INVALIDATED') {
+        st.lifecycleState = 'EXITED_ZONE';
+      }
+      if (st.exitedCandleCount >= minExitCandles) {
+        st.lifecycleState = 'REARMED';
+        st.primaryAlertEmitted = false;
+        st.exitedCandleCount = 0;
+        if (st.hasPreviouslyInteracted) {
+          st.eligibleForFreshRetest = true;
+        }
+      }
+    } else if (!isOutsideRearmZone) {
+      st.exitedCandleCount = 0;
+    }
+
+    return st;
+  }
+
+  recordOutcome({ symbol, timeframe, emaType, nextLifecycleState, candleTimestamp }) {
+    const st = this.getState(symbol, timeframe, emaType);
+    st.lifecycleState = nextLifecycleState;
+    st.lastUpdatedCandleTs = Math.max(st.lastUpdatedCandleTs, candleTimestamp || 0);
+    if (nextLifecycleState === 'FAILED' || nextLifecycleState === 'INVALIDATED') {
+      st.primaryAlertEmitted = false;
+    }
+    return st;
+  }
+
+  evaluateInteractionEligibility({ symbol, timeframe, emaType, eventType, eventState, candleTimestamp }) {
+    const st = this.getState(symbol, timeframe, emaType);
+
+    let mappedStage = 'TOUCHED';
+    if (eventType.includes('APPROACH') || eventType.includes('MOVING_TOWARDS')) mappedStage = 'APPROACHING';
+    else if (eventType.includes('TOUCH') || eventType.includes('FRESH_RETEST')) mappedStage = 'TOUCHED';
+    else if (eventType.includes('REJECTION') && eventState === 'FORMING') mappedStage = 'REJECTION_FORMING';
+    else if (eventType.includes('REJECTION') && eventState === 'CONFIRMED') mappedStage = 'REJECTION_CONFIRMED';
+    else if (eventState === 'FAILED') mappedStage = 'FAILED';
+    else if (eventState === 'INVALIDATED') mappedStage = 'INVALIDATED';
+    else if (eventType.includes('SUSTAINED') || eventType.includes('CROSS') || eventType.includes('FOLLOW_THROUGH')) mappedStage = 'REJECTION_CONFIRMED';
+
+    // Allow structural state upgrades within the active interaction (e.g. FORMING -> CONFIRMED, FAILED, INVALIDATED),
+    // but block repetitive same-level noise once primary interaction alert was already emitted.
+    const currPrio = LIFECYCLE_PRIORITIES[st.lifecycleState] ?? 0;
+    const nextPrio = LIFECYCLE_PRIORITIES[mappedStage] ?? 1;
+
+    if (st.primaryAlertEmitted && nextPrio <= currPrio && mappedStage <= 'TOUCHED') {
+      return { allowed: false, reason: 'SAME_CONTINUOUS_INTERACTION', interactionState: st.lifecycleState };
+    }
+
+    st.lifecycleState = mappedStage;
+    st.hasPreviouslyInteracted = true;
+    if (mappedStage !== 'APPROACHING') {
+      st.primaryAlertEmitted = true;
+    }
+    if (mappedStage === 'FAILED' || mappedStage === 'INVALIDATED') {
+      st.primaryAlertEmitted = false;
+    }
+    if (eventType === 'FRESH_RETEST_10_EMA') {
+      st.eligibleForFreshRetest = false;
+    }
+    st.interactionOpenedAt = st.interactionOpenedAt || candleTimestamp || Date.now();
+    return { allowed: true, interactionState: st.lifecycleState };
+  }
+}
+
+export class AlertCooldownManager {
+  constructor() {
+    this.lastAlertBar = new Map(); // axis key -> { barIndex, candleTimestamp, emittedAt }
+  }
+
+  _buildAxisKey({ symbol, timeframe, emaType, category, regime, tier = 'ROUTINE' }) {
+    return `${symbol}:${timeframe}:${emaType}:${category}:${regime}:${tier}`;
+  }
+
+  resolveCooldownCandles({ symbol, timeframe, emaType, eventType, category, regime, config = {} }) {
+    const customMap = config.cooldownOverrides || {};
+    const specificKey = `${symbol}:${timeframe}:${emaType}:${category}:${regime}`;
+    if (Number.isFinite(Number(customMap[specificKey]))) {
+      return Math.max(0, Math.round(Number(customMap[specificKey])));
+    }
+
+    // Independent MAGNETIC LINE rules
+    if (emaType === 'MAGNETIC_LINE') {
+      if (eventType.includes('REJECTION') || eventType.includes('CROSS')) {
+        return Math.max(0, Math.round(Number(config.cooldownCandlesMagneticSignificant ?? 1)));
+      }
+      return Math.max(0, Math.round(Number(config.cooldownCandlesMagnetic ?? 2)));
+    }
+
+    // 10 EMA cooldowns depend on regime & significance
+    if (regime === 'SIDEWAYS') {
+      if (eventType === 'APPROACHING_10_EMA' || eventType === 'TOUCHING_10_EMA') {
+        return Math.max(1, Math.round(Number(config.cooldownCandlesSideways10Ema ?? 3)));
+      }
+    }
+    if (eventType.includes('REJECTION') || eventType.includes('SUSTAINED') || eventType.includes('FAILED')) {
+      return Math.max(0, Math.round(Number(config.cooldownCandles10EmaSignificant ?? 1)));
+    }
+    return Math.max(0, Math.round(Number(config.cooldownCandles10Ema ?? 2)));
+  }
+
+  checkAndRecord({ symbol, timeframe, emaType, eventType, eventState = 'CONFIRMED', category, regime, tier = 'ROUTINE', barIndex, candleTimestamp, config = {} }) {
+    const cooldownCandles = this.resolveCooldownCandles({ symbol, timeframe, emaType, eventType, category, regime, config });
+    if (cooldownCandles <= 0) return { allowed: true, cooldownCandles: 0 };
+
+    const axisKey = this._buildAxisKey({ symbol, timeframe, emaType, category, regime, tier });
+    const prev = this.lastAlertBar.get(axisKey);
+
+    if (prev && Number.isFinite(barIndex) && Number.isFinite(prev.barIndex)) {
+      const isSameCandleConfirmUpgrade = prev.candleTimestamp === candleTimestamp
+        && prev.eventType === eventType
+        && prev.eventState === 'FORMING'
+        && eventState === 'CONFIRMED';
+      const barsSince = barIndex - prev.barIndex;
+      if (!isSameCandleConfirmUpgrade && barsSince >= 0 && barsSince < cooldownCandles) {
+        return {
+          allowed: false,
+          reason: `COOLDOWN_ACTIVE_${cooldownCandles}_CANDLES`,
+          barsRemaining: cooldownCandles - barsSince
+        };
+      }
+    }
+
+    this.lastAlertBar.set(axisKey, { barIndex, candleTimestamp, eventType, eventState, emittedAt: Date.now() });
+    if (this.lastAlertBar.size > 3000) {
+      this.lastAlertBar.delete(this.lastAlertBar.keys().next().value);
+    }
+    return { allowed: true, cooldownCandles };
+  }
+}
+
+export class SmartAlertFilter {
+  constructor() {
+    this.interactionManager = new InteractionLifecycleManager();
+    this.cooldownManager = new AlertCooldownManager();
+  }
+
+  evaluate({
+    symbol,
+    timeframe,
+    rawEvent,
+    regime = 'DIRECTIONAL',
+    candleBehaviour = null,
+    price,
+    ema10,
+    ema200,
+    atr,
+    candleTimestamp,
+    barIndex,
+    isClosedCandle,
+    config = {}
+  }) {
+    const emaType = rawEvent.category === 'MAGNETIC_LINE' ? 'MAGNETIC_LINE' : '10_EMA';
+    const emaVal = emaType === 'MAGNETIC_LINE' ? ema200 : ema10;
+
+    // Update separation state first so rearm checks stay accurate
+    this.interactionManager.updateZoneSeparation({
+      symbol,
+      timeframe,
+      emaType,
+      price,
+      emaValue: emaVal,
+      atr,
+      candleTimestamp,
+      isClosedCandle,
+      config
+    });
+
+    const evtType = rawEvent.eventType || '';
+    const minRejStrength = Number(config.minSidewaysRejectionStrength) || 55;
+    const rejStrength = Number(candleBehaviour?.rejectionStrength) || 0;
+
+    // 1. Always retain critical structural / lifecycle events across every regime
+    const isCriticalAlwaysRetain =
+      evtType === 'REGIME_CHANGED'
+      || evtType === 'SUSTAINED_ABOVE_10_EMA'
+      || evtType === 'SUSTAINED_BELOW_10_EMA'
+      || evtType === 'FAILED_TO_SUSTAIN_ABOVE_10_EMA'
+      || evtType === 'FAILED_TO_SUSTAIN_BELOW_10_EMA'
+      || evtType === 'FAILED_REJECTION'
+      || evtType === 'FOLLOW_THROUGH_CONFIRMED';
+
+    const isStrongRejection =
+      evtType.includes('REJECTION')
+      && rawEvent.classification !== 'WEAK_REJECTION'
+      && rejStrength >= minRejStrength;
+
+    // 2. MAGNETIC LINE Independence: never suppressed solely because 10 EMA is SIDEWAYS!
+    if (emaType === 'MAGNETIC_LINE') {
+      if (regime === 'SIDEWAYS' && config.reduceMagneticProxTouchInSideways && (evtType === 'MAGNETIC_LINE_APPROACH' || evtType === 'MAGNETIC_LINE_TOUCH')) {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: 'MAGNETIC_LINE_SIDEWAYS_OPTIONAL_REDUCTION',
+          sidewaysFilterStatus: 'OPTIONAL_MAGNETIC_REDUCTION',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+      // Significant Magnetic Line rejections & crossovers bypass continuous touch lock cleanly
+      if (!isStrongRejection && !evtType.includes('CROSS') && !isCriticalAlwaysRetain) {
+        const inter = this.interactionManager.evaluateInteractionEligibility({
+          symbol, timeframe, emaType, eventType: evtType, eventState: rawEvent.state, candleTimestamp
+        });
+        if (!inter.allowed) {
+          return {
+            action: 'DUPLICATE',
+            deliveryState: 'DUPLICATE',
+            suppressionReason: inter.reason,
+            sidewaysFilterStatus: 'INDEPENDENT_MAGNETIC_MONITORING',
+            interactionState: inter.interactionState
+          };
+        }
+      }
+
+      const tier = (isStrongRejection || evtType.includes('CROSS') || isCriticalAlwaysRetain) ? 'SIGNIFICANT' : 'ROUTINE';
+      const cd = this.cooldownManager.checkAndRecord({
+        symbol, timeframe, emaType, eventType: evtType, eventState: rawEvent.state, category: rawEvent.category || 'MAGNETIC_LINE', regime, tier, barIndex, candleTimestamp, config
+      });
+      if (!cd.allowed) {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: cd.reason,
+          sidewaysFilterStatus: 'INDEPENDENT_MAGNETIC_MONITORING',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+
+      return {
+        action: 'DELIVER',
+        deliveryState: 'DELIVERED',
+        suppressionReason: null,
+        sidewaysFilterStatus: 'INDEPENDENT_MAGNETIC_MONITORING',
+        interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+      };
+    }
+
+    // 3. 10 EMA Smart Filtering during SIDEWAYS conditions
+    if (regime === 'SIDEWAYS' && !isCriticalAlwaysRetain && !isStrongRejection) {
+      if (evtType === 'APPROACHING_10_EMA') {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: 'SIDEWAYS_10EMA_PROXIMITY_SUPPRESSED',
+          sidewaysFilterStatus: 'FILTERED_IN_SIDEWAYS',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+      if (evtType === 'TOUCHING_10_EMA') {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: 'SIDEWAYS_REPETITIVE_TOUCH_SUPPRESSED',
+          sidewaysFilterStatus: 'FILTERED_IN_SIDEWAYS',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+      if (rawEvent.classification === 'WEAK_REJECTION' || (evtType.includes('REJECTION') && rejStrength < minRejStrength)) {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: 'SIDEWAYS_WEAK_REJECTION_SUPPRESSED',
+          sidewaysFilterStatus: 'FILTERED_IN_SIDEWAYS',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+      if (evtType === 'CROSS_ABOVE_10_EMA' || evtType === 'CROSS_BELOW_10_EMA') {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: 'SIDEWAYS_REPETITIVE_CROSSOVER_SUPPRESSED',
+          sidewaysFilterStatus: 'FILTERED_IN_SIDEWAYS',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+    }
+
+    // 4. Interaction Lifecycle deduplication (ONE CONTINUOUS INTERACTION = ONE ALERT)
+    if (!isCriticalAlwaysRetain && !isStrongRejection) {
+      const inter = this.interactionManager.evaluateInteractionEligibility({
+        symbol, timeframe, emaType, eventType: evtType, eventState: rawEvent.state, candleTimestamp
+      });
+      if (!inter.allowed) {
+        return {
+          action: 'DUPLICATE',
+          deliveryState: 'DUPLICATE',
+          suppressionReason: inter.reason,
+          sidewaysFilterStatus: regime === 'SIDEWAYS' ? 'SIDEWAYS_ACTIVE' : 'NORMAL',
+          interactionState: inter.interactionState
+        };
+      }
+    } else {
+      this.interactionManager.evaluateInteractionEligibility({
+        symbol, timeframe, emaType, eventType: evtType, eventState: rawEvent.state, candleTimestamp
+      });
+    }
+
+    // 5. Candle-based Multi-Axis Cooldown enforcement (critical regime/breakout/follow-through events bypass cooldowns)
+    if (!isCriticalAlwaysRetain) {
+      const tier = isStrongRejection ? 'SIGNIFICANT' : 'ROUTINE';
+      const cd = this.cooldownManager.checkAndRecord({
+        symbol, timeframe, emaType, eventType: evtType, eventState: rawEvent.state, category: rawEvent.category || '10EMA', regime, tier, barIndex, candleTimestamp, config
+      });
+      if (!cd.allowed) {
+        return {
+          action: 'SUPPRESS',
+          deliveryState: 'SUPPRESSED',
+          suppressionReason: cd.reason,
+          sidewaysFilterStatus: regime === 'SIDEWAYS' ? 'SIDEWAYS_ACTIVE' : 'NORMAL',
+          interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+        };
+      }
+    }
+
+    return {
+      action: 'DELIVER',
+      deliveryState: 'DELIVERED',
+      suppressionReason: null,
+      sidewaysFilterStatus: regime === 'SIDEWAYS'
+        ? (isStrongRejection || isCriticalAlwaysRetain ? 'SIGNIFICANT_EVENT_RETAINED_IN_SIDEWAYS' : 'SIDEWAYS_ACTIVE')
+        : 'NORMAL',
+      interactionState: this.interactionManager.getState(symbol, timeframe, emaType).lifecycleState
+    };
+  }
+}
+```
+
+## File: `backend/src/services/emaObserver/StrategyConfigurationService.js`
+```javascript
+/**
+ * Strategy Configuration Service
+ * Manages persistent settings for:
+ *   Strategy Owner: SHUBHAM GADEKAR
+ *   Official Name:  10 EMA REJECTION + 200 EMA MAGNETIC LINE
+ */
+
+import { TIMEFRAME_MS } from '@trading-platform/shared';
+import { EMA_OBSERVER_DEFAULTS } from '@trading-platform/engine';
+
+export const SUPPORTED_OBSERVER_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D'];
+
+export const DEFAULT_EMA_OBSERVER_CONFIG = {
+  strategyOwner: 'SHUBHAM GADEKAR',
+  strategyName: '10 EMA REJECTION + 200 EMA MAGNETIC LINE',
+  active: true,
+  instruments: ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD'],
+  timeframes: ['5m', '15m', '1H'],
+
+  // Indicator protection
+  allowPeriodCustomization: false,
+  ema10Period: EMA_OBSERVER_DEFAULTS.ema10Period,
+  ema10Color: EMA_OBSERVER_DEFAULTS.ema10Color,
+  ema200Period: EMA_OBSERVER_DEFAULTS.ema200Period,
+  ema200Color: EMA_OBSERVER_DEFAULTS.ema200Color,
+  modifiedConfig: false,
+
+  // 10 EMA toggles
+  enable10EmaProximity: true,
+  enable10EmaTouch: true,
+  enable10EmaBullishRejection: true,
+  enable10EmaBearishRejection: true,
+  enable10EmaCrossover: true,
+  enable10EmaSustainedBreakout: true,
+  enable10EmaFailedBreakout: true,
+
+  // 200 EMA MAGNETIC LINE toggles
+  enableMagneticProximity: true,
+  enableMagneticTouch: true,
+  enableMagneticBullishRejection: true,
+  enableMagneticBearishRejection: true,
+  enableMagneticCrossover: true,
+  enableMagneticMovingTowards: true,
+  enableMagneticMovingAway: true,
+
+  // Candle behaviour & lifecycle toggles
+  enableCandlePatterns: true,
+  enableFollowThrough: true,
+  enableFailedRejection: true,
+  enableFreshRetest: true,
+  enableRegimeChangeAlerts: true,
+
+  // Sideways Detection & Hysteresis Parameters
+  atrPeriod: 14,
+  atrBaselineLookback: 20,
+  atrContractionThreshold: 0.78,
+  atrExpansionThreshold: 1.15,
+  emaFlattenWindow: 6,
+  emaSlopeAtrThreshold: 0.12,
+  emaSlopePctThreshold: 0.035,
+  crossingLookbackBars: 14,
+  repeatedCrossingThreshold: 3,
+  consolidationLookback: 12,
+  rangeCompressionThreshold: 2.8,
+  minOverlapRatio: 0.50,
+  regimeConfirmCandles: 2,
+  regimeExitConfirmCandles: 2,
+  minSidewaysRejectionStrength: 55,
+
+  // Interaction Rearm & Multi-Axis Candle Cooldowns
+  rearmDistancePct: 0.35,
+  rearmAtrMultiple: 0.75,
+  rearmMinCandles: 2,
+  cooldownCandles10Ema: 2,
+  cooldownCandlesSideways10Ema: 3,
+  cooldownCandles10EmaSignificant: 1,
+  cooldownCandlesMagnetic: 2,
+  cooldownCandlesMagneticSignificant: 1,
+  reduceMagneticProxTouchInSideways: false,
+  cooldownOverrides: {},
+
+  // Forming vs Confirmed alert controls & view orientation
+  enableFormingAlerts: true,
+  enableClosedAlerts: true,
+  showBullishObservations: true,
+  showBearishObservations: true,
+  showMagneticLineObservations: true,
+
+  // Numerical observation thresholds
+  proximityPct: 0.20,
+  touchTolerancePct: 0.03,
+  sustainedConfirmBars: 2,
+  rejectionWickRatio: 1.5,
+  magneticLookbackBars: 3,
+  magneticMoveDeltaPct: 0.08,
+  followThroughWindowBars: 3,
+  requireFollowThrough: false,
+  cooldownSeconds: 60,
+
+  // Notification channels
+  channels: {
+    inApp: true,
+    browser: false,
+    sound: true
+  }
+};
+
+export class StrategyConfigurationService {
+  constructor(db = null) {
+    this.db = db;
+    this.config = this._loadInitial();
+  }
+
+  _loadInitial() {
+    const saved = this.db?.emaObserverConfig;
+    if (saved && typeof saved === 'object') {
+      return this._normalizeConfig({ ...DEFAULT_EMA_OBSERVER_CONFIG, ...saved });
+    }
+    return this._normalizeConfig({ ...DEFAULT_EMA_OBSERVER_CONFIG });
+  }
+
+  _normalizeConfig(raw) {
+    const validTfSet = new Set(SUPPORTED_OBSERVER_TIMEFRAMES);
+    const instruments = Array.from(
+      new Set((Array.isArray(raw.instruments) ? raw.instruments : DEFAULT_EMA_OBSERVER_CONFIG.instruments)
+        .map((s) => String(s || '').toUpperCase().replace(/[/_-]/g, '').trim())
+        .filter(Boolean))
+    ).slice(0, 20);
+
+    const timeframes = Array.from(
+      new Set((Array.isArray(raw.timeframes) ? raw.timeframes : DEFAULT_EMA_OBSERVER_CONFIG.timeframes)
+        .map((tf) => String(tf || '').trim())
+        .filter((tf) => validTfSet.has(tf) && TIMEFRAME_MS[tf]))
+    );
+
+    const allowCustom = Boolean(raw.allowPeriodCustomization);
+    const ema10Period = allowCustom && Number(raw.ema10Period) >= 2 && Number(raw.ema10Period) <= 100
+      ? Math.round(Number(raw.ema10Period))
+      : EMA_OBSERVER_DEFAULTS.ema10Period;
+    const ema200Period = allowCustom && Number(raw.ema200Period) >= 20 && Number(raw.ema200Period) <= 500
+      ? Math.round(Number(raw.ema200Period))
+      : EMA_OBSERVER_DEFAULTS.ema200Period;
+
+    const modifiedConfig = ema10Period !== 10 || ema200Period !== 200;
+
+    return {
+      ...DEFAULT_EMA_OBSERVER_CONFIG,
+      ...raw,
+      strategyOwner: 'SHUBHAM GADEKAR',
+      strategyName: '10 EMA REJECTION + 200 EMA MAGNETIC LINE',
+      instruments: instruments.length > 0 ? instruments : ['XAUUSD', 'BTCUSDT'],
+      timeframes: timeframes.length > 0 ? timeframes : ['5m'],
+      allowPeriodCustomization: allowCustom,
+      ema10Period,
+      ema10Color: EMA_OBSERVER_DEFAULTS.ema10Color,
+      ema200Period,
+      ema200Color: EMA_OBSERVER_DEFAULTS.ema200Color,
+      modifiedConfig,
+      proximityPct: Math.min(5, Math.max(0.02, Number(raw.proximityPct) || 0.20)),
+      touchTolerancePct: Math.min(1, Math.max(0.005, Number(raw.touchTolerancePct) || 0.03)),
+      sustainedConfirmBars: Math.min(10, Math.max(2, Math.round(Number(raw.sustainedConfirmBars) || 2))),
+      rejectionWickRatio: Math.min(10, Math.max(1.0, Number(raw.rejectionWickRatio) || 1.5)),
+      magneticLookbackBars: Math.min(20, Math.max(1, Math.round(Number(raw.magneticLookbackBars) || 3))),
+      magneticMoveDeltaPct: Math.min(3, Math.max(0.01, Number(raw.magneticMoveDeltaPct) || 0.08)),
+      followThroughWindowBars: Math.min(10, Math.max(1, Math.round(Number(raw.followThroughWindowBars) || 3))),
+      cooldownSeconds: Math.min(3600, Math.max(0, Math.round(Number(raw.cooldownSeconds ?? 60)))),
+      atrPeriod: Math.min(50, Math.max(5, Math.round(Number(raw.atrPeriod) || 14))),
+      atrContractionThreshold: Math.min(1.5, Math.max(0.2, Number(raw.atrContractionThreshold) || 0.78)),
+      atrExpansionThreshold: Math.min(3.0, Math.max(1.0, Number(raw.atrExpansionThreshold) || 1.15)),
+      emaFlattenWindow: Math.min(30, Math.max(3, Math.round(Number(raw.emaFlattenWindow) || 6))),
+      emaSlopeAtrThreshold: Math.min(1.0, Math.max(0.01, Number(raw.emaSlopeAtrThreshold) || 0.12)),
+      repeatedCrossingThreshold: Math.min(12, Math.max(2, Math.round(Number(raw.repeatedCrossingThreshold) || 3))),
+      consolidationLookback: Math.min(40, Math.max(6, Math.round(Number(raw.consolidationLookback) || 12))),
+      rangeCompressionThreshold: Math.min(8.0, Math.max(0.5, Number(raw.rangeCompressionThreshold) || 2.8)),
+      regimeConfirmCandles: Math.min(6, Math.max(1, Math.round(Number(raw.regimeConfirmCandles) || 2))),
+      regimeExitConfirmCandles: Math.min(6, Math.max(1, Math.round(Number(raw.regimeExitConfirmCandles) || 2))),
+      minSidewaysRejectionStrength: Math.min(95, Math.max(20, Math.round(Number(raw.minSidewaysRejectionStrength) || 55))),
+      rearmDistancePct: Math.min(5, Math.max(0.05, Number(raw.rearmDistancePct) || 0.35)),
+      rearmAtrMultiple: Math.min(4, Math.max(0.1, Number(raw.rearmAtrMultiple) || 0.75)),
+      rearmMinCandles: Math.min(12, Math.max(1, Math.round(Number(raw.rearmMinCandles) || 2))),
+      cooldownCandles10Ema: Math.min(20, Math.max(0, Math.round(Number(raw.cooldownCandles10Ema ?? 2)))),
+      cooldownCandlesSideways10Ema: Math.min(20, Math.max(0, Math.round(Number(raw.cooldownCandlesSideways10Ema ?? 3)))),
+      cooldownCandles10EmaSignificant: Math.min(10, Math.max(0, Math.round(Number(raw.cooldownCandles10EmaSignificant ?? 1)))),
+      cooldownCandlesMagnetic: Math.min(20, Math.max(0, Math.round(Number(raw.cooldownCandlesMagnetic ?? 2)))),
+      cooldownCandlesMagneticSignificant: Math.min(10, Math.max(0, Math.round(Number(raw.cooldownCandlesMagneticSignificant ?? 1)))),
+      channels: {
+        inApp: raw.channels?.inApp !== false,
+        browser: Boolean(raw.channels?.browser),
+        sound: raw.channels?.sound !== false
+      }
+    };
+  }
+
+  getConfig() {
+    return { ...this.config, channels: { ...this.config.channels } };
+  }
+
+  updateConfig(patch = {}) {
+    if (!patch || typeof patch !== 'object') return this.getConfig();
+    const merged = {
+      ...this.config,
+      ...patch,
+      channels: {
+        ...this.config.channels,
+        ...(patch.channels || {})
+      }
+    };
+    this.config = this._normalizeConfig(merged);
+    if (this.db) {
+      this.db.emaObserverConfig = this.getConfig();
+      this.db.flushSnapshot?.();
+    }
+    return this.getConfig();
   }
 }
 ```
@@ -12499,6 +14282,8 @@ export class PaperBrokerService {
 
 import { db } from '../database/db.js';
 import { providerRegistry } from '../providers/ProviderRegistry.js';
+import { dataHealthTracker } from '../ingest/DataHealthTracker.js';
+import { EmaMarketObserverService } from './emaObserver/EmaMarketObserverService.js';
 import { JournalService } from './JournalService.js';
 import { MacroService } from './MacroService.js';
 import { CalendarService } from './CalendarService.js';
@@ -12608,6 +14393,13 @@ export const autoTrader = new AutoTraderService({
 });
 
 liveAnalyst.setClosedAnalysisHook((analysis) => autoTrader.onClosedAnalysis(analysis));
+
+export const emaObserver = new EmaMarketObserverService({
+  db,
+  providerRegistry,
+  dataHealthTracker,
+  broadcast: (evt) => broadcastFn(evt)
+});
 ```
 
 ## File: `backend/src/services/RiskFirewallService.js`
@@ -14876,6 +16668,329 @@ test('Scanner, TimeMachine, Analysis, Signals, and Risk API endpoints respond ac
 });
 ```
 
+## File: `backend/test/emaObserverService.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EmaMarketObserverService } from '../src/services/emaObserver/EmaMarketObserverService.js';
+
+function makeBar(symbol, timeframe, ts, o, h, l, c, state = 'CLOSED') {
+  const stepMs = timeframe === '1m' ? 60000 : (timeframe === '1H' ? 3600000 : 300000);
+  return { symbol, timeframe, timestamp: ts, closeTime: ts + stepMs, open: o, high: h, low: l, close: c, volume: 50, state };
+}
+
+function buildWarmSeries(symbol, timeframe, count = 210, basePrice = 3800) {
+  const stepMs = timeframe === '1m' ? 60000 : (timeframe === '1H' ? 3600000 : 300000);
+  const baseTs = 1700000000000;
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    out.push(makeBar(symbol, timeframe, baseTs + i * stepMs, basePrice, basePrice + 2, basePrice - 2, basePrice));
+  }
+  return out;
+}
+
+test('EmaMarketObserverService: lifecycle FORMING->CONFIRMED, duplicate suppression, multi-TF isolation, stale gate & zero trade calls', async () => {
+  const broadcasts = [];
+  const svc = new EmaMarketObserverService({
+    db: null,
+    providerRegistry: null,
+    dataHealthTracker: null,
+    broadcast: (evt) => broadcasts.push(evt)
+  });
+
+  // Configure to monitor ONLY 5m and 1H on XAUUSD (15m must NOT emit alerts!)
+  svc.configService.updateConfig({
+    instruments: ['XAUUSD'],
+    timeframes: ['5m', '1H'],
+    proximityPct: 0.25,
+    touchTolerancePct: 0.03,
+    rejectionWickRatio: 1.5,
+    cooldownSeconds: 60,
+    channels: { inApp: true, browser: false, sound: true }
+  });
+
+  const bars5m = buildWarmSeries('XAUUSD', '5m', 205, 3800);
+  const lastTs = bars5m[bars5m.length - 1].timestamp + 300000;
+
+  // 1. Forming candle bullish rejection around 10 EMA / MAGNETIC LINE (3800)
+  const formingBar = makeBar('XAUUSD', '5m', lastTs, 3802, 3806, 3788, 3805, 'FORMING');
+  const resForming = svc.evaluateSymbolTimeframe('XAUUSD', '5m', {
+    bars: [...bars5m, formingBar],
+    livePrice: 3805,
+    feedStatusOverride: 'LIVE'
+  });
+
+  const formingRejection = resForming.emittedEvents.find(e => e.eventType === 'BULLISH_REJECTION_10_EMA');
+  assert.ok(formingRejection, 'Should detect forming bullish rejection around 10 EMA');
+  assert.equal(formingRejection.state, 'FORMING');
+  assert.equal(formingRejection.candleStatus, 'FORMING');
+  assert.equal(formingRejection.strategyOwner, 'SHUBHAM GADEKAR');
+  assert.equal(formingRejection.strategyName, '10 EMA REJECTION + 200 EMA MAGNETIC LINE');
+
+  // Verify notification tracked separately with DISPATCHED_WS then explicit ACK -> DELIVERED_CLIENT
+  const notif = resForming.notifications.find(n => n.eventId === formingRejection.id);
+  assert.ok(notif);
+  assert.equal(notif.deliveryStatus, 'DISPATCHED_WS');
+  svc.notifier.acknowledgeDelivery(notif.id);
+  assert.equal(notif.deliveryStatus, 'DELIVERED_CLIENT');
+
+  // 2. Duplicate suppression: re-evaluating same FORMING candle/event must NOT duplicate alert
+  const resDup = svc.evaluateSymbolTimeframe('XAUUSD', '5m', {
+    bars: [...bars5m, formingBar],
+    livePrice: 3805.2,
+    feedStatusOverride: 'LIVE'
+  });
+  assert.equal(resDup.emittedEvents.some(e => e.eventType === 'BULLISH_REJECTION_10_EMA'), false);
+
+  // 3. Same candle CLOSES -> upgrades to CONFIRMED and links parentEventId
+  const closedBar = makeBar('XAUUSD', '5m', lastTs, 3802, 3806, 3788, 3805.5, 'CLOSED');
+  const resClosed = svc.evaluateSymbolTimeframe('XAUUSD', '5m', {
+    bars: [...bars5m, closedBar],
+    livePrice: 3805.5,
+    feedStatusOverride: 'LIVE'
+  });
+  const confirmedRejection = resClosed.emittedEvents.find(e => e.eventType === 'BULLISH_REJECTION_10_EMA');
+  assert.ok(confirmedRejection, 'Closing bar must promote rejection to CONFIRMED');
+  assert.equal(confirmedRejection.state, 'CONFIRMED');
+  assert.equal(confirmedRejection.candleStatus, 'CLOSED');
+  assert.equal(confirmedRejection.parentEventId, formingRejection.id);
+
+  // 4. Stale/disconnected feed suspension guard
+  const nextTs = lastTs + 300000;
+  const staleBar = makeBar('XAUUSD', '5m', nextTs, 3805, 3810, 3790, 3808, 'CLOSED');
+  const resStale = svc.evaluateSymbolTimeframe('XAUUSD', '5m', {
+    bars: [...bars5m, closedBar, staleBar],
+    livePrice: 3808,
+    feedStatusOverride: 'STALE'
+  });
+  assert.equal(resStale.emittedEvents.length, 0, 'Stale feed must suspend new alert emission');
+  assert.equal(resStale.snapshot.feedHealth.status, 'STALE');
+
+  // 5. Timeframe isolation: onTick must NOT trigger alerts for unselected 15m timeframe
+  assert.equal(svc.configService.getConfig().timeframes.includes('15m'), false);
+  const alerts15m = svc.lifecycle.queryEvents({ symbol: 'XAUUSD', timeframe: '15m' });
+  assert.equal(alerts15m.length, 0);
+
+  // 6. Strict zero BUY/SELL recommendation audit across all alerts & notifications
+  for (const evt of svc.lifecycle.queryEvents({ limit: 100 })) {
+    const serialized = JSON.stringify(evt);
+    assert.equal(/\bBUY NOW\b|\bSELL NOW\b|\bTAKE PROFIT\b|\bSTOP LOSS\b/i.test(serialized), false);
+  }
+});
+
+test('EmaObserver REST API integration endpoints: status, config, candles, alerts, detail, ack & evaluate', async () => {
+  const http = await import('node:http');
+  const express = (await import('express')).default;
+  const { apiRouter } = await import('../src/routes/api.js');
+  const { db } = await import('../src/database/db.js');
+
+  const app = express();
+  app.use(express.json());
+  app.use('/api', apiRouter);
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, resolve));
+  const baseUrl = `http://localhost:${server.address().port}`;
+  const headers = { 'Content-Type': 'application/json' };
+
+  try {
+    // Seed 220 valid bars + LIVE tick for XAUUSD 5m in isolated test server DB
+    const bars = buildWarmSeries('XAUUSD', '5m', 220, 3800);
+    bars[219] = makeBar('XAUUSD', '5m', bars[219].timestamp, 3802, 3807, 3785, 3806, 'CLOSED');
+    db.replaceCandles('XAUUSD', '5m', bars);
+    db.saveTick({ symbol: 'XAUUSD', price: 3806, timestamp: Date.now(), feed: 'swissquote-bbo', dataMode: 'LIVE', isSynthetic: false });
+
+    const stRes = await fetch(`${baseUrl}/api/ema-observer/status`, { headers });
+    assert.equal(stRes.status, 200);
+    const stJson = await stRes.json();
+    assert.equal(stJson.data.strategyOwner, 'SHUBHAM GADEKAR');
+    assert.equal(stJson.data.strategyName, '10 EMA REJECTION + 200 EMA MAGNETIC LINE');
+
+    // Update configuration (protecting 10 / 200 unless unlocked)
+    const cfgRes = await fetch(`${baseUrl}/api/ema-observer/config`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        instruments: ['XAUUSD', 'BTCUSDT'],
+        timeframes: ['5m', '1H'],
+        ema10Period: 21, // protected!
+        cooldownSeconds: 30
+      })
+    });
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = await cfgRes.json();
+    assert.equal(cfgJson.data.ema10Period, 10);
+    assert.equal(cfgJson.data.modifiedConfig, false);
+    assert.deepEqual(cfgJson.data.timeframes, ['5m', '1H']);
+
+    // Manual snapshot evaluate + chart bundle
+    const evalRes = await fetch(`${baseUrl}/api/ema-observer/evaluate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ symbol: 'XAUUSD', timeframe: '5m' })
+    });
+    assert.equal(evalRes.status, 200);
+    const evalJson = await evalRes.json();
+    assert.equal(evalJson.data.snapshot.ema10.period, 10);
+    assert.equal(evalJson.data.snapshot.ema200.name, 'MAGNETIC LINE');
+
+    const chartRes = await fetch(`${baseUrl}/api/ema-observer/candles/XAUUSD?timeframe=5m&limit=220`, { headers });
+    assert.equal(chartRes.status, 200);
+    const chartJson = await chartRes.json();
+    assert.equal(chartJson.data.candles.length, 220);
+    assert.equal(chartJson.data.ema10Series.length, 220);
+    assert.equal(chartJson.data.ema200Series.length, 220);
+
+    const alertsRes = await fetch(`${baseUrl}/api/ema-observer/alerts?symbol=XAUUSD&timeframe=5m`, { headers });
+    assert.equal(alertsRes.status, 200);
+    const alertsJson = await alertsRes.json();
+    assert.ok(Array.isArray(alertsJson.data.events));
+
+    // Regime & Walk-Forward Validation endpoints
+    const regRes = await fetch(`${baseUrl}/api/ema-observer/regime/XAUUSD?timeframe=5m`, { headers });
+    assert.equal(regRes.status, 200);
+    const regJson = await regRes.json();
+    assert.ok(['SIDEWAYS', 'TRANSITIONING', 'DIRECTIONAL', 'INSUFFICIENT_DATA'].includes(regJson.data.marketRegime.currentRegime));
+
+    const valRes = await fetch(`${baseUrl}/api/ema-observer/validate`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ symbol: 'XAUUSD', timeframe: '5m' })
+    });
+    assert.equal(valRes.status, 200);
+    const valJson = await valRes.json();
+    assert.ok(valJson.data.filtering.alertsBeforeFiltering >= valJson.data.filtering.alertsAfterFiltering);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('SmartAlertFilter, InteractionLifecycleManager, AlertCooldownManager & Magnetic Line Independence', async () => {
+  const { SmartAlertFilter } = await import('../src/services/emaObserver/SmartAlertFilter.js');
+  const filter = new SmartAlertFilter();
+
+  // 1. In SIDEWAYS: repetitive 10 EMA touch & weak rejection MUST be suppressed with explicit reason
+  const supTouch = filter.evaluate({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    rawEvent: { category: '10EMA', eventType: 'TOUCHING_10_EMA', state: 'CONFIRMED' },
+    regime: 'SIDEWAYS',
+    candleBehaviour: { rejectionStrength: 20 },
+    price: 3800,
+    ema10: 3800,
+    ema200: 3780,
+    atr: 2.5,
+    candleTimestamp: 1000,
+    barIndex: 50,
+    isClosedCandle: true,
+    config: { cooldownCandlesSideways10Ema: 3, minSidewaysRejectionStrength: 55 }
+  });
+  assert.equal(supTouch.action, 'SUPPRESS');
+  assert.equal(supTouch.deliveryState, 'SUPPRESSED');
+  assert.equal(supTouch.suppressionReason, 'SIDEWAYS_REPETITIVE_TOUCH_SUPPRESSED');
+
+  // 2. Strong rejection in SIDEWAYS MUST remain DELIVERED
+  const strongRej = filter.evaluate({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    rawEvent: { category: '10EMA', eventType: 'BULLISH_REJECTION_10_EMA', classification: 'CONFIRMED_BULLISH_REJECTION', state: 'CONFIRMED' },
+    regime: 'SIDEWAYS',
+    candleBehaviour: { rejectionStrength: 82 },
+    price: 3801,
+    ema10: 3800,
+    ema200: 3780,
+    atr: 2.5,
+    candleTimestamp: 2000,
+    barIndex: 51,
+    isClosedCandle: true,
+    config: { minSidewaysRejectionStrength: 55 }
+  });
+  assert.equal(strongRej.action, 'DELIVER');
+  assert.equal(strongRej.deliveryState, 'DELIVERED');
+
+  // 3. MAGNETIC LINE Independence: 200 EMA rejection & touch in SIDEWAYS MUST NOT be suppressed by 10 EMA filter!
+  const magRej = filter.evaluate({
+    symbol: 'XAUUSD',
+    timeframe: '5m',
+    rawEvent: { category: 'MAGNETIC_LINE', eventType: 'MAGNETIC_LINE_BULLISH_REJECTION', classification: 'CONFIRMED_BULLISH_REJECTION', state: 'CONFIRMED' },
+    regime: 'SIDEWAYS',
+    candleBehaviour: { rejectionStrength: 78 },
+    price: 3781,
+    ema10: 3800,
+    ema200: 3780,
+    atr: 2.5,
+    candleTimestamp: 2000,
+    barIndex: 51,
+    isClosedCandle: true
+  });
+  assert.equal(magRej.action, 'DELIVER');
+  assert.equal(magRej.sidewaysFilterStatus, 'INDEPENDENT_MAGNETIC_MONITORING');
+
+  // 4. Interaction Deduplication (ONE CONTINUOUS INTERACTION = ONE ALERT) + Fresh Retest Rearm after Zone Exit
+  const firstTouch = filter.evaluate({
+    symbol: 'BTCUSDT',
+    timeframe: '15m',
+    rawEvent: { category: '10EMA', eventType: 'TOUCHING_10_EMA', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 50000,
+    ema10: 50000,
+    ema200: 49500,
+    atr: 120,
+    candleTimestamp: 10000,
+    barIndex: 60,
+    isClosedCandle: true,
+    config: { cooldownCandles10Ema: 1, rearmDistancePct: 0.4, rearmMinCandles: 2 }
+  });
+  assert.equal(firstTouch.action, 'DELIVER');
+
+  // Second touch while lingering near EMA -> blocked as SAME_CONTINUOUS_INTERACTION (DUPLICATE)
+  const dupTouch = filter.evaluate({
+    symbol: 'BTCUSDT',
+    timeframe: '15m',
+    rawEvent: { category: '10EMA', eventType: 'TOUCHING_10_EMA', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 50020,
+    ema10: 50000,
+    ema200: 49500,
+    atr: 120,
+    candleTimestamp: 10900,
+    barIndex: 62,
+    isClosedCandle: true,
+    config: { cooldownCandles10Ema: 1, rearmDistancePct: 0.4, rearmMinCandles: 2 }
+  });
+  assert.equal(dupTouch.action, 'DUPLICATE');
+  assert.equal(dupTouch.suppressionReason, 'SAME_CONTINUOUS_INTERACTION');
+
+  // Price exits zone (>= 0.4% and >= ATR*0.75) for 2 closed bars -> EXITED_ZONE -> REARMED & eligibleForFreshRetest!
+  filter.interactionManager.updateZoneSeparation({
+    symbol: 'BTCUSDT', timeframe: '15m', emaType: '10_EMA', price: 50400, emaValue: 50000, atr: 120, candleTimestamp: 11800, isClosedCandle: true,
+    config: { rearmDistancePct: 0.4, rearmAtrMultiple: 0.75, rearmMinCandles: 2 }
+  });
+  const rearmedState = filter.interactionManager.updateZoneSeparation({
+    symbol: 'BTCUSDT', timeframe: '15m', emaType: '10_EMA', price: 50450, emaValue: 50000, atr: 120, candleTimestamp: 12700, isClosedCandle: true,
+    config: { rearmDistancePct: 0.4, rearmAtrMultiple: 0.75, rearmMinCandles: 2 }
+  });
+  assert.equal(rearmedState.lifecycleState, 'REARMED');
+  assert.equal(rearmedState.eligibleForFreshRetest, true);
+
+  // Returns for Fresh Retest -> allowed & DELIVERED!
+  const freshRetest = filter.evaluate({
+    symbol: 'BTCUSDT',
+    timeframe: '15m',
+    rawEvent: { category: '10EMA', eventType: 'FRESH_RETEST_10_EMA', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 50005,
+    ema10: 50000,
+    ema200: 49500,
+    atr: 120,
+    candleTimestamp: 13600,
+    barIndex: 66,
+    isClosedCandle: true,
+    config: { cooldownCandles10Ema: 1 }
+  });
+  assert.equal(freshRetest.action, 'DELIVER');
+});
+```
+
 ## File: `backend/test/execution_and_failover.test.js`
 ```javascript
 import { test } from 'node:test';
@@ -16554,6 +18669,7 @@ const UnauthorizedView = lazy(() => import('./components/Auth/AuthViews.jsx').th
 const OnboardingWizard = lazy(() => import('./components/Onboarding/OnboardingWizard.jsx').then(m => ({ default: m.OnboardingWizard })));
 
 const OverviewView = lazy(() => import('./components/Overview/OverviewView.jsx').then(m => ({ default: m.OverviewView })));
+const EmaObserverView = lazy(() => import('./components/EmaObserver/EmaObserverView.jsx').then(m => ({ default: m.EmaObserverView })));
 const ChartsPage = lazy(() => import('./components/Chart/ChartsPage.jsx').then(m => ({ default: m.ChartsPage })));
 const StrategyMarketplaceView = lazy(() => import('./components/Strategies/StrategyMarketplaceView.jsx').then(m => ({ default: m.StrategyMarketplaceView })));
 const TradingWorkspace = lazy(() => import('./components/Workspace/TradingWorkspace.jsx').then(m => ({ default: m.TradingWorkspace })));
@@ -16645,6 +18761,8 @@ export function App() {
     logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
+    lastEmaAlert,
+    lastEmaSnapshot,
     dataHealth,
     wsStatus,
     overlays,
@@ -17331,6 +19449,15 @@ export function App() {
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
               {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
               {currentRoute.view === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
+              {currentRoute.view === 'EMA_OBSERVER' && (
+                <EmaObserverView
+                  watchlist={watchlist}
+                  lastEmaAlert={lastEmaAlert}
+                  lastEmaSnapshot={lastEmaSnapshot}
+                  wsStatus={wsStatus}
+                  onNotice={pushToast}
+                />
+              )}
               {currentRoute.view === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
               {currentRoute.view === 'HELP' && <HelpCentreView onNavigate={navigate} initialTopicId={helpTopicId} onReplayOnboarding={() => navigate('/onboarding')} />}
               {currentRoute.view === 'SETTINGS' && (
@@ -19817,6 +21944,1709 @@ export function ChartsPage({
 }
 ```
 
+## File: `frontend/src/components/EmaObserver/EmaObserverChart.jsx`
+```jsx
+import React, { useRef, useEffect, useState, useMemo } from 'react';
+import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
+
+function markerColor(evt) {
+  if (!evt) return '#94a3b8';
+  if (evt.state === 'FAILED' || evt.state === 'INVALIDATED') return '#f59e0b';
+  if (evt.category === 'MAGNETIC_LINE') return '#38bdf8';
+  if (evt.rejectionDirection === 'BULLISH' || evt.eventType?.includes('BULLISH') || evt.eventType?.includes('ABOVE')) return '#20c997';
+  if (evt.rejectionDirection === 'BEARISH' || evt.eventType?.includes('BEARISH') || evt.eventType?.includes('BELOW')) return '#ef4444';
+  return '#d6b46a';
+}
+
+function markerGlyph(evt) {
+  if (!evt) return '•';
+  if (evt.state === 'FAILED' || evt.state === 'INVALIDATED') return '✕';
+  if (evt.eventType?.includes('REJECTION')) return evt.rejectionDirection === 'BEARISH' ? '▼' : '▲';
+  if (evt.eventType?.includes('CROSS')) return '◆';
+  if (evt.eventType?.includes('TOUCH')) return '◎';
+  return '•';
+}
+
+export function EmaObserverChart({
+  symbol,
+  timeframe,
+  candles = [],
+  ema10Series = [],
+  ema200Series = [],
+  markers = [],
+  ema200WarmingUp = false,
+  barsCount = 0,
+  selectedMarkerId = null,
+  onSelectMarker
+}) {
+  const baseCanvasRef = useRef(null);
+  const overlayCanvasRef = useRef(null);
+  const [viewState, setViewState] = useState({ count: 95, offset: 0 });
+  const [hoverState, setHoverState] = useState({ idx: null, pos: null });
+  const [sizeRev, setSizeRev] = useState(0);
+  const [clockTick, setClockTick] = useState(0);
+  const dragRef = useRef({ dragging: false, startX: 0, startOffset: 0, pinchDist: null, startCount: 95 });
+  const rafRef = useRef(null);
+
+  const precision = getSymbolSpec(symbol || '')?.pricePrecision ?? 2;
+
+  useEffect(() => {
+    setViewState({ count: 95, offset: 0 });
+    setHoverState({ idx: null, pos: null });
+  }, [symbol, timeframe]);
+
+  useEffect(() => {
+    const canvas = baseCanvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(() => setSizeRev((v) => v + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return undefined;
+    const onWheelNative = (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? 10 : -10;
+      setViewState((prev) => ({
+        ...prev,
+        count: Math.min(260, Math.max(20, prev.count + delta))
+      }));
+    };
+    canvas.addEventListener('wheel', onWheelNative, { passive: false });
+    return () => canvas.removeEventListener('wheel', onWheelNative);
+  }, []);
+
+  const totalLen = candles.length;
+  const visibleCount = Math.min(totalLen, Math.max(20, viewState.count));
+  const maxOffset = Math.max(0, totalLen - visibleCount);
+  const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
+  const rightPadSlots = safeOffset === 0 ? 2 : 0;
+  const startIndex = Math.max(0, totalLen - visibleCount - safeOffset);
+
+  useEffect(() => {
+    if (safeOffset !== 0) return undefined;
+    const t = setInterval(() => setClockTick((v) => (v + 1) % 60), 1000);
+    return () => clearInterval(t);
+  }, [safeOffset]);
+
+  const visibleCandles = useMemo(
+    () => candles.slice(startIndex, startIndex + visibleCount),
+    [candles, startIndex, visibleCount]
+  );
+  const visibleEma10 = useMemo(
+    () => ema10Series.slice(startIndex, startIndex + visibleCount),
+    [ema10Series, startIndex, visibleCount]
+  );
+  const visibleEma200 = useMemo(
+    () => ema200Series.slice(startIndex, startIndex + visibleCount),
+    [ema200Series, startIndex, visibleCount]
+  );
+
+  // Exact timestamp-matched marker lookup map
+  const markerByBarIdx = useMemo(() => {
+    const map = new Map();
+    if (visibleCandles.length === 0 || !Array.isArray(markers)) return map;
+    const tsToIdx = new Map(visibleCandles.map((c, idx) => [c.timestamp, idx]));
+    for (const m of markers) {
+      const idx = tsToIdx.get(m.candleOpenTimestamp);
+      if (idx === undefined) continue;
+      if (!map.has(idx)) map.set(idx, []);
+      map.get(idx).push(m);
+    }
+    return map;
+  }, [visibleCandles, markers]);
+
+  const geometry = useMemo(() => {
+    if (visibleCandles.length === 0) return null;
+    let minPrice = Infinity;
+    let maxPrice = -Infinity;
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const c = visibleCandles[i];
+      if (c.low < minPrice) minPrice = c.low;
+      if (c.high > maxPrice) maxPrice = c.high;
+      const e10 = visibleEma10[i];
+      const e200 = visibleEma200[i];
+      if (Number.isFinite(e10)) {
+        if (e10 < minPrice) minPrice = e10;
+        if (e10 > maxPrice) maxPrice = e10;
+      }
+      if (Number.isFinite(e200)) {
+        if (e200 < minPrice) minPrice = e200;
+        if (e200 > maxPrice) maxPrice = e200;
+      }
+    }
+    const range = maxPrice - minPrice || 1;
+    const paddedMin = minPrice - range * 0.08;
+    const paddedMax = maxPrice + range * 0.08;
+    return { paddedMin, paddedMax, paddedRange: paddedMax - paddedMin };
+  }, [visibleCandles, visibleEma10, visibleEma200]);
+
+  useEffect(() => {
+    const canvas = baseCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, width, height);
+
+    if (!geometry || visibleCandles.length === 0) return;
+
+    const paddingRight = 78;
+    const paddingBottom = 26;
+    const chartWidth = width - paddingRight;
+    const chartHeight = Math.max(140, height - paddingBottom);
+    const { paddedMin, paddedMax, paddedRange } = geometry;
+    const priceToY = (p) => chartHeight - ((p - paddedMin) / paddedRange) * chartHeight;
+    const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
+    const candleWidth = Math.max(2, stepX * 0.68);
+
+    // Subtle institutional grid
+    ctx.strokeStyle = '#131926';
+    ctx.lineWidth = 1;
+    ctx.font = '10px JetBrains Mono, monospace';
+    for (let i = 0; i <= 5; i++) {
+      const y = (chartHeight / 5) * i;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(chartWidth, y);
+      ctx.stroke();
+      const val = paddedMax - (paddedRange / 5) * i;
+      ctx.fillStyle = '#64748b';
+      ctx.fillText(val.toFixed(precision), chartWidth + 6, Math.max(11, Math.min(chartHeight - 4, y + 3)));
+    }
+
+    // Candlesticks
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const c = visibleCandles[i];
+      const x = i * stepX + stepX / 2;
+      const isUp = c.close >= c.open;
+      const color = isUp ? '#20c997' : '#f06464';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x, priceToY(c.high));
+      ctx.lineTo(x, priceToY(c.low));
+      ctx.stroke();
+
+      const yO = priceToY(c.open);
+      const yC = priceToY(c.close);
+      const rawH = Math.abs(yC - yO);
+      const bodyH = Math.max(2, rawH);
+      const top = rawH < 2 ? Math.min(yO, yC) - 1 : Math.min(yO, yC);
+      ctx.fillStyle = color;
+      ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
+    }
+
+    // 200 EMA — White Official MAGNETIC LINE
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started200 = false;
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const v = visibleEma200[i];
+      if (!Number.isFinite(v)) continue;
+      const x = i * stepX + stepX / 2;
+      const y = priceToY(v);
+      if (!started200) { ctx.moveTo(x, y); started200 = true; } else { ctx.lineTo(x, y); }
+    }
+    ctx.stroke();
+
+    // 10 EMA — Red Official 10 EMA
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    let started10 = false;
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const v = visibleEma10[i];
+      if (!Number.isFinite(v)) continue;
+      const x = i * stepX + stepX / 2;
+      const y = priceToY(v);
+      if (!started10) { ctx.moveTo(x, y); started10 = true; } else { ctx.lineTo(x, y); }
+    }
+    ctx.stroke();
+
+    // Exact Timestamp-Anchored Alert Markers
+    for (const [idx, list] of markerByBarIdx.entries()) {
+      const bar = visibleCandles[idx];
+      const x = idx * stepX + stepX / 2;
+      list.slice(0, 2).forEach((evt, mIdx) => {
+        const isBull = evt.rejectionDirection === 'BULLISH' || evt.eventType?.includes('ABOVE') || evt.eventType?.includes('BULLISH');
+        const baseY = isBull ? priceToY(bar.low) + 14 + mIdx * 14 : priceToY(bar.high) - 12 - mIdx * 14;
+        const clampedY = Math.max(12, Math.min(chartHeight - 10, baseY));
+        const col = markerColor(evt);
+        const isSel = selectedMarkerId === evt.id;
+
+        ctx.save();
+        ctx.fillStyle = col;
+        ctx.strokeStyle = isSel ? '#ffffff' : '#0b1120';
+        ctx.lineWidth = isSel ? 2 : 1;
+        ctx.beginPath();
+        ctx.arc(x, clampedY, isSel ? 7 : 5.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0b1120';
+        ctx.font = 'bold 8px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(markerGlyph(evt), x, clampedY + 0.5);
+        ctx.restore();
+      });
+    }
+
+    // Live Price Guide + Y-Axis Pill & Countdown
+    const liveCandle = visibleCandles[visibleCandles.length - 1];
+    if (liveCandle && Number.isFinite(liveCandle.close)) {
+      const yLive = priceToY(liveCandle.close);
+      if (yLive >= 4 && yLive <= chartHeight - 4) {
+        const isUp = liveCandle.close >= liveCandle.open;
+        const liveCol = isUp ? '#20c997' : '#f06464';
+        ctx.save();
+        ctx.strokeStyle = liveCol;
+        ctx.globalAlpha = 0.75;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(0, yLive);
+        ctx.lineTo(chartWidth, yLive);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const tfMs = TIMEFRAME_MS[timeframe] || 300000;
+        const closeAt = liveCandle.closeTime || (liveCandle.timestamp + tfMs);
+        const remSec = safeOffset === 0 ? Math.max(0, Math.floor((closeAt - Date.now()) / 1000)) : null;
+        const cd = remSec !== null && remSec < 86400
+          ? (remSec >= 3600
+              ? `${String(Math.floor(remSec / 3600)).padStart(2, '0')}:${String(Math.floor((remSec % 3600) / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+              : `${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`)
+          : null;
+
+        const pillH = cd ? 28 : 18;
+        const pillTop = Math.max(0, Math.min(chartHeight - pillH, yLive - (cd ? 11 : 9)));
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = liveCol;
+        ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
+        ctx.fillStyle = '#0b1120';
+        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 5, pillTop + 12);
+        if (cd) {
+          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.fillText(cd, chartWidth + 5, pillTop + 23);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Time Axis
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px JetBrains Mono, monospace';
+    const timeStep = Math.max(1, Math.floor(visibleCandles.length / 6));
+    for (let i = 0; i < visibleCandles.length; i += timeStep) {
+      const c = visibleCandles[i];
+      const x = Math.max(4, Math.min(chartWidth - 36, i * stepX + stepX / 2 - 14));
+      const d = new Date(c.timestamp);
+      const label = (timeframe === '1D' || timeframe === '4H')
+        ? d.toISOString().slice(5, 10)
+        : d.toISOString().slice(11, 16);
+      ctx.fillText(label, x, height - 6);
+    }
+  }, [visibleCandles, visibleEma10, visibleEma200, markerByBarIdx, geometry, precision, timeframe, sizeRev, rightPadSlots, safeOffset, clockTick, selectedMarkerId]);
+
+  // Crosshair Overlay
+  useEffect(() => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    if (width <= 0 || height <= 0) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    if (!geometry || visibleCandles.length === 0 || hoverState.idx === null || !hoverState.pos) return;
+
+    const paddingRight = 78;
+    const paddingBottom = 26;
+    const chartWidth = width - paddingRight;
+    const chartHeight = Math.max(140, height - paddingBottom);
+    const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
+    const x = hoverState.idx * stepX + stepX / 2;
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, chartHeight);
+    ctx.stroke();
+
+    if (hoverState.pos.y >= 0 && hoverState.pos.y <= chartHeight) {
+      ctx.beginPath();
+      ctx.moveTo(0, hoverState.pos.y);
+      ctx.lineTo(chartWidth, hoverState.pos.y);
+      ctx.stroke();
+      const hoverPrice = geometry.paddedMax - (hoverState.pos.y / chartHeight) * geometry.paddedRange;
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(chartWidth + 1, hoverState.pos.y - 9, paddingRight - 2, 18);
+      ctx.fillStyle = '#f8fafc';
+      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 5, hoverState.pos.y + 3);
+    }
+    ctx.setLineDash([]);
+  }, [hoverState, geometry, visibleCandles.length, precision, sizeRev, rightPadSlots]);
+
+  const inspectedIdx = hoverState.idx !== null ? hoverState.idx : Math.max(0, visibleCandles.length - 1);
+  const inspectedCandle = visibleCandles[inspectedIdx];
+  const inspectedEma10 = visibleEma10[inspectedIdx];
+  const inspectedEma200 = visibleEma200[inspectedIdx];
+
+  const handleMouseMove = (e) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || visibleCandles.length === 0) return;
+    const cx = e.clientX;
+    const cy = e.clientY;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      const rect = canvas.getBoundingClientRect();
+      const x = cx - rect.left;
+      const y = cy - rect.top;
+      const chartW = rect.width - 78;
+      const stepX = chartW / Math.max(1, visibleCandles.length + rightPadSlots);
+      const nextIdx = (x >= 0 && x <= chartW)
+        ? Math.min(visibleCandles.length - 1, Math.max(0, Math.floor(x / stepX)))
+        : null;
+      setHoverState({ idx: nextIdx, pos: { x, y } });
+      if (dragRef.current.dragging) {
+        const dx = cx - dragRef.current.startX;
+        const shift = Math.round(dx / Math.max(4, stepX));
+        setViewState((prev) => ({
+          ...prev,
+          offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + shift))
+        }));
+      }
+    });
+  };
+
+  const handleTouchStart = (e) => {
+    if (e.touches.length === 1) {
+      dragRef.current = { ...dragRef.current, dragging: true, startX: e.touches[0].clientX, startOffset: safeOffset, pinchDist: null };
+    } else if (e.touches.length === 2) {
+      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      dragRef.current = { ...dragRef.current, dragging: false, pinchDist: dist, startCount: viewState.count };
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || visibleCandles.length === 0) return;
+    if (e.touches.length === 1 && dragRef.current.dragging) {
+      const rect = canvas.getBoundingClientRect();
+      const chartW = rect.width - 78;
+      const stepX = chartW / Math.max(1, visibleCandles.length + rightPadSlots);
+      const dx = e.touches[0].clientX - dragRef.current.startX;
+      const shift = Math.round(dx / Math.max(4, stepX));
+      setViewState((prev) => ({
+        ...prev,
+        offset: Math.min(maxOffset, Math.max(0, dragRef.current.startOffset + shift))
+      }));
+    } else if (e.touches.length === 2 && dragRef.current.pinchDist) {
+      const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      const scale = dragRef.current.pinchDist / Math.max(10, dist);
+      setViewState((prev) => ({
+        ...prev,
+        count: Math.min(260, Math.max(20, Math.round(dragRef.current.startCount * scale)))
+      }));
+    }
+  };
+
+  const handleClick = (e) => {
+    const canvas = overlayCanvasRef.current;
+    if (!canvas || visibleCandles.length === 0 || !onSelectMarker) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const chartW = rect.width - 78;
+    const stepX = chartW / Math.max(1, visibleCandles.length + rightPadSlots);
+    const barIdx = Math.min(visibleCandles.length - 1, Math.max(0, Math.floor(x / stepX)));
+    const barMarkers = markerByBarIdx.get(barIdx);
+    if (barMarkers && barMarkers.length > 0) {
+      onSelectMarker(barMarkers[0]);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#070a10', borderRadius: '8px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
+      {/* Live Readout + EMA Legend Strip */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '7px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+          <strong style={{ color: '#fff', fontSize: '13px' }}>{symbol} {timeframe}</strong>
+          {inspectedCandle && (
+            <>
+              <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
+              <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
+              <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#20c997' : '#f06464' }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
+              <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '3px', background: inspectedCandle.state === 'FORMING' ? 'rgba(6,182,212,0.16)' : 'rgba(148,163,184,0.14)', color: inspectedCandle.state === 'FORMING' ? '#22d3ee' : 'var(--text-muted)' }}>
+                {inspectedCandle.state}
+              </span>
+            </>
+          )}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ef4444', fontWeight: 700 }}>
+            <span style={{ width: '10px', height: '2px', background: '#ef4444', display: 'inline-block' }} />
+            10 EMA: {Number.isFinite(inspectedEma10) ? inspectedEma10.toFixed(precision) : 'Warming up'}
+          </span>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ffffff', fontWeight: 700 }}>
+            <span style={{ width: '10px', height: '2px', background: '#ffffff', display: 'inline-block' }} />
+            MAGNETIC LINE (200 EMA): {Number.isFinite(inspectedEma200) ? inspectedEma200.toFixed(precision) : `Warming up (${barsCount}/200)`}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+          <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: '11px' }} onClick={() => setViewState((p) => ({ ...p, count: Math.max(20, p.count - 15) }))} title="Zoom in">+</button>
+          <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: '11px' }} onClick={() => setViewState((p) => ({ ...p, count: Math.min(260, p.count + 15) }))} title="Zoom out">-</button>
+          {safeOffset > 0 && (
+            <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: '10px' }} onClick={() => setViewState({ count: 95, offset: 0 })}>Reset</button>
+          )}
+        </div>
+      </div>
+
+      {ema200WarmingUp && (
+        <div style={{ padding: '4px 12px', fontSize: '11px', background: 'rgba(245, 158, 11, 0.10)', color: '#fbbf24', borderBottom: '1px solid rgba(245, 158, 11, 0.25)' }}>
+          200 EMA MAGNETIC LINE warming up: {barsCount}/200 valid candles loaded. Incomplete 200 EMA values are suppressed until full history exists.
+        </div>
+      )}
+
+      {/* Dual Canvas Stack */}
+      <div style={{ flex: 1, position: 'relative', minHeight: '360px' }}>
+        {visibleCandles.length === 0 && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: '12px' }}>
+            Loading genuine OHLCV candles for {symbol} ({timeframe})...
+          </div>
+        )}
+        <canvas ref={baseCanvasRef} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block' }} />
+        <canvas
+          ref={overlayCanvasRef}
+          onMouseDown={(e) => { dragRef.current = { ...dragRef.current, dragging: true, startX: e.clientX, startOffset: safeOffset }; }}
+          onMouseUp={() => { dragRef.current.dragging = false; }}
+          onMouseLeave={() => { dragRef.current.dragging = false; setHoverState({ idx: null, pos: null }); }}
+          onMouseMove={handleMouseMove}
+          onClick={handleClick}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={() => { dragRef.current.dragging = false; dragRef.current.pinchDist = null; }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
+        />
+      </div>
+    </div>
+  );
+}
+```
+
+## File: `frontend/src/components/EmaObserver/EmaObserverView.jsx`
+```jsx
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
+import { EmaObserverChart } from './EmaObserverChart.jsx';
+
+const ALL_TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D'];
+
+function stateBadgeStyle(state) {
+  switch (state) {
+    case 'CONFIRMED': return { bg: 'rgba(32, 201, 151, 0.16)', border: '#20c997', color: '#20c997' };
+    case 'FORMING': return { bg: 'rgba(56, 189, 248, 0.16)', border: '#38bdf8', color: '#38bdf8' };
+    case 'DETECTED': return { bg: 'rgba(214, 180, 106, 0.16)', border: '#d6b46a', color: '#d6b46a' };
+    case 'FAILED':
+    case 'INVALIDATED': return { bg: 'rgba(240, 100, 100, 0.16)', border: '#f06464', color: '#f06464' };
+    default: return { bg: 'rgba(148, 163, 184, 0.14)', border: '#64748b', color: '#94a3b8' };
+  }
+}
+
+function feedBadgeStyle(status) {
+  if (status === 'LIVE') return { bg: 'rgba(32, 201, 151, 0.16)', color: '#20c997', border: '#20c997' };
+  if (status === 'DELAYED') return { bg: 'rgba(214, 180, 106, 0.16)', color: '#d6b46a', border: '#d6b46a' };
+  return { bg: 'rgba(240, 100, 100, 0.16)', color: '#f06464', border: '#f06464' };
+}
+
+function regimeBadgeStyle(regime) {
+  switch (regime) {
+    case 'SIDEWAYS': return { bg: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24', border: '#f59e0b' };
+    case 'TRANSITIONING': return { bg: 'rgba(56, 189, 248, 0.16)', color: '#38bdf8', border: '#38bdf8' };
+    case 'DIRECTIONAL': return { bg: 'rgba(32, 201, 151, 0.16)', color: '#20c997', border: '#20c997' };
+    default: return { bg: 'rgba(148, 163, 184, 0.15)', color: '#94a3b8', border: '#64748b' };
+  }
+}
+
+function playGentleChime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(740, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.24);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.25);
+  } catch {}
+}
+
+export function EmaObserverView({
+  watchlist = [],
+  lastEmaAlert = null,
+  lastEmaSnapshot = null,
+  wsStatus = 'connected',
+  onNotice
+}) {
+  const [tab, setTab] = useState('DASHBOARD'); // DASHBOARD | CHART | ALERTS | VALIDATION | SETTINGS
+  const [statusData, setStatusData] = useState(null);
+  const [configDraft, setConfigDraft] = useState(null);
+  const [savingConfig, setSavingConfig] = useState(false);
+
+  // Chart state
+  const [chartSymbol, setChartSymbol] = useState('XAUUSD');
+  const [chartTf, setChartTf] = useState('5m');
+  const [chartBundle, setChartBundle] = useState(null);
+  const [evaluating, setEvaluating] = useState(false);
+
+  // Alert Centre + Detail state
+  const [alertCategory, setAlertCategory] = useState('ALL');
+  const [alertStateFilter, setAlertStateFilter] = useState('ALL');
+  const [alertEmaFilter, setAlertEmaFilter] = useState('ALL');
+  const [alertRegimeFilter, setAlertRegimeFilter] = useState('ALL');
+  const [alertDeliveryFilter, setAlertDeliveryFilter] = useState('ALL');
+  const [alertSymbolFilter, setAlertSymbolFilter] = useState('ALL');
+  const [alertTfFilter, setAlertTfFilter] = useState('ALL');
+  const [alertDateFilter, setAlertDateFilter] = useState('ALL'); // ALL | TODAY | 24H
+  const [alertsList, setAlertsList] = useState([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [selectedEvent, setSelectedEvent] = useState(null);
+  const [newInstrumentInput, setNewInstrumentInput] = useState('');
+
+  // Historical Validation state
+  const [valSymbol, setValSymbol] = useState('XAUUSD');
+  const [valTf, setValTf] = useState('5m');
+  const [valRunning, setValRunning] = useState(false);
+  const [valResult, setValResult] = useState(null);
+  const lastAlertIdRef = useRef(null);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ema-observer/status', { credentials: 'include' });
+      const json = await res.json();
+      if (json.data) {
+        setStatusData(json.data);
+        setConfigDraft((prev) => prev || json.data.config);
+        setUnreadCount(json.data.notifications?.unreadCount || 0);
+      }
+    } catch {}
+  }, []);
+
+  const loadChartBundle = useCallback(async (sym, tf) => {
+    try {
+      const res = await fetch(`/api/ema-observer/candles/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(tf)}&limit=300`, { credentials: 'include' });
+      const json = await res.json();
+      if (json.data) setChartBundle(json.data);
+    } catch {}
+  }, []);
+
+  const loadAlerts = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (alertSymbolFilter !== 'ALL') params.set('symbol', alertSymbolFilter);
+      if (alertTfFilter !== 'ALL') params.set('timeframe', alertTfFilter);
+      if (alertCategory !== 'ALL') params.set('category', alertCategory);
+      if (alertEmaFilter !== 'ALL') params.set('emaType', alertEmaFilter);
+      if (alertRegimeFilter !== 'ALL') params.set('regime', alertRegimeFilter);
+      if (alertDeliveryFilter !== 'ALL') params.set('deliveryState', alertDeliveryFilter);
+      if (alertStateFilter !== 'ALL') params.set('state', alertStateFilter);
+      if (alertDateFilter === '24H') params.set('dateFrom', String(Date.now() - 86400000));
+      if (alertDateFilter === 'TODAY') {
+        const start = new Date();
+        start.setUTCHours(0, 0, 0, 0);
+        params.set('dateFrom', String(start.getTime()));
+      }
+      const res = await fetch(`/api/ema-observer/alerts?${params.toString()}`, { credentials: 'include' });
+      const json = await res.json();
+      if (json.data) {
+        setAlertsList(json.data.events || []);
+        setUnreadCount(json.data.unreadCount || 0);
+      }
+    } catch {}
+  }, [alertSymbolFilter, alertTfFilter, alertCategory, alertEmaFilter, alertRegimeFilter, alertDeliveryFilter, alertStateFilter, alertDateFilter]);
+
+  useEffect(() => {
+    loadStatus();
+  }, [loadStatus]);
+
+  useEffect(() => {
+    loadChartBundle(chartSymbol, chartTf);
+  }, [chartSymbol, chartTf, loadChartBundle]);
+
+  useEffect(() => {
+    loadAlerts();
+  }, [loadAlerts]);
+
+  // Apply real-time WS snapshots cleanly without recreating chart DOM
+  useEffect(() => {
+    if (!lastEmaSnapshot) return;
+    setStatusData((prev) => {
+      if (!prev) return prev;
+      const cards = prev.cards.map((c) => {
+        if (c.symbol !== lastEmaSnapshot.symbol) return c;
+        const nextByTf = { ...c.byTimeframe, [lastEmaSnapshot.timeframe]: lastEmaSnapshot };
+        return {
+          ...c,
+          byTimeframe: nextByTf,
+          primary: c.primaryTimeframe === lastEmaSnapshot.timeframe ? lastEmaSnapshot : c.primary
+        };
+      });
+      return { ...prev, cards };
+    });
+
+    if (lastEmaSnapshot.symbol === chartSymbol && lastEmaSnapshot.timeframe === chartTf) {
+      loadChartBundle(chartSymbol, chartTf);
+    }
+  }, [lastEmaSnapshot, chartSymbol, chartTf, loadChartBundle]);
+
+  // Apply real-time WS alerts + optional sound / browser notification + delivery ACK
+  useEffect(() => {
+    if (!lastEmaAlert || lastEmaAlert.id === lastAlertIdRef.current) return;
+    lastAlertIdRef.current = lastEmaAlert.id;
+
+    setUnreadCount((c) => c + 1);
+    if (lastEmaAlert.event) {
+      setAlertsList((prev) => [lastEmaAlert.event, ...prev.filter((e) => e.id !== lastEmaAlert.event.id)].slice(0, 200));
+    }
+
+    if (lastEmaAlert.playSound) playGentleChime();
+    if (lastEmaAlert.browserNotify && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(lastEmaAlert.title, { body: lastEmaAlert.message });
+      } catch {}
+    }
+
+    fetch(`/api/ema-observer/notifications/${encodeURIComponent(lastEmaAlert.id)}/ack`, {
+      method: 'POST',
+      credentials: 'include'
+    }).catch(() => {});
+  }, [lastEmaAlert]);
+
+  const handleSelectAlertDetail = async (evtOrId) => {
+    const id = typeof evtOrId === 'string' ? evtOrId : evtOrId?.id;
+    if (!id) return;
+    try {
+      const res = await fetch(`/api/ema-observer/alerts/${encodeURIComponent(id)}`, { credentials: 'include' });
+      const json = await res.json();
+      if (json.data) {
+        setSelectedEvent(json.data);
+        return;
+      }
+    } catch {}
+    if (typeof evtOrId === 'object') setSelectedEvent(evtOrId);
+  };
+
+  const handleSaveConfig = async () => {
+    if (!configDraft) return;
+    setSavingConfig(true);
+    try {
+      const res = await fetch('/api/ema-observer/config', {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(configDraft)
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error?.message || 'Failed to save settings');
+      setConfigDraft(json.data);
+      onNotice?.('Saved Shubham Gadekar EMA observation settings', 'success');
+      await loadStatus();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleEvaluateNow = async () => {
+    setEvaluating(true);
+    try {
+      await fetch('/api/ema-observer/evaluate', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol: chartSymbol, timeframe: chartTf })
+      });
+      await Promise.all([loadChartBundle(chartSymbol, chartTf), loadAlerts(), loadStatus()]);
+      onNotice?.(`Evaluated ${chartSymbol} (${chartTf}) around 10 EMA & MAGNETIC LINE`, 'info');
+    } catch {} finally {
+      setEvaluating(false);
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await fetch('/api/ema-observer/alerts/read-all', { method: 'POST', credentials: 'include' });
+      setUnreadCount(0);
+    } catch {}
+  };
+
+  const requestBrowserNotify = async () => {
+    if (typeof Notification === 'undefined') {
+      onNotice?.('Browser notifications are not supported in this context', 'info');
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === 'granted') {
+      setConfigDraft((prev) => prev ? { ...prev, channels: { ...prev.channels, browser: true } } : prev);
+      onNotice?.('Browser notifications enabled', 'success');
+    }
+  };
+
+  const cfg = configDraft || statusData?.config;
+  const instrumentChoices = Array.from(new Set([...(cfg?.instruments || []), ...watchlist.map((w) => w.symbol)])).filter(Boolean);
+  const cards = statusData?.cards || [];
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
+      {/* Strategy Owner Identity Banner */}
+      <div className="panel" style={{ padding: '14px 16px', background: 'linear-gradient(135deg, rgba(29,35,42,0.98) 0%, rgba(16,19,22,0.98) 100%)', border: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
+                STRATEGY OWNER · SHUBHAM GADEKAR
+              </span>
+              <span className={`badge ${wsStatus === 'connected' ? 'badge-live' : 'badge-synthetic'}`}>
+                <span className="pulse-dot" />
+                {wsStatus === 'connected' ? 'REAL-TIME STREAM' : 'RECONNECTING'}
+              </span>
+              {cfg?.modifiedConfig && (
+                <span className="badge badge-synthetic">MODIFIED EMA PERIODS</span>
+              )}
+            </div>
+            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#fff', letterSpacing: '0.3px' }}>
+              10 EMA REJECTION + 200 EMA MAGNETIC LINE
+            </h1>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Automated Market Observation &amp; Alert Platform · <strong style={{ color: '#cbd5e1' }}>Zero BUY/SELL Recommendations · Final Decision Always Remains With User</strong>
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+              <span style={{ color: '#ef4444', fontWeight: 700 }}>● {cfg?.ema10Period || 10} EMA (Red)</span>
+              <span style={{ color: '#475569' }}>|</span>
+              <span style={{ color: '#ffffff', fontWeight: 700 }}>● {cfg?.ema200Period || 200} MAGNETIC LINE (White)</span>
+            </div>
+            <button type="button" className="btn" onClick={handleEvaluateNow} disabled={evaluating} style={{ fontSize: '11px', padding: '5px 10px' }}>
+              {evaluating ? 'Scanning...' : '⟳ Scan Now'}
+            </button>
+          </div>
+        </div>
+
+        {/* Core 4 Observation Modules Status Strip (Screenshot 2 Architecture) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '8px', marginTop: '12px' }}>
+          {[
+            { label: '10 EMA Monitor', active: cfg?.active && (cfg.enable10EmaProximity || cfg.enable10EmaBullishRejection || cfg.enable10EmaBearishRejection || cfg.enable10EmaCrossover || cfg.enable10EmaTouch) !== false },
+            { label: 'Magnetic Line Tracker', active: cfg?.active && cfg.showMagneticLineObservations !== false },
+            { label: 'Candle Behaviour Scanner', active: cfg?.active && cfg.enableCandlePatterns !== false },
+            { label: 'Multi-Timeframe Alerts', active: cfg?.active && (cfg?.timeframes?.length || 0) > 0, detail: (cfg?.timeframes || []).join(', ') }
+          ].map((mod) => (
+            <div key={mod.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', background: 'rgba(16,19,22,0.7)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+              <div>
+                <div style={{ fontWeight: 600, color: '#e2e8f0' }}>{mod.label}</div>
+                {mod.detail && <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{mod.detail}</div>}
+              </div>
+              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: mod.active ? 'rgba(32,201,151,0.16)' : 'rgba(148,163,184,0.15)', color: mod.active ? '#20c997' : '#94a3b8' }}>
+                {mod.active ? 'Active' : 'Paused'}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* Navigation Tabs */}
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '12px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
+          {[
+            { id: 'DASHBOARD', label: 'Strategy Dashboard' },
+            { id: 'CHART', label: 'EMA Chart Workspace' },
+            { id: 'ALERTS', label: `Alert Centre${unreadCount > 0 ? ` (${unreadCount})` : ''}` },
+            { id: 'VALIDATION', label: 'Historical Validation' },
+            { id: 'SETTINGS', label: 'Alert Configuration' }
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: '6px',
+                border: `1px solid ${tab === t.id ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                background: tab === t.id ? 'rgba(32, 201, 166, 0.16)' : 'var(--bg-secondary)',
+                color: tab === t.id ? 'var(--accent-cyan)' : 'var(--text-main)',
+                fontWeight: 700,
+                fontSize: '12px',
+                cursor: 'pointer'
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* TAB 1: STRATEGY DASHBOARD */}
+      {tab === 'DASHBOARD' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
+            {cards.map((card) => {
+              const snap = card.primary;
+              if (!snap) return null;
+              const prec = getSymbolSpec(card.symbol)?.pricePrecision ?? 2;
+              const fStyle = feedBadgeStyle(snap.feedHealth?.status);
+              const mag = snap.ema200?.distance;
+
+              return (
+                <div key={card.symbol} className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                    <div>
+                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#fff' }}>{card.symbol}</div>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Monitoring: {(cfg?.timeframes || []).join(' · ')}</div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div style={{ fontSize: '15px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                        {Number.isFinite(snap.livePrice) ? snap.livePrice.toFixed(prec) : '--'}
+                      </div>
+                      <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: fStyle.bg, color: fStyle.color, border: `1px solid ${fStyle.border}` }}>
+                        {snap.feedHealth?.status || 'UNKNOWN'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Red 10 EMA & White 200 EMA MAGNETIC LINE */}
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '6px', border: '1px solid var(--border-color)', fontFamily: 'var(--font-mono)' }}>
+                    <div>
+                      <div style={{ fontSize: '10px', color: '#ef4444', fontWeight: 700 }}>10 EMA (Red)</div>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#ef4444' }}>
+                        {snap.ema10?.available ? snap.ema10.value.toFixed(prec) : `Warm (${snap.ema10?.barsCount || 0}/10)`}
+                      </div>
+                      {Number.isFinite(snap.ema10?.distPct) && (
+                        <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                          {snap.ema10.distAbs?.toFixed(prec)} ({snap.ema10.distPct >= 0 ? '+' : ''}{snap.ema10.distPct}%)
+                        </div>
+                      )}
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '10px', color: '#ffffff', fontWeight: 700 }}>MAGNETIC LINE (200)</div>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#ffffff' }}>
+                        {snap.ema200?.available ? snap.ema200.value.toFixed(prec) : `Warm (${snap.ema200?.barsCount || 0}/200)`}
+                      </div>
+                      {mag ? (
+                        <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                          {mag.absDistance.toFixed(prec)} ({mag.pctDistance >= 0 ? '+' : ''}{mag.pctDistance}%) · {mag.movementDirection === 'TOWARDS_MAGNETIC_LINE' ? '→ Towards' : (mag.movementDirection === 'AWAY_FROM_MAGNETIC_LINE' ? '← Away' : 'Flat')}
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '10px', color: '#fbbf24' }}>Insufficient history</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', gap: '6px' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      Status: <strong style={{ color: '#e2e8f0' }}>{snap.proximityStatus?.replaceAll('_', ' ')}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '3px 9px', fontSize: '11px' }}
+                      onClick={() => { setChartSymbol(card.symbol); setChartTf(card.primaryTimeframe); setTab('CHART'); }}
+                    >
+                      Open Chart →
+                    </button>
+                  </div>
+
+                  {/* Market Regime Indicator + Composite Explanation */}
+                  {snap.marketRegime && (() => {
+                    const rStyle = regimeBadgeStyle(snap.marketRegime.currentRegime || snap.marketRegime.regime);
+                    const regName = snap.marketRegime.currentRegime || snap.marketRegime.regime;
+                    return (
+                      <div style={{ padding: '6px 8px', borderRadius: '5px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', fontSize: '10px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: rStyle.bg, color: rStyle.color, border: `1px solid ${rStyle.border}` }}>
+                            REGIME: {regName}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                            Evidence: {snap.marketRegime.evidenceScore}/100 · {snap.interactionState?.ema10?.lifecycleState || 'REARMED'}
+                          </span>
+                        </div>
+                        {Array.isArray(snap.marketRegime.contributingConditions) && snap.marketRegime.contributingConditions.length > 0 && (
+                          <div style={{ color: 'var(--text-muted)' }}>
+                            {snap.marketRegime.contributingConditions[0]}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {snap.latestEvent && (
+                    <div
+                      onClick={() => { handleSelectAlertDetail(snap.latestEvent); setTab('ALERTS'); }}
+                      style={{ fontSize: '11px', padding: '6px 8px', borderRadius: '5px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', cursor: 'pointer' }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
+                        <strong style={{ color: '#e2e8f0' }}>{snap.latestEvent.eventType.replaceAll('_', ' ')}</strong>
+                        <span style={{ fontSize: '9px', color: stateBadgeStyle(snap.latestEvent.state).color }}>{snap.latestEvent.state}</span>
+                      </div>
+                      <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                        {snap.latestEvent.timeframe} · {snap.latestEvent.candleStatus} · {new Date(snap.latestEvent.eventTimestamp).toLocaleTimeString()}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Recent Alerts Preview */}
+          <div className="panel" style={{ padding: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+              <strong style={{ fontSize: '13px', color: '#fff' }}>Recent EMA &amp; Magnetic Line Observations</strong>
+              <button type="button" className="btn" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={() => setTab('ALERTS')}>
+                View All Alerts →
+              </button>
+            </div>
+            {alertsList.length === 0 ? (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '12px 0' }}>
+                No alerts recorded yet for active instruments/timeframes. Monitoring continuously in real time.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {alertsList.slice(0, 8).map((evt) => {
+                  const st = stateBadgeStyle(evt.state);
+                  return (
+                    <div
+                      key={evt.id}
+                      onClick={() => { handleSelectAlertDetail(evt); setTab('ALERTS'); }}
+                      style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: 'pointer', fontSize: '11px' }}
+                    >
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <strong style={{ color: '#fff' }}>{evt.symbol}</strong>
+                        <span style={{ color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>{evt.timeframe}</span>
+                        <span>{evt.eventType.replaceAll('_', ' ')}</span>
+                        <span style={{ color: 'var(--text-muted)' }}>({evt.candleBehaviour?.primaryPattern || evt.candleStatus})</span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <span style={{ fontSize: '9px', padding: '1px 6px', borderRadius: '4px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, fontWeight: 700 }}>{evt.state}</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(evt.eventTimestamp).toLocaleTimeString()}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: CHART WORKSPACE */}
+      {tab === 'CHART' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+          <div className="panel" style={{ padding: '10px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                aria-label="Observer chart instrument"
+                value={chartSymbol}
+                onChange={(e) => setChartSymbol(e.target.value)}
+                style={{ padding: '5px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '5px' }}
+              >
+                {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+                {ALL_TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    onClick={() => setChartTf(tf)}
+                    style={{
+                      padding: '4px 8px',
+                      borderRadius: '4px',
+                      border: '1px solid var(--border-color)',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: chartTf === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                      color: chartTf === tf ? '#101316' : 'var(--text-muted)'
+                    }}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Click any marker dot on chart to inspect full candle &amp; EMA details.
+            </div>
+          </div>
+
+          {chartBundle?.snapshot?.marketRegime && (() => {
+            const r = chartBundle.snapshot.marketRegime;
+            const rName = r.currentRegime || r.regime;
+            const rs = regimeBadgeStyle(rName);
+            return (
+              <div className="panel" style={{ padding: '8px 12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '11px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontWeight: 800, padding: '2px 8px', borderRadius: '4px', background: rs.bg, color: rs.color, border: `1px solid ${rs.border}` }}>
+                    MARKET REGIME: {rName}
+                  </span>
+                  <span style={{ color: '#cbd5e1' }}>Rule Evidence: <strong>{r.evidenceScore}/100</strong></span>
+                  <span style={{ color: 'var(--text-muted)' }}>10 EMA Interaction: <strong>{chartBundle.snapshot.interactionState?.ema10?.lifecycleState || 'REARMED'}</strong></span>
+                </div>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                  {(r.contributingConditions || []).join(' · ') || 'Rule-based composite regime active'}
+                </div>
+              </div>
+            );
+          })()}
+
+          <div style={{ height: '500px', minHeight: '420px' }}>
+            <EmaObserverChart
+              symbol={chartSymbol}
+              timeframe={chartTf}
+              candles={chartBundle?.candles || []}
+              ema10Series={chartBundle?.ema10Series || []}
+              ema200Series={chartBundle?.ema200Series || []}
+              markers={chartBundle?.markers || []}
+              ema200WarmingUp={Boolean(chartBundle?.snapshot?.ema200?.warmingUp)}
+              barsCount={chartBundle?.candles?.length || 0}
+              selectedMarkerId={selectedEvent?.id}
+              onSelectMarker={handleSelectAlertDetail}
+            />
+          </div>
+
+          {selectedEvent && (
+            <AlertDetailCard event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: ALERT CENTRE & DETAIL PANEL */}
+      {tab === 'ALERTS' && (
+        <div style={{ display: 'grid', gridTemplateColumns: selectedEvent ? 'repeat(auto-fit, minmax(320px, 1fr))' : '1fr', gap: '12px' }}>
+          <div className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <strong style={{ fontSize: '14px', color: '#fff' }}>Observation Alert Centre</strong>
+              <button type="button" className="btn" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={handleMarkAllRead}>
+                Mark All Read ({unreadCount})
+              </button>
+            </div>
+
+            {/* Category & State Filter Pills */}
+            <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+              {[
+                { label: 'All Alerts', cat: 'ALL', st: 'ALL' },
+                { label: '10 EMA Alerts', cat: '10EMA', st: 'ALL' },
+                { label: 'Magnetic Line Alerts', cat: 'MAGNETIC_LINE', st: 'ALL' },
+                { label: 'Candle Behaviour', cat: 'CANDLE', st: 'ALL' },
+                { label: 'Confirmed', cat: 'ALL', st: 'CONFIRMED' },
+                { label: 'Forming', cat: 'ALL', st: 'FORMING' },
+                { label: 'Failed / Invalidated', cat: 'ALL', st: 'FAILED_OR_INVALIDATED' }
+              ].map((f) => {
+                const active = alertCategory === f.cat && alertStateFilter === f.st;
+                return (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => { setAlertCategory(f.cat); setAlertStateFilter(f.st); }}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '5px',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: `1px solid ${active ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                      background: active ? 'rgba(32,201,166,0.16)' : 'var(--bg-secondary)',
+                      color: active ? 'var(--accent-cyan)' : 'var(--text-muted)'
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Secondary filters: Delivery Status, EMA Type, Regime, Instrument, Timeframe, Date */}
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              <select value={alertDeliveryFilter} onChange={(e) => setAlertDeliveryFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">All Delivery States</option>
+                <option value="DELIVERED">Delivered Alerts</option>
+                <option value="SUPPRESSED">Suppressed (Filtered)</option>
+                <option value="DUPLICATE">Duplicate Prevented</option>
+                <option value="EXPIRED">Expired</option>
+              </select>
+              <select value={alertEmaFilter} onChange={(e) => setAlertEmaFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">Both EMAs</option>
+                <option value="10EMA">10 EMA Only</option>
+                <option value="MAGNETIC_LINE">200 MAGNETIC LINE</option>
+              </select>
+              <select value={alertRegimeFilter} onChange={(e) => setAlertRegimeFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">All Regimes</option>
+                <option value="SIDEWAYS">SIDEWAYS</option>
+                <option value="TRANSITIONING">TRANSITIONING</option>
+                <option value="DIRECTIONAL">DIRECTIONAL</option>
+              </select>
+              <select value={alertSymbolFilter} onChange={(e) => setAlertSymbolFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">All Instruments</option>
+                {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <select value={alertTfFilter} onChange={(e) => setAlertTfFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">All Timeframes</option>
+                {ALL_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+              </select>
+              <select value={alertDateFilter} onChange={(e) => setAlertDateFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                <option value="ALL">All Dates</option>
+                <option value="TODAY">Today (UTC)</option>
+                <option value="24H">Last 24 Hours</option>
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '540px', overflowY: 'auto' }}>
+              {alertsList.length === 0 ? (
+                <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '14px 0' }}>
+                  No observation events match the selected filters.
+                </div>
+              ) : alertsList.map((evt) => {
+                const st = stateBadgeStyle(evt.state);
+                const selected = selectedEvent?.id === evt.id;
+                return (
+                  <div
+                    key={evt.id}
+                    onClick={() => handleSelectAlertDetail(evt)}
+                    style={{
+                      padding: '9px 11px',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      background: selected ? 'rgba(32, 201, 166, 0.08)' : 'var(--bg-secondary)',
+                      border: `1px solid ${selected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '4px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '12px' }}>
+                        <strong style={{ color: '#fff' }}>{evt.symbol}</strong>
+                        <span style={{ color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>{evt.timeframe}</span>
+                        <strong style={{ color: '#e2e8f0' }}>{evt.eventType.replaceAll('_', ' ')}</strong>
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '9px', padding: '1px 6px', borderRadius: '4px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, fontWeight: 700 }}>
+                          {evt.state}
+                        </span>
+                        {evt.deliveryState && evt.deliveryState !== 'DELIVERED' && (
+                          <span style={{ fontSize: '9px', padding: '1px 6px', borderRadius: '4px', background: 'rgba(245,158,11,0.16)', color: '#fbbf24', border: '1px solid #f59e0b', fontWeight: 700 }}>
+                            {evt.deliveryState}
+                          </span>
+                        )}
+                        <span style={{ fontSize: '9px', color: regimeBadgeStyle(evt.marketRegime).color }}>{evt.marketRegime || 'DIRECTIONAL'}</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{evt.candleStatus}</span>
+                      </div>
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      {evt.confirmationDetails}
+                    </div>
+                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
+                      <span>Price: {evt.currentPrice}</span>
+                      <span style={{ color: '#ef4444' }}>10 EMA: {evt.ema10 ?? '--'}</span>
+                      <span style={{ color: '#ffffff' }}>MAGNETIC: {evt.ema200 ?? 'Warming'}</span>
+                      <span>{new Date(evt.eventTimestamp).toLocaleString()}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {selectedEvent && (
+            <AlertDetailCard event={selectedEvent} onClose={() => setSelectedEvent(null)} />
+          )}
+        </div>
+      )}
+
+          {/* TAB 4: HISTORICAL VALIDATION (WALK-FORWARD FILTER & REGIME REPLAY) */}
+      {tab === 'VALIDATION' && (
+        <div className="panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <strong style={{ fontSize: '15px', color: '#fff' }}>Historical Regime &amp; Smart Filter Validation (Walk-Forward)</strong>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                Zero look-ahead bar-by-bar replay comparing unfiltered detections vs. filtered alerts and sideways stability. No win-rate or profit claims are generated.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <select value={valSymbol} onChange={(e) => setValSymbol(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+              <select value={valTf} onChange={(e) => setValTf(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+                {ALL_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
+              </select>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={valRunning}
+                onClick={async () => {
+                  setValRunning(true);
+                  try {
+                    const res = await fetch('/api/ema-observer/validate', {
+                      method: 'POST',
+                      credentials: 'include',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ symbol: valSymbol, timeframe: valTf, configPatch: cfg || {} })
+                    });
+                    const json = await res.json();
+                    if (json.data) setValResult(json.data);
+                  } catch {} finally {
+                    setValRunning(false);
+                  }
+                }}
+              >
+                {valRunning ? 'Replaying...' : '▶ Run Walk-Forward Replay'}
+              </button>
+            </div>
+          </div>
+
+          {valResult && !valResult.insufficientData && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px', fontFamily: 'var(--font-mono)' }}>
+                {[
+                  ['Bars Evaluated', `${valResult.barsEvaluated} (${valResult.outOfSampleBars} OOS)`],
+                  ['Sideways Regime %', `${valResult.regimes.sidewaysPct}% (${valResult.regimes.sidewaysBars} bars)`],
+                  ['Directional Regime %', `${valResult.regimes.directionalPct}% (${valResult.regimes.directionalBars} bars)`],
+                  ['Avg Sideways Duration', `${valResult.regimes.averageSidewaysDurationBars} bars`],
+                  ['Raw Alerts (Unfiltered)', valResult.filtering.alertsBeforeFiltering],
+                  ['Delivered After Filter', `${valResult.filtering.alertsAfterFiltering} (-${valResult.filtering.noiseReductionPct}%)`],
+                  ['Sideways Noise Filtered', valResult.filtering.suppressedSidewaysCount],
+                  ['Duplicates Prevented', valResult.filtering.duplicatesPrevented],
+                  ['Significant Retained', valResult.filtering.importantEventsRetained],
+                  ['Magnetic Line Retained', valResult.filtering.magneticEventsRetained],
+                  ['Regime Transitions', valResult.regimes.transitionsCount],
+                  ['Regime Stability', `${valResult.regimes.regimeStabilityPct}%`]
+                ].map(([label, value]) => (
+                  <div key={label} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{label}</div>
+                    <strong style={{ fontSize: '13px', color: '#fff' }}>{value}</strong>
+                  </div>
+                ))}
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>
+                {valResult.disclaimer}
+              </div>
+            </div>
+          )}
+          {valResult?.insufficientData && (
+            <div style={{ fontSize: '12px', color: '#fbbf24' }}>
+              Insufficient historical bars ({valResult.barsEvaluated}) for walk-forward validation on {valSymbol} ({valTf}).
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: ALERT CONFIGURATION */}
+      {tab === 'SETTINGS' && cfg && (
+        <div className="panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <strong style={{ fontSize: '15px', color: '#fff' }}>Observation &amp; Alert Configuration</strong>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                Configure instruments, independent timeframes, provisional vs. confirmed rules, and thresholds.
+              </div>
+            </div>
+            <button type="button" className="btn btn-primary" disabled={savingConfig} onClick={handleSaveConfig}>
+              {savingConfig ? 'Saving...' : 'Save Configuration'}
+            </button>
+          </div>
+
+          {/* Instruments & Independent Timeframes */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '12px' }}>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>Monitored Instruments</div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                {instrumentChoices.map((sym) => {
+                  const selected = cfg.instruments.includes(sym);
+                  return (
+                    <button
+                      key={sym}
+                      type="button"
+                      onClick={() => {
+                        const next = selected ? cfg.instruments.filter((x) => x !== sym) : [...cfg.instruments, sym];
+                        if (next.length > 0) setConfigDraft({ ...cfg, instruments: next });
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '4px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: `1px solid ${selected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                        background: selected ? 'rgba(32,201,166,0.16)' : 'var(--bg-card)',
+                        color: selected ? 'var(--accent-cyan)' : 'var(--text-muted)'
+                      }}
+                    >
+                      {sym}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <input
+                  value={newInstrumentInput}
+                  onChange={(e) => setNewInstrumentInput(e.target.value.toUpperCase())}
+                  placeholder="Add symbol (e.g. SOLUSDT)"
+                  style={{ flex: 1, padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+                />
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ fontSize: '11px', padding: '5px 10px' }}
+                  onClick={() => {
+                    const clean = newInstrumentInput.trim().toUpperCase().replace(/[/_-]/g, '');
+                    if (!clean) return;
+                    if (!cfg.instruments.includes(clean)) {
+                      setConfigDraft({ ...cfg, instruments: [...cfg.instruments, clean] });
+                    }
+                    setNewInstrumentInput('');
+                  }}
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>
+                Independent Timeframes (Only Selected TFs Notify)
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                {ALL_TIMEFRAMES.map((tf) => {
+                  const selected = cfg.timeframes.includes(tf);
+                  return (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => {
+                        const next = selected ? cfg.timeframes.filter((x) => x !== tf) : [...cfg.timeframes, tf];
+                        if (next.length > 0) setConfigDraft({ ...cfg, timeframes: next });
+                      }}
+                      style={{
+                        padding: '5px 10px',
+                        borderRadius: '4px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        border: `1px solid ${selected ? 'var(--accent-gold)' : 'var(--border-color)'}`,
+                        background: selected ? 'rgba(214,180,106,0.18)' : 'var(--bg-card)',
+                        color: selected ? 'var(--accent-gold)' : 'var(--text-muted)'
+                      }}
+                    >
+                      {tf}
+                    </button>
+                  );
+                })}
+              </div>
+              <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '11px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={cfg.enableFormingAlerts} onChange={(e) => setConfigDraft({ ...cfg, enableFormingAlerts: e.target.checked })} />
+                  Live Forming-Candle Alerts (Provisional)
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={cfg.enableClosedAlerts} onChange={(e) => setConfigDraft({ ...cfg, enableClosedAlerts: e.target.checked })} />
+                  Closed-Candle Confirmed Alerts
+                </label>
+              </div>
+            </div>
+          </div>
+
+          {/* Orientation Controls & Event Type Toggles */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '12px' }}>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#ef4444' }}>10 EMA Alerts (Red)</div>
+              {[
+                ['enable10EmaProximity', '10 EMA Proximity'],
+                ['enable10EmaTouch', '10 EMA Touch'],
+                ['enable10EmaBullishRejection', '10 EMA Bullish Rejection'],
+                ['enable10EmaBearishRejection', '10 EMA Bearish Rejection'],
+                ['enable10EmaCrossover', '10 EMA Crossover'],
+                ['enable10EmaSustainedBreakout', '10 EMA Sustained Breakout'],
+                ['enable10EmaFailedBreakout', '10 EMA Failed Breakout / Rejection']
+              ].map(([k, lbl]) => (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(cfg[k])} onChange={(e) => setConfigDraft({ ...cfg, [k]: e.target.checked })} />
+                  {lbl}
+                </label>
+              ))}
+            </div>
+
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#ffffff' }}>200 EMA MAGNETIC LINE Alerts (White)</div>
+              {[
+                ['enableMagneticProximity', 'Magnetic Line Proximity'],
+                ['enableMagneticTouch', 'Magnetic Line Touch'],
+                ['enableMagneticBullishRejection', 'Magnetic Line Bullish Rejection'],
+                ['enableMagneticBearishRejection', 'Magnetic Line Bearish Rejection'],
+                ['enableMagneticCrossover', 'Magnetic Line Crossover'],
+                ['enableMagneticMovingTowards', 'Moving Towards Magnetic Line'],
+                ['enableMagneticMovingAway', 'Moving Away from Magnetic Line']
+              ].map(([k, lbl]) => (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(cfg[k])} onChange={(e) => setConfigDraft({ ...cfg, [k]: e.target.checked })} />
+                  {lbl}
+                </label>
+              ))}
+            </div>
+
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--accent-gold)' }}>Candle, Lifecycle &amp; View Filters</div>
+              {[
+                ['enableCandlePatterns', 'Candle Pattern Observations'],
+                ['enableFollowThrough', 'Follow-Through Confirmation Alerts'],
+                ['enableFailedRejection', 'Failed Rejection / Invalidation Alerts'],
+                ['showBullishObservations', 'Include Bullish-Side Observations'],
+                ['showBearishObservations', 'Include Bearish-Side Observations'],
+                ['showMagneticLineObservations', 'Include 200 EMA Magnetic Observations'],
+                ['requireFollowThrough', 'Require Follow-Through Before Confirming Rejections']
+              ].map(([k, lbl]) => (
+                <label key={k} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={Boolean(cfg[k])} onChange={(e) => setConfigDraft({ ...cfg, [k]: e.target.checked })} />
+                  {lbl}
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Thresholds + Protected Defaults + Notification Delivery */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+            {[
+              ['proximityPct', 'Proximity Threshold (%)', 'Distance within which approaching alerts fire', '0.01'],
+              ['touchTolerancePct', 'Touch Tolerance (%)', 'Buffer around EMA line considered an active touch', '0.01'],
+              ['sustainedConfirmBars', 'Sustained Confirm Candles', 'Closed candles beyond 10 EMA required (>= 2)', '1'],
+              ['rejectionWickRatio', 'Min Rejection Wick / Body', 'Lower/upper wick vs body ratio for rejection', '0.1'],
+              ['magneticLookbackBars', 'Magnetic Lookback Bars', 'Bars measured for towards / away distance delta', '1'],
+              ['cooldownSeconds', 'Alert Cooldown (Seconds)', 'Minimum seconds before repeating same event state', '5']
+            ].map(([k, lbl, hint, step]) => (
+              <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
+                <span style={{ fontWeight: 700, color: '#e2e8f0' }}>{lbl}</span>
+                <input
+                  type="number"
+                  step={step}
+                  value={cfg[k]}
+                  onChange={(e) => setConfigDraft({ ...cfg, [k]: Number(e.target.value) })}
+                  style={{ padding: '5px 8px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
+                />
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{hint}</span>
+              </label>
+            ))}
+          </div>
+
+          {/* Expandable Advanced Sideways Detection, Cooldowns & Rearming Controls */}
+          <details style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+            <summary style={{ cursor: 'pointer', fontSize: '12px', fontWeight: 700, color: 'var(--accent-gold)' }}>
+              Advanced Sideways Market Detection, Interaction Rearming &amp; Multi-Axis Candle Cooldowns
+            </summary>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px', marginTop: '10px' }}>
+              {[
+                ['emaFlattenWindow', '10 EMA Flattening Window', 'Bars over which 10 EMA slope is normalized', '1'],
+                ['emaSlopeAtrThreshold', 'Slope Flatness (ATR Norm)', 'Max ATR-normalized slope considered flat', '0.01'],
+                ['repeatedCrossingThreshold', 'Repeated Crossing Threshold', 'Min 10 EMA crossings inside lookback window', '1'],
+                ['consolidationLookback', 'Consolidation Lookback Bars', 'Recent bar window checked for tight compression', '1'],
+                ['rangeCompressionThreshold', 'Range Compression (x ATR)', 'Max box high-low range relative to ATR', '0.1'],
+                ['atrPeriod', 'ATR Period', 'Volatility calculation lookback period', '1'],
+                ['atrContractionThreshold', 'ATR Contraction Ratio', 'Current ATR / baseline ATR contraction cutoff', '0.02'],
+                ['regimeConfirmCandles', 'Sideways Enter Confirm Bars', 'Closed bars to confirm SIDEWAYS entry (hysteresis)', '1'],
+                ['regimeExitConfirmCandles', 'Sideways Exit Confirm Bars', 'Closed bars to confirm leaving SIDEWAYS', '1'],
+                ['minSidewaysRejectionStrength', 'Sideways Strong Rej Min Score', 'Min 0-100 rejection score kept during SIDEWAYS', '1'],
+                ['rearmDistancePct', 'Interaction Rearm Distance (%)', 'Price distance required to unlock fresh retest', '0.05'],
+                ['rearmMinCandles', 'Interaction Rearm Min Bars', 'Closed candles outside zone before rearming', '1'],
+                ['cooldownCandles10Ema', '10 EMA Base Cooldown (Bars)', 'Default candle cooldown for normal 10 EMA events', '1'],
+                ['cooldownCandlesSideways10Ema', '10 EMA Sideways Cooldown (Bars)', 'Candle cooldown for 10 EMA noise in SIDEWAYS', '1'],
+                ['cooldownCandlesMagnetic', 'Magnetic Line Cooldown (Bars)', 'Independent candle cooldown for 200 EMA line', '1']
+              ].map(([k, lbl, hint, step]) => (
+                <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
+                  <span style={{ fontWeight: 700, color: '#e2e8f0' }}>{lbl}</span>
+                  <input
+                    type="number"
+                    step={step}
+                    value={cfg[k] ?? ''}
+                    onChange={(e) => setConfigDraft({ ...cfg, [k]: Number(e.target.value) })}
+                    style={{ padding: '5px 8px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
+                  />
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{hint}</span>
+                </label>
+              ))}
+            </div>
+            <div style={{ marginTop: '10px', display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '12px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={cfg.enableFreshRetest !== false} onChange={(e) => setConfigDraft({ ...cfg, enableFreshRetest: e.target.checked })} />
+                Fresh Retest After Zone Exit
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={cfg.enableRegimeChangeAlerts !== false} onChange={(e) => setConfigDraft({ ...cfg, enableRegimeChangeAlerts: e.target.checked })} />
+                Notify on Regime Transitions
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={Boolean(cfg.reduceMagneticProxTouchInSideways)} onChange={(e) => setConfigDraft({ ...cfg, reduceMagneticProxTouchInSideways: e.target.checked })} />
+                Optional: Reduce Magnetic Line Proximity/Touch During Sideways
+              </label>
+            </div>
+          </details>
+
+          {/* Notification Delivery & Protected Period Lock */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+            <div style={{ display: 'flex', gap: '14px', flexWrap: 'wrap', fontSize: '12px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={cfg.channels?.inApp} onChange={(e) => setConfigDraft({ ...cfg, channels: { ...cfg.channels, inApp: e.target.checked } })} />
+                In-App Notifications
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
+                <input type="checkbox" checked={cfg.channels?.sound} onChange={(e) => setConfigDraft({ ...cfg, channels: { ...cfg.channels, sound: e.target.checked } })} />
+                Audio Alert Chime
+              </label>
+              <button type="button" className="btn" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={requestBrowserNotify}>
+                {cfg.channels?.browser ? '✓ Browser Push Enabled' : 'Enable Browser Notifications'}
+              </button>
+            </div>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={cfg.allowPeriodCustomization}
+                onChange={(e) => setConfigDraft({
+                  ...cfg,
+                  allowPeriodCustomization: e.target.checked,
+                  ...(e.target.checked ? {} : { ema10Period: 10, ema200Period: 200 })
+                })}
+              />
+              Unlock Protected Default Periods (10 / 200)
+            </label>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AlertDetailCard({ event, onClose }) {
+  if (!event) return null;
+  const st = stateBadgeStyle(event.state);
+  const cb = event.candleBehaviour;
+
+  return (
+    <div className="panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '10px', alignSelf: 'start' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+        <div>
+          <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700 }}>
+            ALERT DETAIL · SHUBHAM GADEKAR
+          </div>
+          <strong style={{ fontSize: '15px', color: '#fff' }}>
+            {event.symbol} ({event.timeframe}) · {event.eventType.replaceAll('_', ' ')}
+          </strong>
+        </div>
+        {onClose && (
+          <button type="button" className="btn" style={{ padding: '3px 8px', fontSize: '11px' }} onClick={onClose}>✕</button>
+        )}
+      </div>
+
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+        <span style={{ fontSize: '10px', padding: '2px 8px', borderRadius: '4px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, fontWeight: 700 }}>
+          STATE: {event.state}
+        </span>
+        {event.deliveryState && (
+          <span className="badge">DELIVERY: {event.deliveryState}</span>
+        )}
+        <span className="badge">REGIME: {event.marketRegime || 'DIRECTIONAL'}</span>
+        <span className="badge">FILTER: {event.sidewaysFilterStatus || 'NORMAL'}</span>
+        <span className="badge">{event.candleStatus} CANDLE</span>
+        <span className="badge">FEED: {event.dataFeedStatus}</span>
+      </div>
+      {event.suppressionReason && (
+        <div style={{ fontSize: '11px', padding: '6px 9px', borderRadius: '5px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)', color: '#fbbf24' }}>
+          Suppression Reason: <strong>{event.suppressionReason}</strong>
+        </div>
+      )}
+
+      <div style={{ fontSize: '12px', color: '#e2e8f0', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+        {event.confirmationDetails}
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+        <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+          <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>Market Price</div>
+          <strong style={{ color: '#fff' }}>{event.currentPrice}</strong>
+        </div>
+        <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+          <div style={{ color: '#ef4444', fontSize: '10px' }}>10 EMA &amp; Dist</div>
+          <strong style={{ color: '#ef4444' }}>{event.ema10 ?? '--'}</strong>
+          <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>{event.dist10Abs ?? '--'} ({event.dist10Pct ?? '--'}%)</div>
+        </div>
+        <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+          <div style={{ color: '#ffffff', fontSize: '10px' }}>MAGNETIC LINE (200)</div>
+          <strong style={{ color: '#ffffff' }}>{event.ema200 ?? 'Warming up'}</strong>
+          <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>{event.dist200Abs ?? '--'} ({event.dist200Pct ?? '--'}%)</div>
+        </div>
+        <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
+          <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>Timestamps</div>
+          <div>Evt: {new Date(event.eventTimestamp).toLocaleTimeString()}</div>
+          <div>Open: {event.candleOpenTimestamp ? new Date(event.candleOpenTimestamp).toLocaleTimeString() : '--'}</div>
+        </div>
+      </div>
+
+      {cb && (
+        <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+          <div style={{ fontWeight: 700, color: '#fff', marginBottom: '4px' }}>
+            Candle Structure &amp; Behaviour ({cb.primaryPattern?.replaceAll('_', ' ')})
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>
+            <span>Dir: <strong style={{ color: '#e2e8f0' }}>{cb.direction}</strong></span>
+            <span>Body/Range: <strong style={{ color: '#e2e8f0' }}>{(cb.bodyToRangeRatio * 100).toFixed(0)}%</strong></span>
+            <span>Wick/Body: <strong style={{ color: '#e2e8f0' }}>{cb.wickToBodyRatio}x</strong></span>
+            <span>Close Pos: <strong style={{ color: '#e2e8f0' }}>{(cb.closingPosition * 100).toFixed(0)}%</strong></span>
+            <span>Rej Strength: <strong style={{ color: 'var(--accent-gold)' }}>{cb.rejectionStrength}/100</strong></span>
+            <span>Patterns: <strong style={{ color: '#e2e8f0' }}>{(cb.patterns || []).join(', ') || 'NONE'}</strong></span>
+          </div>
+        </div>
+      )}
+
+      {Array.isArray(event.lifecycleHistory) && event.lifecycleHistory.length > 0 && (
+        <div style={{ fontSize: '11px' }}>
+          <div style={{ fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Lifecycle Transitions</div>
+          {event.lifecycleHistory.map((step, i) => (
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '10px' }}>
+              <span><strong>{step.state}</strong> ({step.candleStatus}): {step.details}</span>
+              <span style={{ color: 'var(--text-muted)' }}>{new Date(step.timestamp).toLocaleTimeString()}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+```
+
 ## File: `frontend/src/components/Help/HelpCentreView.jsx`
 ```jsx
 import React, { useState, useEffect } from 'react';
@@ -21890,6 +25720,7 @@ export function OverviewView({
           <span style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>Quick Access</span>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
             {[
+              { path: '/ema-observer', label: '10/200 EMA Observer' },
               { path: '/charts', label: 'Charts' },
               { path: '/strategies', label: 'Strategies' },
               { path: '/backtesting', label: 'Backtesting' },
@@ -25159,6 +28990,7 @@ export const SIDEBAR_SECTIONS = [
     group: 'HOME',
     items: [
       { path: '/dashboard', label: 'Home', icon: '◈' },
+      { path: '/ema-observer', label: '10/200 EMA Observer', icon: '◎' },
       { path: '/charts', label: 'Charts', icon: '∿' },
       { path: '/strategies', label: 'Strategies', icon: '★' },
       { path: '/news', label: 'News', icon: '▤' }
@@ -26592,6 +30424,16 @@ export const ROUTE_TABLE = {
     protected: true,
     helpTopicId: 'backtesting-replay'
   },
+  '/ema-observer': {
+    path: '/ema-observer',
+    view: 'EMA_OBSERVER',
+    title: 'Shubham Gadekar · 10/200 EMA',
+    section: 'Market Intelligence',
+    description: '10 EMA Rejection + 200 EMA Magnetic Line automated market observation & notifications',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'data-health-feeds'
+  },
   '/scanner': {
     path: '/scanner',
     view: 'SCANNER',
@@ -26839,6 +30681,8 @@ export function useMarketStore() {
   });
   const [wsNonce, setWsNonce] = useState(0);
   const [unreadAlerts, setUnreadAlerts] = useState(0);
+  const [lastEmaAlert, setLastEmaAlert] = useState(null);
+  const [lastEmaSnapshot, setLastEmaSnapshot] = useState(null);
   const [dataHealth, setDataHealth] = useState(0);
   const [wsStatus, setWsStatus] = useState('connecting');
   const [lastMessageTs, setLastMessageTs] = useState(null);
@@ -27535,6 +31379,12 @@ export function useMarketStore() {
             } else if (payload.type === 'alert.fired') {
               setUnreadAlerts((c) => c + 1);
               pushToast(`🔔 ${payload.data?.message || 'Alert triggered'}`, 'info');
+            } else if (payload.type === 'ema_observer.alert') {
+              setUnreadAlerts((c) => c + 1);
+              setLastEmaAlert(payload.data);
+              pushToast(`◎ ${payload.data?.title || '10/200 EMA Observation'}`, 'info');
+            } else if (payload.type === 'ema_observer.snapshot') {
+              setLastEmaSnapshot(payload.data);
             }
           } catch {
             // ignore malformed frame
@@ -27624,6 +31474,8 @@ export function useMarketStore() {
     logoutOperator,
     unreadAlerts,
     setUnreadAlerts,
+    lastEmaAlert,
+    lastEmaSnapshot,
     dataHealth,
     wsStatus,
     lastMessageTs,
@@ -30031,6 +33883,1497 @@ export function evaluateConfluence(evidenceList = []) {
 }
 ```
 
+## File: `packages/engine/src/emaObserver/CandleBehaviourAnalyzer.js`
+```javascript
+/**
+ * Candle Behaviour Analyzer
+ * Strictly mathematical OHLC structure metrics, candlestick pattern classification,
+ * and neutral observation summaries (zero trade recommendations).
+ */
+
+export function analyzeCandleStructure(candle) {
+  if (!candle || !Number.isFinite(candle.open) || !Number.isFinite(candle.high) || !Number.isFinite(candle.low) || !Number.isFinite(candle.close)) {
+    return null;
+  }
+  const open = Number(candle.open);
+  const high = Number(candle.high);
+  const low = Number(candle.low);
+  const close = Number(candle.close);
+  const totalRange = Math.max(0, high - low);
+  const bodySize = Math.abs(close - open);
+  const upperWick = Math.max(0, high - Math.max(open, close));
+  const lowerWick = Math.max(0, Math.min(open, close) - low);
+
+  const direction = close > open ? 'BULLISH' : (close < open ? 'BEARISH' : 'NEUTRAL');
+  const bodyToRangeRatio = totalRange > 0 ? bodySize / totalRange : 0;
+  const safeBody = Math.max(bodySize, totalRange * 0.01, 1e-12);
+  const upperWickToBodyRatio = totalRange > 0 ? upperWick / safeBody : 0;
+  const lowerWickToBodyRatio = totalRange > 0 ? lowerWick / safeBody : 0;
+  const dominantWick = Math.max(upperWick, lowerWick);
+  const wickToBodyRatio = totalRange > 0 ? dominantWick / safeBody : 0;
+  const closingPosition = totalRange > 0 ? (close - low) / totalRange : 0.5;
+  const isForming = candle.state === 'FORMING';
+
+  return {
+    open,
+    high,
+    low,
+    close,
+    bodySize: Number(bodySize.toFixed(6)),
+    upperWick: Number(upperWick.toFixed(6)),
+    lowerWick: Number(lowerWick.toFixed(6)),
+    totalRange: Number(totalRange.toFixed(6)),
+    direction,
+    bodyToRangeRatio: Number(bodyToRangeRatio.toFixed(4)),
+    upperWickToBodyRatio: Number(upperWickToBodyRatio.toFixed(4)),
+    lowerWickToBodyRatio: Number(lowerWickToBodyRatio.toFixed(4)),
+    wickToBodyRatio: Number(wickToBodyRatio.toFixed(4)),
+    closingPosition: Number(closingPosition.toFixed(4)),
+    isForming,
+    candleStatus: isForming ? 'FORMING' : 'CLOSED',
+    timestamp: candle.timestamp,
+    closeTime: candle.closeTime || null
+  };
+}
+
+export function classifyCandleBehaviour(candles, index = -1, config = {}) {
+  if (!Array.isArray(candles) || candles.length === 0) return null;
+  const idx = index < 0 ? candles.length + index : index;
+  if (idx < 0 || idx >= candles.length) return null;
+
+  const curr = candles[idx];
+  const prev = idx > 0 ? candles[idx - 1] : null;
+  const structure = analyzeCandleStructure(curr);
+  if (!structure) return null;
+
+  const wickRatioMin = Number(config.rejectionWickRatio) || 1.5;
+  const { totalRange, bodySize, upperWick, lowerWick, direction, bodyToRangeRatio, closingPosition } = structure;
+  const patterns = [];
+
+  if (totalRange > 0) {
+    // 1. Bullish Engulfing
+    if (prev && prev.close < prev.open && curr.close > curr.open && curr.open <= prev.close && curr.close >= prev.open && bodySize > 0) {
+      patterns.push('BULLISH_ENGULFING');
+    }
+    // 2. Bearish Engulfing
+    if (prev && prev.close > prev.open && curr.close < curr.open && curr.open >= prev.close && curr.close <= prev.open && bodySize > 0) {
+      patterns.push('BEARISH_ENGULFING');
+    }
+    // 3. Hammer (pronounced lower wick, closing in upper part of range)
+    const refBody = Math.max(bodySize, totalRange * 0.05);
+    if (lowerWick >= wickRatioMin * refBody && upperWick <= totalRange * 0.22 && lowerWick >= totalRange * 0.42 && closingPosition >= 0.58) {
+      patterns.push('HAMMER');
+    }
+    // 4. Shooting Star (pronounced upper wick, closing in lower part of range)
+    if (upperWick >= wickRatioMin * refBody && lowerWick <= totalRange * 0.22 && upperWick >= totalRange * 0.42 && closingPosition <= 0.42) {
+      patterns.push('SHOOTING_STAR');
+    }
+    // 5. Strong Bullish / Strong Bearish expansion bars
+    if (direction === 'BULLISH' && bodyToRangeRatio >= 0.70 && closingPosition >= 0.75) {
+      patterns.push('STRONG_BULLISH_CANDLE');
+    } else if (direction === 'BEARISH' && bodyToRangeRatio >= 0.70 && closingPosition <= 0.25) {
+      patterns.push('STRONG_BEARISH_CANDLE');
+    }
+    // 6. Indecision candle (narrow body vs total range)
+    if (bodyToRangeRatio <= 0.15) {
+      patterns.push('INDECISION_CANDLE');
+    }
+  } else {
+    patterns.push('FLAT_BAR');
+  }
+
+  const primaryPattern = patterns[0] || (direction === 'BULLISH' ? 'BULLISH_BAR' : (direction === 'BEARISH' ? 'BEARISH_BAR' : 'NEUTRAL_BAR'));
+
+  // Quantitative rejection strength score (0-100): solely measures wick proportion + closing recovery
+  let rejectionBias = 'NONE';
+  let rejectionStrength = 0;
+  if (totalRange > 0) {
+    const lowerRatio = lowerWick / totalRange;
+    const upperRatio = upperWick / totalRange;
+    if (lowerRatio >= 0.35 && closingPosition >= 0.55 && lowerRatio >= upperRatio * 1.35) {
+      rejectionBias = 'BULLISH_REJECTION';
+      rejectionStrength = Math.min(100, Math.round((lowerRatio * 65 + closingPosition * 35)));
+    } else if (upperRatio >= 0.35 && closingPosition <= 0.45 && upperRatio >= lowerRatio * 1.35) {
+      rejectionBias = 'BEARISH_REJECTION';
+      rejectionStrength = Math.min(100, Math.round((upperRatio * 65 + (1 - closingPosition) * 35)));
+    }
+  }
+
+  return {
+    ...structure,
+    patterns,
+    primaryPattern,
+    rejectionBias,
+    rejectionStrength
+  };
+}
+
+export class CandleBehaviourAnalyzer {
+  analyzeStructure(candle) {
+    return analyzeCandleStructure(candle);
+  }
+
+  analyze(candles, index = -1, config = {}) {
+    return classifyCandleBehaviour(candles, index, config);
+  }
+}
+```
+
+## File: `packages/engine/src/emaObserver/EMADetectors.js`
+```javascript
+/**
+ * Independent Observation Detectors for Shubham Gadekar's Strategy:
+ * "10 EMA REJECTION + 200 EMA MAGNETIC LINE"
+ *
+ * Strictly market observation & structural classification ONLY.
+ * Zero BUY/SELL signals, zero entry/SL/TP generation, zero trade execution.
+ */
+
+import { getSymbolSpec } from '@trading-platform/shared';
+import { classifyCandleBehaviour } from './CandleBehaviourAnalyzer.js';
+
+function pctDiff(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || b === 0) return null;
+  return ((a - b) / b) * 100;
+}
+
+export class EMAProximityDetector {
+  evaluate({ candle, prevCandle, price, emaValue, emaPrevValue, label = '10 EMA', config = {} }) {
+    if (!candle || !Number.isFinite(emaValue) || emaValue <= 0) return null;
+    const refPrice = Number.isFinite(price) ? price : candle.close;
+    const proximityPct = Number(config.proximityPct) || 0.20;
+    const touchTolerancePct = Number(config.touchTolerancePct) || 0.03;
+
+    const absDist = Math.abs(refPrice - emaValue);
+    const distPct = Math.abs(pctDiff(refPrice, emaValue));
+
+    if (distPct <= touchTolerancePct || distPct > proximityPct) return null;
+
+    // Confirm moving towards or lingering inside proximity zone
+    const prevRef = prevCandle?.close;
+    const prevDistPct = Number.isFinite(prevRef) && Number.isFinite(emaPrevValue) && emaPrevValue > 0
+      ? Math.abs(pctDiff(prevRef, emaPrevValue))
+      : null;
+
+    const movingTowards = prevDistPct === null || distPct <= prevDistPct + touchTolerancePct;
+    if (!movingTowards) return null;
+
+    return {
+      category: label === 'MAGNETIC LINE' ? 'MAGNETIC_LINE' : '10EMA',
+      eventType: label === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_APPROACH' : 'APPROACHING_10_EMA',
+      state: 'DETECTED',
+      sideBias: refPrice > emaValue ? 'FROM_ABOVE' : 'FROM_BELOW',
+      absDistance: Number(absDist.toFixed(6)),
+      pctDistance: Number(distPct.toFixed(4)),
+      details: `Price (${refPrice}) entered ${proximityPct}% proximity zone of ${label} (${emaValue.toFixed(4)}).`
+    };
+  }
+}
+
+export class EMATouchDetector {
+  evaluate({ candle, price, emaValue, label = '10 EMA', config = {}, eligibleForFreshRetest = false }) {
+    if (!candle || !Number.isFinite(emaValue) || emaValue <= 0) return null;
+    const refPrice = Number.isFinite(price) ? price : candle.close;
+    const touchTolerancePct = Number(config.touchTolerancePct) || 0.03;
+    const tolAbs = emaValue * (touchTolerancePct / 100);
+
+    const rangeIntersects = candle.low <= emaValue + tolAbs && candle.high >= emaValue - tolAbs;
+    const tickTouches = Math.abs(refPrice - emaValue) <= tolAbs;
+
+    if (!rangeIntersects && !tickTouches) return null;
+
+    const isForming = candle.state === 'FORMING';
+    const isFreshRetest = label === '10 EMA' && Boolean(eligibleForFreshRetest);
+    return {
+      category: label === 'MAGNETIC LINE' ? 'MAGNETIC_LINE' : '10EMA',
+      eventType: label === 'MAGNETIC LINE'
+        ? 'MAGNETIC_LINE_TOUCH'
+        : (isFreshRetest ? 'FRESH_RETEST_10_EMA' : 'TOUCHING_10_EMA'),
+      state: isForming ? 'FORMING' : 'CONFIRMED',
+      sideBias: candle.close >= emaValue ? 'ABOVE_CLOSE' : 'BELOW_CLOSE',
+      details: `${isForming ? 'Intrabar' : 'Closed candle'} ${isFreshRetest ? 'fresh retest following prior zone exit' : 'high/low'} [${candle.low} - ${candle.high}] intersected ${label} (${emaValue.toFixed(4)}).`
+    };
+  }
+}
+
+export class EMARejectionDetector {
+  evaluate({ candles, index = -1, emaValue, emaName = '10 EMA', config = {} }) {
+    if (!Array.isArray(candles) || candles.length === 0 || !Number.isFinite(emaValue) || emaValue <= 0) return null;
+    const idx = index < 0 ? candles.length + index : index;
+    const candle = candles[idx];
+    if (!candle) return null;
+
+    const behaviour = classifyCandleBehaviour(candles, idx, config);
+    if (!behaviour || behaviour.totalRange <= 0) return null;
+
+    const touchTolerancePct = Number(config.touchTolerancePct) || 0.03;
+    const proxBuffer = emaValue * ((Number(config.proximityPct) || 0.20) / 100);
+    const tolAbs = Math.max(emaValue * (touchTolerancePct / 100), proxBuffer * 0.5);
+    const wickRatioMin = Number(config.rejectionWickRatio) || 1.5;
+    const requireFollowThrough = Boolean(config.requireFollowThrough);
+    const isForming = candle.state === 'FORMING';
+    const category = emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE' : '10EMA';
+
+    const { lowerWick, upperWick, bodySize, totalRange, closingPosition, direction } = behaviour;
+    const refBody = Math.max(bodySize, totalRange * 0.05);
+
+    // Bullish rejection: wick dipped to/through EMA and closed back at/above EMA
+    const testedBullSide = candle.low <= emaValue + tolAbs && candle.close >= emaValue - tolAbs * 0.25;
+    if (testedBullSide && lowerWick >= totalRange * 0.25) {
+      const strongWick = lowerWick >= wickRatioMin * refBody && closingPosition >= 0.60;
+      const strongClose = direction === 'BULLISH' && closingPosition >= 0.68 && lowerWick > upperWick;
+
+      if (strongWick || strongClose) {
+        const classification = isForming
+          ? 'POTENTIAL_BULLISH_REJECTION'
+          : (requireFollowThrough ? 'POTENTIAL_BULLISH_REJECTION' : 'CONFIRMED_BULLISH_REJECTION');
+        return {
+          category,
+          eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_BULLISH_REJECTION' : 'BULLISH_REJECTION_10_EMA',
+          classification,
+          state: isForming ? 'FORMING' : (requireFollowThrough ? 'DETECTED' : 'CONFIRMED'),
+          rejectionDirection: 'BULLISH',
+          invalidationLevel: candle.low,
+          continuationLevel: candle.high,
+          emaReference: emaValue,
+          behaviour,
+          details: `${classification.replaceAll('_', ' ')} at ${emaName} (${emaValue.toFixed(4)}): lower wick ${((lowerWick / totalRange) * 100).toFixed(0)}% of range, close pos ${(closingPosition * 100).toFixed(0)}%.`
+        };
+      }
+      if (!isForming && lowerWick > upperWick && lowerWick >= totalRange * 0.25 && closingPosition >= 0.45 && closingPosition < 0.60) {
+        return {
+          category,
+          eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_BULLISH_REJECTION' : 'BULLISH_REJECTION_10_EMA',
+          classification: 'WEAK_REJECTION',
+          state: 'DETECTED',
+          rejectionDirection: 'BULLISH',
+          invalidationLevel: candle.low,
+          continuationLevel: candle.high,
+          emaReference: emaValue,
+          behaviour,
+          details: `WEAK BULLISH REJECTION at ${emaName} (${emaValue.toFixed(4)}): modest lower wick (${((lowerWick / totalRange) * 100).toFixed(0)}%) without upper-third close.`
+        };
+      }
+    }
+
+    // Bearish rejection: upper wick probed to/above EMA and closed back at/below EMA
+    const testedBearSide = candle.high >= emaValue - tolAbs && candle.close <= emaValue + tolAbs * 0.25;
+    if (testedBearSide && upperWick >= totalRange * 0.25) {
+      const strongWick = upperWick >= wickRatioMin * refBody && closingPosition <= 0.40;
+      const strongClose = direction === 'BEARISH' && closingPosition <= 0.32 && upperWick > lowerWick;
+
+      if (strongWick || strongClose) {
+        const classification = isForming
+          ? 'POTENTIAL_BEARISH_REJECTION'
+          : (requireFollowThrough ? 'POTENTIAL_BEARISH_REJECTION' : 'CONFIRMED_BEARISH_REJECTION');
+        return {
+          category,
+          eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_BEARISH_REJECTION' : 'BEARISH_REJECTION_10_EMA',
+          classification,
+          state: isForming ? 'FORMING' : (requireFollowThrough ? 'DETECTED' : 'CONFIRMED'),
+          rejectionDirection: 'BEARISH',
+          invalidationLevel: candle.high,
+          continuationLevel: candle.low,
+          emaReference: emaValue,
+          behaviour,
+          details: `${classification.replaceAll('_', ' ')} at ${emaName} (${emaValue.toFixed(4)}): upper wick ${((upperWick / totalRange) * 100).toFixed(0)}% of range, close pos ${(closingPosition * 100).toFixed(0)}%.`
+        };
+      }
+      if (!isForming && upperWick > lowerWick && upperWick >= totalRange * 0.25 && closingPosition <= 0.55 && closingPosition > 0.40) {
+        return {
+          category,
+          eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_BEARISH_REJECTION' : 'BEARISH_REJECTION_10_EMA',
+          classification: 'WEAK_REJECTION',
+          state: 'DETECTED',
+          rejectionDirection: 'BEARISH',
+          invalidationLevel: candle.high,
+          continuationLevel: candle.low,
+          emaReference: emaValue,
+          behaviour,
+          details: `WEAK BEARISH REJECTION at ${emaName} (${emaValue.toFixed(4)}): modest upper wick (${((upperWick / totalRange) * 100).toFixed(0)}%) without lower-third close.`
+        };
+      }
+    }
+
+    return null;
+  }
+}
+
+export class EMACrossoverDetector {
+  evaluate({ candles, emaSeries, emaName = '10 EMA', config = {} }) {
+    if (!Array.isArray(candles) || candles.length < 2 || !Array.isArray(emaSeries)) return [];
+    const n = candles.length;
+    const curr = candles[n - 1];
+    const prev = candles[n - 2];
+    const currEma = emaSeries[n - 1];
+    const prevEma = emaSeries[n - 2];
+    if (!Number.isFinite(currEma) || !Number.isFinite(prevEma)) return [];
+
+    const events = [];
+    const isForming = curr.state === 'FORMING';
+    const category = emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE' : '10EMA';
+    const sustainedBars = Math.max(2, Math.round(Number(config.sustainedConfirmBars) || 2));
+
+    // 1. Crossover events (close vs EMA reference; intrabar FORMING vs closed CONFIRMED)
+    if (prev.close <= prevEma && curr.close > currEma) {
+      events.push({
+        category,
+        eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_CROSS_ABOVE' : 'CROSS_ABOVE_10_EMA',
+        state: isForming ? 'FORMING' : 'CONFIRMED',
+        sideBias: 'ABOVE',
+        details: `${isForming ? 'Provisional intrabar' : 'Close-confirmed'} cross above ${emaName} (${currEma.toFixed(4)}).`
+      });
+    } else if (prev.close >= prevEma && curr.close < currEma) {
+      events.push({
+        category,
+        eventType: emaName === 'MAGNETIC LINE' ? 'MAGNETIC_LINE_CROSS_BELOW' : 'CROSS_BELOW_10_EMA',
+        state: isForming ? 'FORMING' : 'CONFIRMED',
+        sideBias: 'BELOW',
+        details: `${isForming ? 'Provisional intrabar' : 'Close-confirmed'} cross below ${emaName} (${currEma.toFixed(4)}).`
+      });
+    }
+
+    // Only check multi-bar sustained breakouts & failures on closed bars (never assume 1 bar = sustained)
+    if (emaName === '10 EMA' && !isForming && n >= sustainedBars + 1) {
+      // Sustained above N closed bars (prev N-1..curr closed strictly > EMA, bar before that <= EMA)
+      let allAbove = true;
+      for (let k = n - sustainedBars; k < n; k++) {
+        if (!Number.isFinite(emaSeries[k]) || candles[k].close <= emaSeries[k]) {
+          allAbove = false;
+          break;
+        }
+      }
+      const priorBelow = Number.isFinite(emaSeries[n - sustainedBars - 1])
+        && candles[n - sustainedBars - 1].close <= emaSeries[n - sustainedBars - 1];
+      if (allAbove && priorBelow) {
+        events.push({
+          category: '10EMA',
+          eventType: 'SUSTAINED_ABOVE_10_EMA',
+          state: 'CONFIRMED',
+          sideBias: 'ABOVE',
+          details: `Price sustained above 10 EMA for ${sustainedBars} consecutive closed candles.`
+        });
+      }
+
+      // Sustained below N closed bars
+      let allBelow = true;
+      for (let k = n - sustainedBars; k < n; k++) {
+        if (!Number.isFinite(emaSeries[k]) || candles[k].close >= emaSeries[k]) {
+          allBelow = false;
+          break;
+        }
+      }
+      const priorAbove = Number.isFinite(emaSeries[n - sustainedBars - 1])
+        && candles[n - sustainedBars - 1].close >= emaSeries[n - sustainedBars - 1];
+      if (allBelow && priorAbove) {
+        events.push({
+          category: '10EMA',
+          eventType: 'SUSTAINED_BELOW_10_EMA',
+          state: 'CONFIRMED',
+          sideBias: 'BELOW',
+          details: `Price sustained below 10 EMA for ${sustainedBars} consecutive closed candles.`
+        });
+      }
+
+      // Failure to sustain: bar-2 <= EMA, bar-1 > EMA (breakout), curr <= EMA (immediate failure)
+      const b2 = candles[n - 3];
+      const e2 = emaSeries[n - 3];
+      if (Number.isFinite(e2)) {
+        if (b2.close <= e2 && prev.close > prevEma && curr.close <= currEma) {
+          events.push({
+            category: '10EMA',
+            eventType: 'FAILED_TO_SUSTAIN_ABOVE_10_EMA',
+            state: 'FAILED',
+            sideBias: 'BELOW',
+            details: `Price crossed above 10 EMA on prior candle but failed to sustain (${curr.close} <= ${currEma.toFixed(4)}).`
+          });
+        } else if (b2.close >= e2 && prev.close < prevEma && curr.close >= currEma) {
+          events.push({
+            category: '10EMA',
+            eventType: 'FAILED_TO_SUSTAIN_BELOW_10_EMA',
+            state: 'FAILED',
+            sideBias: 'ABOVE',
+            details: `Price crossed below 10 EMA on prior candle but failed to sustain (${curr.close} >= ${currEma.toFixed(4)}).`
+          });
+        }
+      }
+    }
+
+    return events;
+  }
+}
+
+export class MagneticLineMonitor {
+  constructor() {
+    this.proximityDetector = new EMAProximityDetector();
+    this.touchDetector = new EMATouchDetector();
+    this.rejectionDetector = new EMARejectionDetector();
+    this.crossoverDetector = new EMACrossoverDetector();
+  }
+
+  evaluate({ symbol, candles, ema200Series, price, config = {} }) {
+    const n = candles.length;
+    if (!Array.isArray(ema200Series) || n === 0 || !Number.isFinite(ema200Series[n - 1])) {
+      return {
+        available: false,
+        name: 'MAGNETIC LINE',
+        distance: null,
+        events: []
+      };
+    }
+
+    const curr = candles[n - 1];
+    const prev = n > 1 ? candles[n - 2] : null;
+    const emaCurr = ema200Series[n - 1];
+    const emaPrev = n > 1 ? ema200Series[n - 2] : null;
+    const refPrice = Number.isFinite(price) ? price : curr.close;
+
+    const spec = getSymbolSpec(symbol || '');
+    const tickSize = Number(spec?.tickSize) > 0 ? Number(spec.tickSize) : null;
+
+    const signedAbs = refPrice - emaCurr;
+    const absDistance = Math.abs(signedAbs);
+    const pctDistance = (signedAbs / emaCurr) * 100;
+    const absPctDistance = Math.abs(pctDistance);
+    const tickDistance = tickSize ? Number((absDistance / tickSize).toFixed(1)) : null;
+    const touchTolPct = Number(config.touchTolerancePct) || 0.03;
+
+    const relativeSide = absPctDistance <= touchTolPct ? 'AT_LINE' : (signedAbs > 0 ? 'ABOVE' : 'BELOW');
+
+    const lookbackBars = Math.max(1, Math.min(n - 1, Math.round(Number(config.magneticLookbackBars) || 3)));
+    const pastIdx = n - 1 - lookbackBars;
+    const emaPast = ema200Series[pastIdx];
+    let movementDirection = 'LATERAL';
+    let deltaAbs = 0;
+    let deltaPct = 0;
+
+    if (Number.isFinite(emaPast) && emaPast > 0) {
+      const pastAbs = Math.abs(candles[pastIdx].close - emaPast);
+      const pastPct = (pastAbs / emaPast) * 100;
+      deltaAbs = absDistance - pastAbs;
+      deltaPct = absPctDistance - pastPct;
+      const minMoveDeltaPct = Number(config.magneticMoveDeltaPct) || 0.08;
+      if (deltaPct <= -minMoveDeltaPct) movementDirection = 'TOWARDS_MAGNETIC_LINE';
+      else if (deltaPct >= minMoveDeltaPct) movementDirection = 'AWAY_FROM_MAGNETIC_LINE';
+    }
+
+    const events = [];
+    const prox = this.proximityDetector.evaluate({
+      candle: curr,
+      prevCandle: prev,
+      price: refPrice,
+      emaValue: emaCurr,
+      emaPrevValue: emaPrev,
+      label: 'MAGNETIC LINE',
+      config
+    });
+    if (prox) events.push(prox);
+
+    const touch = this.touchDetector.evaluate({
+      candle: curr,
+      price: refPrice,
+      emaValue: emaCurr,
+      label: 'MAGNETIC LINE',
+      config
+    });
+    if (touch) events.push(touch);
+
+    const rej = this.rejectionDetector.evaluate({
+      candles,
+      index: n - 1,
+      emaValue: emaCurr,
+      emaName: 'MAGNETIC LINE',
+      config
+    });
+    if (rej) events.push(rej);
+
+    const crosses = this.crossoverDetector.evaluate({
+      candles,
+      emaSeries: ema200Series,
+      emaName: 'MAGNETIC LINE',
+      config
+    });
+    events.push(...crosses);
+
+    if (curr.state !== 'FORMING' || absPctDistance > touchTolPct) {
+      if (movementDirection === 'TOWARDS_MAGNETIC_LINE') {
+        events.push({
+          category: 'MAGNETIC_LINE',
+          eventType: 'MAGNETIC_LINE_MOVING_TOWARDS',
+          state: 'DETECTED',
+          sideBias: relativeSide,
+          details: `Price moved towards MAGNETIC LINE (${emaCurr.toFixed(4)}) by ${Math.abs(deltaPct).toFixed(3)}% over last ${lookbackBars} bars.`
+        });
+      } else if (movementDirection === 'AWAY_FROM_MAGNETIC_LINE') {
+        events.push({
+          category: 'MAGNETIC_LINE',
+          eventType: 'MAGNETIC_LINE_MOVING_AWAY',
+          state: 'DETECTED',
+          sideBias: relativeSide,
+          details: `Price moved away from MAGNETIC LINE (${emaCurr.toFixed(4)}) by +${deltaPct.toFixed(3)}% over last ${lookbackBars} bars.`
+        });
+      }
+    }
+
+    return {
+      available: true,
+      name: 'MAGNETIC LINE',
+      ema200: Number(emaCurr.toFixed(6)),
+      distance: {
+        signedAbs: Number(signedAbs.toFixed(6)),
+        absDistance: Number(absDistance.toFixed(6)),
+        pctDistance: Number(pctDistance.toFixed(4)),
+        absPctDistance: Number(absPctDistance.toFixed(4)),
+        tickDistance,
+        relativeSide,
+        movementDirection,
+        lookbackBars,
+        deltaAbs: Number(deltaAbs.toFixed(6)),
+        deltaPct: Number(deltaPct.toFixed(4)),
+        observationNote: 'MAGNETIC LINE is a strategy observation reference only, not a prediction of reversal.'
+      },
+      events
+    };
+  }
+}
+
+export class FollowThroughAnalyzer {
+  /**
+   * Inspects pending rejection / crossover events on subsequent closed candles to emit
+   * linked FOLLOW_THROUGH_CONFIRMED, FOLLOW_THROUGH_FAILED, or REJECTION_INVALIDATED updates.
+   */
+  evaluatePending({ parentEvent, closedCandle, emaValue, barsElapsed = 1, maxWindowBars = 3 }) {
+    if (!parentEvent || !closedCandle || closedCandle.state === 'FORMING') return null;
+    if (!Number.isFinite(emaValue) || emaValue <= 0) return null;
+
+    const isBull = parentEvent.rejectionDirection === 'BULLISH' || parentEvent.eventType.includes('BULLISH') || parentEvent.eventType.includes('ABOVE');
+    const isBear = parentEvent.rejectionDirection === 'BEARISH' || parentEvent.eventType.includes('BEARISH') || parentEvent.eventType.includes('BELOW');
+    const invalidLevel = Number(parentEvent.invalidationLevel);
+    const contLevel = Number(parentEvent.continuationLevel);
+
+    if (isBull) {
+      if ((Number.isFinite(invalidLevel) && closedCandle.close < invalidLevel) || closedCandle.close < emaValue) {
+        return {
+          parentEventId: parentEvent.id,
+          category: parentEvent.category,
+          eventType: 'FAILED_REJECTION',
+          state: 'INVALIDATED',
+          details: `Original ${parentEvent.eventType} invalidated after ${barsElapsed} bars: closed at ${closedCandle.close} below EMA/tail.`
+        };
+      }
+      if (Number.isFinite(contLevel) && closedCandle.close > contLevel && closedCandle.close > emaValue) {
+        return {
+          parentEventId: parentEvent.id,
+          category: parentEvent.category,
+          eventType: 'FOLLOW_THROUGH_CONFIRMED',
+          state: 'CONFIRMED',
+          details: `Follow-through continuation confirmed above ${contLevel} (${closedCandle.close}) after ${barsElapsed} bars.`
+        };
+      }
+    }
+
+    if (isBear) {
+      if ((Number.isFinite(invalidLevel) && closedCandle.close > invalidLevel) || closedCandle.close > emaValue) {
+        return {
+          parentEventId: parentEvent.id,
+          category: parentEvent.category,
+          eventType: 'FAILED_REJECTION',
+          state: 'INVALIDATED',
+          details: `Original ${parentEvent.eventType} invalidated after ${barsElapsed} bars: closed at ${closedCandle.close} above EMA/tail.`
+        };
+      }
+      if (Number.isFinite(contLevel) && closedCandle.close < contLevel && closedCandle.close < emaValue) {
+        return {
+          parentEventId: parentEvent.id,
+          category: parentEvent.category,
+          eventType: 'FOLLOW_THROUGH_CONFIRMED',
+          state: 'CONFIRMED',
+          details: `Follow-through continuation confirmed below ${contLevel} (${closedCandle.close}) after ${barsElapsed} bars.`
+        };
+      }
+    }
+
+    if (barsElapsed >= maxWindowBars) {
+      return {
+        parentEventId: parentEvent.id,
+        category: parentEvent.category,
+        eventType: 'FOLLOW_THROUGH_FAILED',
+        state: 'FAILED',
+        details: `No follow-through continuation within ${maxWindowBars} closed bars of ${parentEvent.eventType}.`
+      };
+    }
+
+    return null;
+  }
+}
+```
+
+## File: `packages/engine/src/emaObserver/EMAIndicatorService.js`
+```javascript
+/**
+ * EMA Indicator Service (10 EMA & 200 EMA MAGNETIC LINE)
+ * Enforces strict chronological ordering, duplicate timestamp removal, gap tracking,
+ * and warmup gates so incomplete EMA series are never displayed as valid.
+ */
+
+import { calculateEMA } from '../indicators/EMA.js';
+import { TIMEFRAME_MS } from '@trading-platform/shared';
+
+export const EMA_OBSERVER_DEFAULTS = Object.freeze({
+  ema10Period: 10,
+  ema10Name: '10 EMA',
+  ema10Color: '#ef4444',
+  ema200Period: 200,
+  ema200Name: 'MAGNETIC LINE',
+  ema200Color: '#ffffff'
+});
+
+export function prepareChronologicalCandles(rawCandles = [], timeframe = '5m') {
+  if (!Array.isArray(rawCandles) || rawCandles.length === 0) {
+    return { candles: [], duplicateCount: 0, invalidCount: 0, outOfOrderCount: 0, gapCount: 0 };
+  }
+
+  const byTs = new Map();
+  let duplicateCount = 0;
+  let invalidCount = 0;
+  let outOfOrderCount = 0;
+  let prevRawTs = -Infinity;
+
+  for (const c of rawCandles) {
+    if (!c || !Number.isFinite(c.timestamp)) {
+      invalidCount++;
+      continue;
+    }
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    if (!Number.isFinite(open) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || high < low) {
+      invalidCount++;
+      continue;
+    }
+    if (c.timestamp < prevRawTs) outOfOrderCount++;
+    prevRawTs = c.timestamp;
+
+    if (byTs.has(c.timestamp)) {
+      duplicateCount++;
+    }
+    byTs.set(c.timestamp, {
+      ...c,
+      open,
+      high,
+      low,
+      close,
+      volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 0,
+      timestamp: Number(c.timestamp),
+      state: c.state === 'FORMING' ? 'FORMING' : 'CLOSED'
+    });
+  }
+
+  const candles = Array.from(byTs.values()).sort((a, b) => a.timestamp - b.timestamp);
+  const stepMs = TIMEFRAME_MS[timeframe] || 300000;
+  let gapCount = 0;
+  for (let i = 1; i < candles.length; i++) {
+    if (candles[i].timestamp - candles[i - 1].timestamp > stepMs * 1.5) {
+      gapCount++;
+    }
+  }
+
+  return { candles, duplicateCount, invalidCount, outOfOrderCount, gapCount };
+}
+
+export class EMAIndicatorService {
+  /**
+   * Computes standard SMA-seeded 10 EMA (Red) and 200 EMA MAGNETIC LINE (White).
+   * Returns explicit warmup flags when historical bars are fewer than required period.
+   */
+  calculate(rawCandles = [], options = {}) {
+    const timeframe = options.timeframe || '5m';
+    const allowCustom = Boolean(options.allowPeriodCustomization);
+    const period10 = allowCustom && Number(options.ema10Period) >= 2
+      ? Math.round(Number(options.ema10Period))
+      : EMA_OBSERVER_DEFAULTS.ema10Period;
+    const period200 = allowCustom && Number(options.ema200Period) >= 10
+      ? Math.round(Number(options.ema200Period))
+      : EMA_OBSERVER_DEFAULTS.ema200Period;
+
+    const modifiedConfig = period10 !== EMA_OBSERVER_DEFAULTS.ema10Period || period200 !== EMA_OBSERVER_DEFAULTS.ema200Period;
+
+    const prepared = prepareChronologicalCandles(rawCandles, timeframe);
+    const { candles } = prepared;
+    const closes = candles.map((c) => c.close);
+
+    const ema10Series = calculateEMA(closes, period10);
+    const ema200Series = calculateEMA(closes, period200);
+
+    const n = candles.length;
+    const latest10 = n > 0 ? ema10Series[n - 1] : null;
+    const prev10 = n > 1 ? ema10Series[n - 2] : null;
+    const latest200 = n > 0 ? ema200Series[n - 1] : null;
+    const prev200 = n > 1 ? ema200Series[n - 2] : null;
+
+    return {
+      timeframe,
+      barsCount: n,
+      candles,
+      diagnostics: {
+        duplicateCount: prepared.duplicateCount,
+        invalidCount: prepared.invalidCount,
+        outOfOrderCount: prepared.outOfOrderCount,
+        gapCount: prepared.gapCount
+      },
+      modifiedConfig,
+      ema10: {
+        id: 'EMA_10',
+        name: EMA_OBSERVER_DEFAULTS.ema10Name,
+        period: period10,
+        color: EMA_OBSERVER_DEFAULTS.ema10Color,
+        available: latest10 !== null && Number.isFinite(latest10),
+        warmingUp: n < period10,
+        requiredBars: period10,
+        value: latest10 !== null ? Number(latest10.toFixed(6)) : null,
+        prevValue: prev10 !== null ? Number(prev10.toFixed(6)) : null,
+        series: ema10Series
+      },
+      ema200: {
+        id: 'EMA_200',
+        name: EMA_OBSERVER_DEFAULTS.ema200Name,
+        period: period200,
+        color: EMA_OBSERVER_DEFAULTS.ema200Color,
+        available: latest200 !== null && Number.isFinite(latest200),
+        warmingUp: n < period200,
+        requiredBars: period200,
+        value: latest200 !== null ? Number(latest200.toFixed(6)) : null,
+        prevValue: prev200 !== null ? Number(prev200.toFixed(6)) : null,
+        series: ema200Series
+      }
+    };
+  }
+}
+```
+
+## File: `packages/engine/src/emaObserver/HistoricalValidationEngine.js`
+```javascript
+/**
+ * Historical Replay & Walk-Forward Validation Engine (Zero Look-Ahead Bias)
+ * Compares unfiltered 10 EMA + Magnetic Line detections vs filtered alerts across
+ * Sideways, Transitioning, and Directional regimes without fabricating profit/win-rate claims.
+ */
+
+import { EMAIndicatorService } from './EMAIndicatorService.js';
+import {
+  EMAProximityDetector,
+  EMATouchDetector,
+  EMARejectionDetector,
+  EMACrossoverDetector,
+  MagneticLineMonitor
+} from './EMADetectors.js';
+import { SidewaysMarketDetector, MarketRegimeManager } from './SidewaysDetectionEngine.js';
+
+export class HistoricalValidationEngine {
+  constructor() {
+    this.emaService = new EMAIndicatorService();
+    this.prox = new EMAProximityDetector();
+    this.touch = new EMATouchDetector();
+    this.rejection = new EMARejectionDetector();
+    this.crossover = new EMACrossoverDetector();
+    this.magnetic = new MagneticLineMonitor();
+    this.sidewaysDetector = new SidewaysMarketDetector();
+  }
+
+  /**
+   * Walks bar-by-bar strictly chronologically (`0..i`) so no future bar leaks into bar `i`.
+   */
+  run({ symbol = 'XAUUSD', timeframe = '5m', bars = [], config = {}, walkForwardSplitPct = 0.7 } = {}) {
+    const pre = this.emaService.calculate(bars, {
+      timeframe,
+      allowPeriodCustomization: config.allowPeriodCustomization,
+      ema10Period: config.ema10Period,
+      ema200Period: config.ema200Period
+    });
+
+    const candles = pre.candles;
+    if (candles.length < 35) {
+      return {
+        symbol,
+        timeframe,
+        barsEvaluated: candles.length,
+        insufficientData: true,
+        disclaimer: 'Deterministic rule-based alert & regime validation only. No win-rate or profit claims are generated.'
+      };
+    }
+
+    const regimeMgr = new MarketRegimeManager();
+    const cooldownBars10 = Math.max(1, Math.round(Number(config.cooldownCandles10Ema) || 3));
+    const cooldownBars200 = Math.max(1, Math.round(Number(config.cooldownCandlesMagnetic) || 2));
+
+    let sidewaysBars = 0;
+    let transitioningBars = 0;
+    let directionalBars = 0;
+    let insufficientBars = 0;
+    let sidewaysSpells = 0;
+    let inSidewaysSpell = false;
+    let sidewaysDurationTotal = 0;
+    let currentSpellLen = 0;
+    let transitionsCount = 0;
+
+    let alertsBeforeFiltering = 0;
+    let alertsAfterFiltering = 0;
+    let duplicatesPrevented = 0;
+    let suppressedSidewaysCount = 0;
+    let importantEventsRetained = 0;
+    let suppressedStrongEvents = 0;
+    let magneticEventsRetained = 0;
+
+    let interactionLocked10 = false;
+    let lastAlertBar10 = -999;
+    let lastAlertBar200 = -999;
+    let lastInteractionTouch200 = -999;
+
+    const splitIdx = Math.floor(candles.length * Math.min(0.9, Math.max(0.5, Number(walkForwardSplitPct) || 0.7)));
+    const regimeTimeline = [];
+    const sampleEvents = [];
+
+    for (let i = 15; i < candles.length; i++) {
+      // Strict PIT slice [0..i]: NO future bars accessible
+      const sliceCandles = candles.slice(0, i + 1);
+      const sliceEma10 = pre.ema10.series.slice(0, i + 1);
+      const sliceEma200 = pre.ema200.series.slice(0, i + 1);
+      const bar = candles[i];
+      const prev = candles[i - 1];
+      const ema10 = sliceEma10[i];
+      const ema10Prev = sliceEma10[i - 1];
+
+      const rawClass = this.sidewaysDetector.classify(sliceCandles, sliceEma10, config);
+      const regimeState = regimeMgr.update({
+        symbol,
+        timeframe,
+        classification: rawClass,
+        candleTimestamp: bar.timestamp,
+        isClosedCandle: true,
+        config
+      });
+
+      const currRegime = regimeState.currentRegime;
+      if (regimeState.regimeChanged) transitionsCount++;
+
+      if (currRegime === 'SIDEWAYS') {
+        sidewaysBars++;
+        if (!inSidewaysSpell) {
+          inSidewaysSpell = true;
+          sidewaysSpells++;
+          currentSpellLen = 1;
+        } else {
+          currentSpellLen++;
+        }
+      } else {
+        if (inSidewaysSpell) {
+          sidewaysDurationTotal += currentSpellLen;
+          inSidewaysSpell = false;
+          currentSpellLen = 0;
+        }
+        if (currRegime === 'TRANSITIONING') transitioningBars++;
+        else if (currRegime === 'DIRECTIONAL') directionalBars++;
+        else insufficientBars++;
+      }
+
+      if (i % 5 === 0 || regimeState.regimeChanged) {
+        regimeTimeline.push({ timestamp: bar.timestamp, regime: currRegime, evidenceScore: regimeState.evidenceScore, isOutOfSample: i >= splitIdx });
+      }
+
+      // Rearm continuous 10 EMA interaction once price separates cleanly by >= proximityPct * 1.5
+      const distPct10 = Number.isFinite(ema10) && ema10 > 0 ? Math.abs((bar.close - ema10) / ema10) * 100 : 99;
+      if (interactionLocked10 && distPct10 >= ((Number(config.proximityPct) || 0.20) * 1.6)) {
+        interactionLocked10 = false;
+      }
+
+      // 1. Collect raw unfiltered detections for bar i
+      const rawEvents = [];
+      if (Number.isFinite(ema10)) {
+        const px = this.prox.evaluate({ candle: bar, prevCandle: prev, price: bar.close, emaValue: ema10, emaPrevValue: ema10Prev, label: '10 EMA', config });
+        if (px) rawEvents.push(px);
+        const tc = this.touch.evaluate({ candle: bar, price: bar.close, emaValue: ema10, label: '10 EMA', config });
+        if (tc) rawEvents.push(tc);
+        const rj = this.rejection.evaluate({ candles: sliceCandles, emaValue: ema10, emaName: '10 EMA', config });
+        if (rj) rawEvents.push(rj);
+        const cr = this.crossover.evaluate({ candles: sliceCandles, emaSeries: sliceEma10, emaName: '10 EMA', config });
+        rawEvents.push(...cr);
+      }
+
+      const mag = this.magnetic.evaluate({ symbol, candles: sliceCandles, ema200Series: sliceEma200, price: bar.close, config });
+      if (mag.available) {
+        rawEvents.push(...mag.events);
+      }
+
+      for (const evt of rawEvents) {
+        alertsBeforeFiltering++;
+        const isMagnetic = evt.category === 'MAGNETIC_LINE';
+
+        if (isMagnetic) {
+          if (i - lastAlertBar200 < cooldownBars200 || (evt.eventType === 'MAGNETIC_LINE_TOUCH' && i - lastInteractionTouch200 < 2)) {
+            duplicatesPrevented++;
+            continue;
+          }
+          lastAlertBar200 = i;
+          if (evt.eventType === 'MAGNETIC_LINE_TOUCH') lastInteractionTouch200 = i;
+          alertsAfterFiltering++;
+          magneticEventsRetained++;
+          importantEventsRetained++;
+          if (sampleEvents.length < 40) sampleEvents.push({ timestamp: bar.timestamp, regime: currRegime, ...evt, retained: true });
+          continue;
+        }
+
+        const isSignificant = evt.eventType.includes('REJECTION') && evt.classification !== 'WEAK_REJECTION'
+          || evt.eventType.includes('SUSTAINED')
+          || evt.eventType.includes('FAILED');
+
+        // Duplicate continuous interaction suppression
+        if (!isSignificant && interactionLocked10) {
+          duplicatesPrevented++;
+          continue;
+        }
+
+        // Sideways smart alert filter
+        if (currRegime === 'SIDEWAYS' && !isSignificant) {
+          suppressedSidewaysCount++;
+          continue;
+        }
+
+        // Candle-based cooldown for 10 EMA alerts
+        if (!isSignificant && (i - lastAlertBar10 < cooldownBars10)) {
+          duplicatesPrevented++;
+          continue;
+        }
+
+        alertsAfterFiltering++;
+        lastAlertBar10 = i;
+        if (evt.eventType === 'TOUCHING_10_EMA' || evt.eventType === 'APPROACHING_10_EMA') {
+          interactionLocked10 = true;
+        }
+        if (isSignificant) importantEventsRetained++;
+        if (sampleEvents.length < 40) sampleEvents.push({ timestamp: bar.timestamp, regime: currRegime, ...evt, retained: true });
+      }
+    }
+
+    if (inSidewaysSpell) sidewaysDurationTotal += currentSpellLen;
+
+    const evaluatedBars = Math.max(1, candles.length - 15);
+    const pct = (c) => Number(((c / evaluatedBars) * 100).toFixed(1));
+
+    return {
+      symbol,
+      timeframe,
+      barsTotal: candles.length,
+      barsEvaluated: evaluatedBars,
+      inSampleBars: Math.max(0, splitIdx - 15),
+      outOfSampleBars: candles.length - splitIdx,
+      regimes: {
+        sidewaysBars,
+        sidewaysPct: pct(sidewaysBars),
+        transitioningBars,
+        transitioningPct: pct(transitioningBars),
+        directionalBars,
+        directionalPct: pct(directionalBars),
+        insufficientDataBars: insufficientBars,
+        averageSidewaysDurationBars: sidewaysSpells > 0 ? Number((sidewaysDurationTotal / sidewaysSpells).toFixed(1)) : 0,
+        transitionsCount,
+        regimeStabilityPct: Number((100 - Math.min(100, (transitionsCount / evaluatedBars) * 100 * 4)).toFixed(1))
+      },
+      filtering: {
+        alertsBeforeFiltering,
+        alertsAfterFiltering,
+        noiseReductionPct: alertsBeforeFiltering > 0
+          ? Number((((alertsBeforeFiltering - alertsAfterFiltering) / alertsBeforeFiltering) * 100).toFixed(1))
+          : 0,
+        duplicatesPrevented,
+        suppressedSidewaysCount,
+        importantEventsRetained,
+        magneticEventsRetained,
+        suppressedStrongEvents,
+        averageAlertDelayBars: 0
+      },
+      regimeTimeline: regimeTimeline.slice(-120),
+      sampleEvents,
+      disclaimer: 'Deterministic walk-forward regime and noise-filtering validation (zero look-ahead bias). No win-rate or profit claims are generated.'
+    };
+  }
+}
+```
+
+## File: `packages/engine/src/emaObserver/index.js`
+```javascript
+export * from './CandleBehaviourAnalyzer.js';
+export * from './EMAIndicatorService.js';
+export * from './EMADetectors.js';
+export * from './SidewaysDetectionEngine.js';
+export * from './HistoricalValidationEngine.js';
+```
+
+## File: `packages/engine/src/emaObserver/SidewaysDetectionEngine.js`
+```javascript
+/**
+ * Sideways Market Detection Engine — SHUBHAM GADEKAR Strategy
+ * Combines ATR volatility contraction, normalized 10 EMA slope/flattening,
+ * repeated 10 EMA crossings, and candle consolidation compression.
+ * Never classifies a sideways regime from a single isolated indicator.
+ * Implements regime hysteresis (separate enter vs exit confirmation criteria).
+ */
+
+import { calculateATR } from '../indicators/ATR.js';
+
+export class ATRAnalysisService {
+  analyze(candles = [], options = {}) {
+    const period = Math.max(5, Math.round(Number(options.atrPeriod) || 14));
+    const baselineLookback = Math.max(5, Math.round(Number(options.atrBaselineLookback) || 20));
+    const contractionThreshold = Number(options.atrContractionThreshold) || 0.78;
+    const expansionThreshold = Number(options.atrExpansionThreshold) || 1.15;
+
+    if (!Array.isArray(candles) || candles.length < period + baselineLookback) {
+      return {
+        available: false,
+        atr: null,
+        normalizedAtrPct: null,
+        atrBaseline: null,
+        atrRatioToBaseline: null,
+        rangeToAtr: null,
+        volatilityContraction: false,
+        volatilityExpansion: false
+      };
+    }
+
+    const atrSeries = calculateATR(candles, period);
+    const n = candles.length;
+    const currAtr = atrSeries[n - 1];
+    const currClose = candles[n - 1].close;
+    const currRange = candles[n - 1].high - candles[n - 1].low;
+
+    if (!Number.isFinite(currAtr) || currAtr <= 0 || !Number.isFinite(currClose) || currClose <= 0) {
+      return { available: false, atr: null, normalizedAtrPct: null, volatilityContraction: false, volatilityExpansion: false };
+    }
+
+    const startBase = Math.max(0, n - 1 - baselineLookback);
+    let baseSum = 0;
+    let baseCount = 0;
+    for (let i = startBase; i < n - 1; i++) {
+      if (Number.isFinite(atrSeries[i]) && atrSeries[i] > 0) {
+        baseSum += atrSeries[i];
+        baseCount++;
+      }
+    }
+
+    const atrBaseline = baseCount > 0 ? baseSum / baseCount : currAtr;
+    const atrRatioToBaseline = atrBaseline > 0 ? currAtr / atrBaseline : 1;
+    const normalizedAtrPct = (currAtr / currClose) * 100;
+    const rangeToAtr = currRange / currAtr;
+
+    return {
+      available: true,
+      atr: Number(currAtr.toFixed(6)),
+      normalizedAtrPct: Number(normalizedAtrPct.toFixed(4)),
+      atrBaseline: Number(atrBaseline.toFixed(6)),
+      atrRatioToBaseline: Number(atrRatioToBaseline.toFixed(4)),
+      rangeToAtr: Number(rangeToAtr.toFixed(4)),
+      volatilityContraction: atrRatioToBaseline <= contractionThreshold,
+      volatilityExpansion: atrRatioToBaseline >= expansionThreshold || rangeToAtr >= 1.45
+    };
+  }
+}
+
+export class EMASlopeAnalyzer {
+  analyze(candles = [], emaSeries = [], atr = null, options = {}) {
+    const flattenWindow = Math.max(3, Math.round(Number(options.emaFlattenWindow) || 6));
+    const slopeThresholdAtr = Number(options.emaSlopeAtrThreshold) || 0.12;
+    const slopeThresholdPct = Number(options.emaSlopePctThreshold) || 0.035;
+
+    const n = candles.length;
+    if (!Array.isArray(emaSeries) || n < flattenWindow + 1 || !Number.isFinite(emaSeries[n - 1]) || !Number.isFinite(emaSeries[n - 1 - flattenWindow])) {
+      return {
+        available: false,
+        currentEma: null,
+        prevEma: null,
+        rawSlope: null,
+        atrNormalizedSlope: null,
+        pctSlopePerBar: null,
+        slopeChange: null,
+        isFlat: false
+      };
+    }
+
+    const curr = emaSeries[n - 1];
+    const prev = emaSeries[n - 2];
+    const past = emaSeries[n - 1 - flattenWindow];
+    const rawSlope = (curr - past) / flattenWindow;
+    const oneBarSlopeCurr = Number.isFinite(prev) ? curr - prev : rawSlope;
+    const pastPrev = emaSeries[n - 2 - flattenWindow];
+    const oneBarSlopePast = Number.isFinite(pastPrev) ? past - pastPrev : rawSlope;
+    const slopeChange = oneBarSlopeCurr - oneBarSlopePast;
+
+    const pctSlopePerBar = curr > 0 ? (Math.abs(rawSlope) / curr) * 100 : 0;
+    const atrNormalizedSlope = Number.isFinite(atr) && atr > 0 ? Math.abs(rawSlope) / atr : null;
+
+    const isFlat = atrNormalizedSlope !== null
+      ? atrNormalizedSlope <= slopeThresholdAtr
+      : pctSlopePerBar <= slopeThresholdPct;
+
+    return {
+      available: true,
+      currentEma: Number(curr.toFixed(6)),
+      prevEma: Number.isFinite(prev) ? Number(prev.toFixed(6)) : null,
+      rawSlope: Number(rawSlope.toFixed(6)),
+      atrNormalizedSlope: atrNormalizedSlope !== null ? Number(atrNormalizedSlope.toFixed(4)) : null,
+      pctSlopePerBar: Number(pctSlopePerBar.toFixed(5)),
+      slopeChange: Number(slopeChange.toFixed(6)),
+      isFlat
+    };
+  }
+}
+
+export class RepeatedCrossingDetector {
+  analyze(candles = [], emaSeries = [], options = {}) {
+    const lookback = Math.max(6, Math.round(Number(options.crossingLookbackBars) || 14));
+    const minCrossings = Math.max(2, Math.round(Number(options.repeatedCrossingThreshold) || 3));
+    const n = candles.length;
+    const start = Math.max(1, n - lookback);
+
+    let validPairs = 0;
+    let totalCrossings = 0;
+    let alternatingCrossings = 0;
+    let lastCrossDir = null;
+    let barsAbove = 0;
+    let barsBelow = 0;
+    let distPctSum = 0;
+    let touchCount = 0;
+
+    for (let i = start; i < n; i++) {
+      const c = candles[i];
+      const p = candles[i - 1];
+      const eCurr = emaSeries[i];
+      const ePrev = emaSeries[i - 1];
+      if (!Number.isFinite(eCurr) || !Number.isFinite(ePrev) || eCurr <= 0) continue;
+
+      validPairs++;
+      if (c.close >= eCurr) barsAbove++;
+      else barsBelow++;
+
+      distPctSum += Math.abs((c.close - eCurr) / eCurr) * 100;
+      if (c.low <= eCurr && c.high >= eCurr) touchCount++;
+
+      const crossedUp = p.close <= ePrev && c.close > eCurr;
+      const crossedDown = p.close >= ePrev && c.close < eCurr;
+      if (crossedUp || crossedDown) {
+        totalCrossings++;
+        const dir = crossedUp ? 'UP' : 'DOWN';
+        if (lastCrossDir && lastCrossDir !== dir) {
+          alternatingCrossings++;
+        }
+        lastCrossDir = dir;
+      }
+    }
+
+    if (validPairs < 5) {
+      return { available: false, totalCrossings: 0, alternatingCrossings: 0, frequentCrossings: false };
+    }
+
+    const avgDistancePct = distPctSum / validPairs;
+    const frequentCrossings = totalCrossings >= minCrossings && touchCount >= 2;
+
+    return {
+      available: true,
+      lookbackBars: validPairs,
+      totalCrossings,
+      alternatingCrossings,
+      barsAbove,
+      barsBelow,
+      touchCount,
+      avgDistancePct: Number(avgDistancePct.toFixed(4)),
+      frequentCrossings
+    };
+  }
+}
+
+export class ConsolidationDetector {
+  analyze(candles = [], atr = null, options = {}) {
+    const lookback = Math.max(6, Math.round(Number(options.consolidationLookback) || 12));
+    const rangeCompressionMaxAtr = Number(options.rangeCompressionThreshold) || 2.8;
+    const overlapMinRatio = Number(options.minOverlapRatio) || 0.50;
+
+    const n = candles.length;
+    if (n < lookback) {
+      return { available: false, isConsolidating: false };
+    }
+
+    const window = candles.slice(n - lookback);
+    let winHigh = -Infinity;
+    let winLow = Infinity;
+    let smallBodyCount = 0;
+    let overlapCount = 0;
+    let dirFlips = 0;
+    let prevDir = null;
+
+    for (let i = 0; i < window.length; i++) {
+      const c = window[i];
+      if (c.high > winHigh) winHigh = c.high;
+      if (c.low < winLow) winLow = c.low;
+
+      const range = c.high - c.low;
+      const body = Math.abs(c.close - c.open);
+      if (range === 0 || body / range <= 0.48) smallBodyCount++;
+
+      const dir = c.close >= c.open ? 'BULL' : 'BEAR';
+      if (prevDir && prevDir !== dir) dirFlips++;
+      prevDir = dir;
+
+      if (i > 0) {
+        const p = window[i - 1];
+        const overlapSpan = Math.min(c.high, p.high) - Math.max(c.low, p.low);
+        const minBarRange = Math.max(Math.min(c.high - c.low, p.high - p.low), 1e-9);
+        if (overlapSpan > 0 && overlapSpan / minBarRange >= 0.35) {
+          overlapCount++;
+        }
+      }
+    }
+
+    const totalBoxRange = Math.max(0, winHigh - winLow);
+    const firstClose = window[0].close;
+    const lastClose = window[window.length - 1].close;
+    const netDirectionalMove = Math.abs(lastClose - firstClose);
+    const directionalEfficiency = totalBoxRange > 0 ? netDirectionalMove / totalBoxRange : 0;
+    const rangeInAtr = Number.isFinite(atr) && atr > 0 ? totalBoxRange / atr : null;
+    const overlapRatio = overlapCount / Math.max(1, window.length - 1);
+    const smallBodyRatio = smallBodyCount / window.length;
+
+    const rangeCompressed = rangeInAtr !== null
+      ? rangeInAtr <= rangeCompressionMaxAtr
+      : (lastClose > 0 && (totalBoxRange / lastClose) * 100 <= 0.85);
+
+    const isConsolidating = rangeCompressed
+      && (overlapRatio >= overlapMinRatio || directionalEfficiency <= 0.32)
+      && (dirFlips >= Math.floor(lookback * 0.25) || smallBodyRatio >= 0.45);
+
+    return {
+      available: true,
+      lookbackBars: lookback,
+      boxHigh: Number(winHigh.toFixed(6)),
+      boxLow: Number(winLow.toFixed(6)),
+      boxRange: Number(totalBoxRange.toFixed(6)),
+      rangeInAtr: rangeInAtr !== null ? Number(rangeInAtr.toFixed(3)) : null,
+      overlapRatio: Number(overlapRatio.toFixed(3)),
+      smallBodyRatio: Number(smallBodyRatio.toFixed(3)),
+      directionalEfficiency: Number(directionalEfficiency.toFixed(3)),
+      dirFlips,
+      rangeCompressed,
+      isConsolidating
+    };
+  }
+}
+
+export class SidewaysMarketDetector {
+  constructor() {
+    this.atrService = new ATRAnalysisService();
+    this.slopeAnalyzer = new EMASlopeAnalyzer();
+    this.crossingDetector = new RepeatedCrossingDetector();
+    this.consolidationDetector = new ConsolidationDetector();
+  }
+
+  /**
+   * Composite regime classifier combining 4 orthogonal dimensions.
+   * Never marks SIDEWAYS from a single factor alone (requires >= 2 independent signals + >= 45 evidence score).
+   */
+  classify(candles = [], ema10Series = [], options = {}) {
+    const atrMetrics = this.atrService.analyze(candles, options);
+    const slopeMetrics = this.slopeAnalyzer.analyze(candles, ema10Series, atrMetrics.atr, options);
+    const crossingMetrics = this.crossingDetector.analyze(candles, ema10Series, options);
+    const consolidationMetrics = this.consolidationDetector.analyze(candles, atrMetrics.atr, options);
+
+    if (!slopeMetrics.available || !crossingMetrics.available || !consolidationMetrics.available || !atrMetrics.available) {
+      return {
+        regime: 'INSUFFICIENT_DATA',
+        evidenceScore: 0,
+        evidenceNote: 'Rule-based data sufficiency check only; does not represent trade probability.',
+        contributingConditions: ['Awaiting full ATR(14) baseline and 10 EMA lookback history'],
+        atrMetrics,
+        slopeMetrics,
+        crossingMetrics,
+        consolidationMetrics,
+        detectedAt: Date.now()
+      };
+    }
+
+    // Score each sideways component (0..25 pts each -> 0..100 total rule-based evidence)
+    let evidenceScore = 0;
+    const contributingConditions = [];
+    let sidewaysFactors = 0;
+
+    if (slopeMetrics.isFlat) {
+      evidenceScore += 30;
+      sidewaysFactors++;
+      contributingConditions.push(`10 EMA slope flat (${slopeMetrics.atrNormalizedSlope ?? slopeMetrics.pctSlopePerBar} ATR-norm)`);
+    }
+    if (crossingMetrics.frequentCrossings) {
+      evidenceScore += 25;
+      sidewaysFactors++;
+      contributingConditions.push(`Repeated 10 EMA crossings (${crossingMetrics.totalCrossings} crosses / ${crossingMetrics.alternatingCrossings} alternating)`);
+    }
+    if (consolidationMetrics.isConsolidating) {
+      evidenceScore += 25;
+      sidewaysFactors++;
+      contributingConditions.push(`Tight range consolidation (${consolidationMetrics.rangeInAtr ?? '--'}x ATR, ${(consolidationMetrics.overlapRatio * 100).toFixed(0)}% bar overlap)`);
+    }
+    if (atrMetrics.volatilityContraction) {
+      evidenceScore += 20;
+      sidewaysFactors++;
+      contributingConditions.push(`Volatility contraction (ATR ${(atrMetrics.atrRatioToBaseline * 100).toFixed(0)}% of baseline)`);
+    }
+
+    // Penalize sideways evidence strongly when expansion + directional efficiency break out cleanly
+    const clearExpansion = atrMetrics.volatilityExpansion && !slopeMetrics.isFlat && consolidationMetrics.directionalEfficiency >= 0.48;
+    if (clearExpansion) {
+      evidenceScore = Math.max(0, evidenceScore - 35);
+      contributingConditions.push(`Directional expansion detected (ATR ratio ${atrMetrics.atrRatioToBaseline}, efficiency ${consolidationMetrics.directionalEfficiency})`);
+    }
+
+    let rawRegime = 'DIRECTIONAL';
+    if (sidewaysFactors >= 2 && evidenceScore >= 50) {
+      rawRegime = 'SIDEWAYS';
+    } else if (evidenceScore >= 25 || (sidewaysFactors === 1 && !clearExpansion)) {
+      rawRegime = 'TRANSITIONING';
+    }
+
+    return {
+      regime: rawRegime,
+      rawRegime,
+      sidewaysFactors,
+      evidenceScore: Math.min(100, evidenceScore),
+      evidenceNote: 'Rule-based composite market-structure evidence score (0-100); not a probability of trading profit.',
+      contributingConditions,
+      atrMetrics,
+      slopeMetrics,
+      crossingMetrics,
+      consolidationMetrics,
+      detectedAt: Date.now()
+    };
+  }
+}
+
+export class MarketRegimeManager {
+  constructor() {
+    this.stateByKey = new Map(); // `${symbol}:${timeframe}` -> { currentRegime, pendingRegime, pendingCount, history }
+  }
+
+  /**
+   * Applies asymmetric hysteresis: entering SIDEWAYS vs exiting SIDEWAYS use separate
+   * confirmation counts and prevents whipsawing on a single large candle.
+   */
+  update({ symbol, timeframe, classification, candleTimestamp, isClosedCandle = true, config = {} }) {
+    const key = `${symbol}:${timeframe}`;
+    const enterConfirmBars = Math.max(1, Math.round(Number(config.regimeConfirmCandles) || 2));
+    const exitConfirmBars = Math.max(1, Math.round(Number(config.regimeExitConfirmCandles) || 2));
+
+    let entry = this.stateByKey.get(key);
+    if (!entry) {
+      entry = {
+        currentRegime: classification.regime,
+        previousRegime: null,
+        pendingRegime: null,
+        pendingCount: 0,
+        lastCandleTs: candleTimestamp || 0,
+        changedAt: Date.now(),
+        history: [{ regime: classification.regime, timestamp: Date.now(), evidenceScore: classification.evidenceScore, conditions: classification.contributingConditions }]
+      };
+      this.stateByKey.set(key, entry);
+      if (this.stateByKey.size > 400) {
+        this.stateByKey.delete(this.stateByKey.keys().next().value);
+      }
+      return { ...classification, currentRegime: entry.currentRegime, previousRegime: null, regimeChanged: false, history: entry.history };
+    }
+
+    if (classification.regime === 'INSUFFICIENT_DATA') {
+      return {
+        ...classification,
+        currentRegime: 'INSUFFICIENT_DATA',
+        previousRegime: entry.currentRegime,
+        regimeChanged: false,
+        history: entry.history
+      };
+    }
+
+    if (entry.currentRegime === 'INSUFFICIENT_DATA') {
+      entry.previousRegime = 'INSUFFICIENT_DATA';
+      entry.currentRegime = classification.regime;
+      entry.changedAt = Date.now();
+      entry.history.unshift({ regime: entry.currentRegime, from: 'INSUFFICIENT_DATA', timestamp: entry.changedAt, evidenceScore: classification.evidenceScore, conditions: classification.contributingConditions });
+      if (entry.history.length > 50) entry.history.pop();
+      return { ...classification, currentRegime: entry.currentRegime, previousRegime: entry.previousRegime, regimeChanged: true, history: entry.history };
+    }
+
+    let regimeChanged = false;
+    const raw = classification.regime;
+
+    // Only advance hysteresis counters on closed candle transitions (or new candle timestamps)
+    const isNewBar = candleTimestamp && candleTimestamp > entry.lastCandleTs;
+    if (isClosedCandle || isNewBar) {
+      entry.lastCandleTs = Math.max(entry.lastCandleTs, candleTimestamp || 0);
+
+      if (raw === entry.currentRegime) {
+        entry.pendingRegime = null;
+        entry.pendingCount = 0;
+      } else {
+        // Hysteresis path: when leaving SIDEWAYS cleanly toward DIRECTIONAL, step via TRANSITIONING first unless confirmed
+        let targetCandidate = raw;
+        if (entry.currentRegime === 'SIDEWAYS' && raw === 'DIRECTIONAL' && entry.pendingRegime !== 'DIRECTIONAL') {
+          targetCandidate = 'TRANSITIONING';
+        }
+
+        if (entry.pendingRegime === targetCandidate || (entry.currentRegime === 'SIDEWAYS' && raw === 'DIRECTIONAL' && entry.pendingRegime === 'TRANSITIONING')) {
+          entry.pendingCount++;
+        } else {
+          entry.pendingRegime = targetCandidate;
+          entry.pendingCount = 1;
+        }
+
+        const needed = targetCandidate === 'SIDEWAYS'
+          ? enterConfirmBars
+          : (entry.currentRegime === 'SIDEWAYS' ? exitConfirmBars : Math.max(1, Math.min(enterConfirmBars, exitConfirmBars)));
+
+        if (entry.pendingCount >= needed) {
+          entry.previousRegime = entry.currentRegime;
+          entry.currentRegime = raw === 'DIRECTIONAL' && targetCandidate === 'TRANSITIONING' && needed > 1
+            ? 'TRANSITIONING'
+            : targetCandidate;
+          entry.pendingRegime = null;
+          entry.pendingCount = 0;
+          entry.changedAt = Date.now();
+          regimeChanged = true;
+          entry.history.unshift({
+            regime: entry.currentRegime,
+            from: entry.previousRegime,
+            timestamp: entry.changedAt,
+            evidenceScore: classification.evidenceScore,
+            conditions: classification.contributingConditions
+          });
+          if (entry.history.length > 50) entry.history.pop();
+        }
+      }
+    }
+
+    return {
+      ...classification,
+      regime: entry.currentRegime,
+      currentRegime: entry.currentRegime,
+      previousRegime: entry.previousRegime,
+      pendingRegime: entry.pendingRegime,
+      pendingCount: entry.pendingCount,
+      regimeChanged,
+      history: entry.history
+    };
+  }
+
+  getRegimeState(symbol, timeframe) {
+    return this.stateByKey.get(`${symbol}:${timeframe}`) || null;
+  }
+}
+```
+
 ## File: `packages/engine/src/index.js`
 ```javascript
 export * from './pit/MarketClock.js';
@@ -30083,6 +35426,7 @@ export * from './backtest/MonteCarlo.js';
 export * from './backtest/ConceptEdgeLab.js';
 export * from './backtest/DriftDetector.js';
 export * from './backtest/TimeMachine.js';
+export * from './emaObserver/index.js';
 ```
 
 ## File: `packages/engine/src/indicators/ADX.js`
@@ -34846,6 +40190,385 @@ test('RiskEngine calculates exact position sizing and rejects trade when min lot
 
   assert.equal(rejected.rejected, true);
   assert.equal(rejected.reason, 'MIN_LOT_EXCEEDS_RISK_BUDGET');
+});
+```
+
+## File: `packages/engine/test/emaObserver.test.js`
+```javascript
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  EMAIndicatorService,
+  CandleBehaviourAnalyzer,
+  EMAProximityDetector,
+  EMATouchDetector,
+  EMARejectionDetector,
+  EMACrossoverDetector,
+  MagneticLineMonitor,
+  FollowThroughAnalyzer,
+  ATRAnalysisService,
+  EMASlopeAnalyzer,
+  RepeatedCrossingDetector,
+  ConsolidationDetector,
+  SidewaysMarketDetector,
+  MarketRegimeManager,
+  HistoricalValidationEngine
+} from '../src/index.js';
+
+function makeBar(ts, o, h, l, c, state = 'CLOSED') {
+  return { symbol: 'XAUUSD', timeframe: '5m', timestamp: ts, closeTime: ts + 300000, open: o, high: h, low: l, close: c, volume: 100, state };
+}
+
+function makeFlatSeries(count, price = 2000, startTs = 1700000000000, stepMs = 300000) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    out.push(makeBar(startTs + i * stepMs, price, price + 1, price - 1, price));
+  }
+  return out;
+}
+
+function independentEmaReference(values, period) {
+  if (values.length < period) return null;
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let ema = sum / period;
+  const k = 2 / (period + 1);
+  for (let i = period; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+test('EMAIndicatorService matches independent reference, blocks insufficient warmup, handles duplicates/out-of-order/gaps', () => {
+  const svc = new EMAIndicatorService();
+
+  // 1. Insufficient history for both 10 and 200 EMAs
+  const tiny = makeFlatSeries(8, 2500);
+  const resTiny = svc.calculate(tiny, { timeframe: '5m' });
+  assert.equal(resTiny.ema10.available, false);
+  assert.equal(resTiny.ema10.warmingUp, true);
+  assert.equal(resTiny.ema200.available, false);
+  assert.equal(resTiny.ema200.warmingUp, true);
+
+  // 2. 100 bars: 10 EMA valid, 200 EMA MAGNETIC LINE still warming up
+  const mid = makeFlatSeries(100, 2500);
+  const resMid = svc.calculate(mid, { timeframe: '5m' });
+  assert.equal(resMid.ema10.available, true);
+  assert.equal(resMid.ema200.available, false);
+
+  // 3. 210 bars with linear ramp -> compare against independent EMA reference + unsorted/duplicate/gap check
+  const bars = [];
+  const baseTs = 1700000000000;
+  for (let i = 0; i < 210; i++) {
+    const p = 2000 + i * 0.75;
+    bars.push(makeBar(baseTs + i * 300000, p - 0.3, p + 1.2, p - 1.2, p));
+  }
+  // Inject out-of-order duplicate & missing candle gap at index 5
+  const tampered = [bars[1], bars[0], bars[0], ...bars.slice(3)];
+  const resFull = svc.calculate(tampered, { timeframe: '5m' });
+  assert.equal(resFull.ema10.available, true);
+  assert.equal(resFull.ema200.available, true);
+  assert.equal(resFull.ema200.name, 'MAGNETIC LINE');
+  assert.equal(resFull.ema10.color, '#ef4444');
+  assert.equal(resFull.ema200.color, '#ffffff');
+  assert.equal(resFull.diagnostics.duplicateCount, 1);
+  assert.equal(resFull.diagnostics.outOfOrderCount, 1);
+  assert.equal(resFull.diagnostics.gapCount, 1);
+
+  const ref10 = independentEmaReference(resFull.candles.map(c => c.close), 10);
+  const ref200 = independentEmaReference(resFull.candles.map(c => c.close), 200);
+  assert.ok(Math.abs(resFull.ema10.value - ref10) < 1e-4);
+  assert.ok(Math.abs(resFull.ema200.value - ref200) < 1e-4);
+
+  // 4. Default period protection
+  const prot = svc.calculate(bars, { ema10Period: 21, ema200Period: 50, allowPeriodCustomization: false });
+  assert.equal(prot.ema10.period, 10);
+  assert.equal(prot.ema200.period, 200);
+  assert.equal(prot.modifiedConfig, false);
+});
+
+test('CandleBehaviourAnalyzer detects Engulfing, Hammer, Shooting Star, Strong & Indecision mathematically', () => {
+  const analyzer = new CandleBehaviourAnalyzer();
+  const prevBear = makeBar(1000, 105, 106, 100, 101);
+  const bullEngulf = makeBar(2000, 100, 108, 99.5, 107);
+  const hammer = makeBar(3000, 103, 104, 95, 103.8);
+  const shootingStar = makeBar(4000, 101, 110, 100, 100.3);
+  const indecision = makeBar(5000, 100, 105, 95, 100.2);
+
+  const bEng = analyzer.analyze([prevBear, bullEngulf], 1);
+  assert.ok(bEng.patterns.includes('BULLISH_ENGULFING'));
+  assert.equal(bEng.direction, 'BULLISH');
+
+  const bearEng = analyzer.analyze([bullEngulf, makeBar(2500, 107.5, 108, 99, 99.5)], 1);
+  assert.ok(bearEng.patterns.includes('BEARISH_ENGULFING'));
+
+  const hamRes = analyzer.analyze([prevBear, hammer], 1);
+  assert.ok(hamRes.patterns.includes('HAMMER'));
+  assert.equal(hamRes.rejectionBias, 'BULLISH_REJECTION');
+
+  const starRes = analyzer.analyze([bullEngulf, shootingStar], 1);
+  assert.ok(starRes.patterns.includes('SHOOTING_STAR'));
+  assert.equal(starRes.rejectionBias, 'BEARISH_REJECTION');
+
+  const indRes = analyzer.analyze([indecision], 0);
+  assert.ok(indRes.patterns.includes('INDECISION_CANDLE'));
+});
+
+test('EMAProximity, EMATouch, EMARejection (Bull/Bear/Weak/Forming), EMACrossover (Cross/Sustained/Failed) & FollowThrough', () => {
+  const prox = new EMAProximityDetector();
+  const touch = new EMATouchDetector();
+  const rej = new EMARejectionDetector();
+  const cross = new EMACrossoverDetector();
+  const ft = new FollowThroughAnalyzer();
+
+  // Approach without touching
+  const proxEvt = prox.evaluate({
+    candle: makeBar(2000, 1003, 1004, 1001.2, 1001.3),
+    prevCandle: makeBar(1000, 1005, 1006, 1004, 1004.5),
+    price: 1001.3,
+    emaValue: 1000,
+    emaPrevValue: 1000,
+    label: '10 EMA',
+    config: { proximityPct: 0.25, touchTolerancePct: 0.03 }
+  });
+  assert.equal(proxEvt.eventType, 'APPROACHING_10_EMA');
+  assert.equal(proxEvt.state, 'DETECTED');
+
+  // Exact EMA touch (forming vs closed)
+  const touchClosed = touch.evaluate({
+    candle: makeBar(2000, 1002, 1002.5, 999.8, 1001.5, 'CLOSED'),
+    price: 1001.5,
+    emaValue: 1000,
+    label: '10 EMA'
+  });
+  assert.equal(touchClosed.eventType, 'TOUCHING_10_EMA');
+  assert.equal(touchClosed.state, 'CONFIRMED');
+
+  const touchForming = touch.evaluate({
+    candle: makeBar(2000, 1002, 1002.5, 999.8, 1001.5, 'FORMING'),
+    price: 1001.5,
+    emaValue: 1000,
+    label: '10 EMA'
+  });
+  assert.equal(touchForming.state, 'FORMING');
+
+  // Bullish & Bearish & Weak rejection
+  const bullRejForming = rej.evaluate({
+    candles: [makeBar(1000, 1004, 1005, 1001, 1002), makeBar(2000, 1001, 1003, 995, 1002.8, 'FORMING')],
+    emaValue: 1000,
+    emaName: '10 EMA'
+  });
+  assert.equal(bullRejForming.eventType, 'BULLISH_REJECTION_10_EMA');
+  assert.equal(bullRejForming.classification, 'POTENTIAL_BULLISH_REJECTION');
+  assert.equal(bullRejForming.state, 'FORMING');
+
+  const bullRejClosed = rej.evaluate({
+    candles: [makeBar(1000, 1004, 1005, 1001, 1002), makeBar(2000, 1001, 1003, 995, 1002.8, 'CLOSED')],
+    emaValue: 1000,
+    emaName: '10 EMA'
+  });
+  assert.equal(bullRejClosed.classification, 'CONFIRMED_BULLISH_REJECTION');
+  assert.equal(bullRejClosed.state, 'CONFIRMED');
+
+  const bearRejClosed = rej.evaluate({
+    candles: [makeBar(1000, 996, 999, 995, 998), makeBar(2000, 999, 1005, 997, 997.2, 'CLOSED')],
+    emaValue: 1000,
+    emaName: '10 EMA'
+  });
+  assert.equal(bearRejClosed.eventType, 'BEARISH_REJECTION_10_EMA');
+  assert.equal(bearRejClosed.classification, 'CONFIRMED_BEARISH_REJECTION');
+
+  const weakRej = rej.evaluate({
+    candles: [makeBar(1000, 1002, 1003, 1000, 1001), makeBar(2000, 1002.5, 1004, 999.9, 1002.0, 'CLOSED')],
+    emaValue: 1000,
+    emaName: '10 EMA'
+  });
+  assert.equal(weakRej.classification, 'WEAK_REJECTION');
+
+  // Crossover, Sustained (requires 2 bars!), Failed breakout
+  const emaArr = [1000, 1000, 1000, 1000];
+  const crossUp = cross.evaluate({
+    candles: [makeBar(1000, 997, 999, 996, 998), makeBar(2000, 998, 1003, 997.5, 1002, 'CLOSED')],
+    emaSeries: [1000, 1000],
+    emaName: '10 EMA'
+  });
+  assert.ok(crossUp.some(e => e.eventType === 'CROSS_ABOVE_10_EMA' && e.state === 'CONFIRMED'));
+
+  const notYetSustained = cross.evaluate({
+    candles: [makeBar(1000, 997, 999, 996, 998), makeBar(2000, 998, 1003, 997, 1002, 'CLOSED')],
+    emaSeries: [1000, 1000],
+    emaName: '10 EMA',
+    config: { sustainedConfirmBars: 2 }
+  });
+  assert.equal(notYetSustained.some(e => e.eventType === 'SUSTAINED_ABOVE_10_EMA'), false);
+
+  const sustainedAbove = cross.evaluate({
+    candles: [
+      makeBar(1000, 997, 999, 996, 998),
+      makeBar(2000, 998, 1003, 997, 1002),
+      makeBar(3000, 1002, 1005, 1001, 1004, 'CLOSED')
+    ],
+    emaSeries: emaArr,
+    emaName: '10 EMA',
+    config: { sustainedConfirmBars: 2 }
+  });
+  assert.ok(sustainedAbove.some(e => e.eventType === 'SUSTAINED_ABOVE_10_EMA' && e.state === 'CONFIRMED'));
+
+  const failedBreakout = cross.evaluate({
+    candles: [
+      makeBar(1000, 997, 999, 996, 998),
+      makeBar(2000, 998, 1003, 997, 1002),
+      makeBar(3000, 1002, 1002.5, 996, 997, 'CLOSED')
+    ],
+    emaSeries: emaArr,
+    emaName: '10 EMA'
+  });
+  assert.ok(failedBreakout.some(e => e.eventType === 'FAILED_TO_SUSTAIN_ABOVE_10_EMA' && e.state === 'FAILED'));
+
+  // Follow-Through confirmation & invalidation
+  const ftConf = ft.evaluatePending({
+    parentEvent: { id: 'p1', category: '10EMA', eventType: 'BULLISH_REJECTION_10_EMA', rejectionDirection: 'BULLISH', invalidationLevel: 995, continuationLevel: 1003 },
+    closedCandle: makeBar(3000, 1002.8, 1006, 1002, 1005, 'CLOSED'),
+    emaValue: 1000,
+    barsElapsed: 1
+  });
+  assert.equal(ftConf.eventType, 'FOLLOW_THROUGH_CONFIRMED');
+  assert.equal(ftConf.state, 'CONFIRMED');
+
+  const ftInv = ft.evaluatePending({
+    parentEvent: { id: 'p1', category: '10EMA', eventType: 'BULLISH_REJECTION_10_EMA', rejectionDirection: 'BULLISH', invalidationLevel: 995, continuationLevel: 1003 },
+    closedCandle: makeBar(3000, 1001, 1002, 993, 994, 'CLOSED'),
+    emaValue: 1000,
+    barsElapsed: 1
+  });
+  assert.equal(ftInv.eventType, 'FAILED_REJECTION');
+  assert.equal(ftInv.state, 'INVALIDATED');
+});
+
+test('MagneticLineMonitor calculates distances, ticks, movement towards & away, and 200 EMA events', () => {
+  const monitor = new MagneticLineMonitor();
+  const baseTs = 1700000000000;
+  const candles = makeFlatSeries(205, 3800, baseTs);
+  const ema200Series = candles.map((_, i) => (i >= 199 ? 3800 : null));
+
+  // Move price steadily TOWARDS 3800 from 3840 -> 3825 -> 3810 -> 3803
+  candles[201].close = 3840;
+  candles[202].close = 3825;
+  candles[203].close = 3815;
+  candles[204] = makeBar(baseTs + 204 * 300000, 3812, 3813, 3802, 3803, 'CLOSED');
+
+  const resTowards = monitor.evaluate({
+    symbol: 'XAUUSD',
+    candles,
+    ema200Series,
+    price: 3803,
+    config: { proximityPct: 0.20, touchTolerancePct: 0.03, magneticLookbackBars: 3, magneticMoveDeltaPct: 0.05 }
+  });
+  assert.equal(resTowards.available, true);
+  assert.equal(resTowards.name, 'MAGNETIC LINE');
+  assert.equal(resTowards.distance.absDistance, 3);
+  assert.equal(resTowards.distance.tickDistance, 300); // XAUUSD tickSize = 0.01 -> 3.00 / 0.01 = 300 ticks
+  assert.equal(resTowards.distance.movementDirection, 'TOWARDS_MAGNETIC_LINE');
+  assert.ok(resTowards.events.some(e => e.eventType === 'MAGNETIC_LINE_MOVING_TOWARDS'));
+  assert.ok(resTowards.events.some(e => e.eventType === 'MAGNETIC_LINE_APPROACH'));
+
+  // Move price AWAY from 3800 (3802 -> 3830)
+  candles[201].close = 3802;
+  candles[202].close = 3810;
+  candles[203].close = 3820;
+  candles[204] = makeBar(baseTs + 204 * 300000, 3820, 3835, 3819, 3832, 'CLOSED');
+  const resAway = monitor.evaluate({
+    symbol: 'XAUUSD',
+    candles,
+    ema200Series,
+    price: 3832,
+    config: { magneticLookbackBars: 3, magneticMoveDeltaPct: 0.05 }
+  });
+  assert.equal(resAway.distance.movementDirection, 'AWAY_FROM_MAGNETIC_LINE');
+  assert.ok(resAway.events.some(e => e.eventType === 'MAGNETIC_LINE_MOVING_AWAY'));
+});
+
+test('SidewaysMarketDetector & MarketRegimeManager: flat EMA, crossings, consolidation, ATR contraction, false-sideways guard & hysteresis', () => {
+  const swDetector = new SidewaysMarketDetector();
+  const regimeMgr = new MarketRegimeManager();
+  const emaSvc = new EMAIndicatorService();
+  const baseTs = 1700000000000;
+
+  // 1. Insufficient data (< ATR period + baseline) -> must NOT force a regime
+  const shortBars = makeFlatSeries(15, 3800, baseTs);
+  const shortClass = swDetector.classify(shortBars, shortBars.map(() => 3800));
+  assert.equal(shortClass.regime, 'INSUFFICIENT_DATA');
+
+  // 2. Build 40 bars transitioning from volatile wide directional bars into tight oscillating sideways range (flat EMA, contracted ATR, repeated crossings, high bar overlap)
+  const sidewaysBars = [];
+  for (let i = 0; i < 25; i++) {
+    const p = 3760 + i * 1.8;
+    sidewaysBars.push(makeBar(baseTs + i * 300000, p - 4, p + 8, p - 8, p + 3));
+  }
+  for (let i = 25; i < 45; i++) {
+    const osc = (i % 2 === 0 ? 1 : -1) * 1.1;
+    const p = 3805 + osc;
+    sidewaysBars.push(makeBar(baseTs + i * 300000, 3805 - osc * 0.5, 3806.5, 3803.5, p));
+  }
+  const emaRes = emaSvc.calculate(sidewaysBars, { timeframe: '5m' });
+  const swClass = swDetector.classify(emaRes.candles, emaRes.ema10.series);
+  assert.equal(swClass.slopeMetrics.isFlat, true);
+  assert.equal(swClass.crossingMetrics.frequentCrossings, true);
+  assert.equal(swClass.consolidationMetrics.isConsolidating, true);
+  assert.equal(swClass.atrMetrics.volatilityContraction, true);
+  assert.equal(swClass.regime, 'SIDEWAYS');
+  assert.ok(swClass.evidenceScore >= 75);
+
+  // 3. False sideways prevention: single strong trend move with flat crossing disabled must NOT mark SIDEWAYS
+  const trendBars = [];
+  for (let i = 0; i < 45; i++) {
+    const p = 3700 + i * 4.5;
+    trendBars.push(makeBar(baseTs + i * 300000, p - 2, p + 5, p - 3, p + 3));
+  }
+  const emaTrend = emaSvc.calculate(trendBars, { timeframe: '5m' });
+  const trendClass = swDetector.classify(emaTrend.candles, emaTrend.ema10.series);
+  assert.notEqual(trendClass.regime, 'SIDEWAYS');
+
+  // 4. Regime Hysteresis: entering SIDEWAYS, then single expansion candle does NOT immediately flip to DIRECTIONAL
+  const st0 = regimeMgr.update({ symbol: 'XAUUSD', timeframe: '5m', classification: swClass, candleTimestamp: 1000, isClosedCandle: true, config: { regimeConfirmCandles: 2, regimeExitConfirmCandles: 2 } });
+  assert.equal(st0.currentRegime, 'SIDEWAYS');
+
+  const stOneSpike = regimeMgr.update({ symbol: 'XAUUSD', timeframe: '5m', classification: { ...trendClass, regime: 'DIRECTIONAL' }, candleTimestamp: 2000, isClosedCandle: true, config: { regimeConfirmCandles: 2, regimeExitConfirmCandles: 2 } });
+  assert.equal(stOneSpike.currentRegime, 'SIDEWAYS', 'Single candle must not break SIDEWAYS hysteresis');
+
+  const stExitConfirm = regimeMgr.update({ symbol: 'XAUUSD', timeframe: '5m', classification: { ...trendClass, regime: 'DIRECTIONAL' }, candleTimestamp: 3000, isClosedCandle: true, config: { regimeConfirmCandles: 2, regimeExitConfirmCandles: 2 } });
+  assert.equal(stExitConfirm.regimeChanged, true);
+  assert.notEqual(stExitConfirm.currentRegime, 'SIDEWAYS');
+});
+
+test('HistoricalValidationEngine runs deterministic zero-lookahead walk-forward backtest without profit claims', () => {
+  const validator = new HistoricalValidationEngine();
+  const baseTs = 1700000000000;
+  const bars = [];
+  // Mix 30 volatile trending + 25 compressed oscillating sideways + 25 breakout directional bars
+  for (let i = 0; i < 80; i++) {
+    let close;
+    let spread;
+    if (i < 30) {
+      close = 3740 + i * 2.1;
+      spread = 5.5;
+    } else if (i < 55) {
+      close = 3803 + ((i % 2 === 0) ? 1.2 : -1.2);
+      spread = 1.8;
+    } else {
+      close = 3803 + (i - 55) * 3.0;
+      spread = 6.0;
+    }
+    bars.push(makeBar(baseTs + i * 300000, close - spread * 0.2, close + spread, close - spread, close));
+  }
+
+  const report = validator.run({ symbol: 'XAUUSD', timeframe: '5m', bars, walkForwardSplitPct: 0.7 });
+  assert.equal(report.symbol, 'XAUUSD');
+  assert.equal(report.barsEvaluated, 65);
+  assert.ok(report.regimes.sidewaysBars > 0);
+  assert.ok(report.filtering.alertsBeforeFiltering >= report.filtering.alertsAfterFiltering);
+  assert.equal(report.profit, undefined);
+  assert.equal(report.winRate, undefined);
 });
 ```
 

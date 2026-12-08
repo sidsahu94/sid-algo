@@ -101,6 +101,16 @@ export const ROUTE_TABLE = {
     protected: true,
     helpTopicId: 'backtesting-replay'
   },
+  '/ema-observer': {
+    path: '/ema-observer',
+    view: 'EMA_OBSERVER',
+    title: 'Shubham Gadekar · 10/200 EMA',
+    section: 'Market Intelligence',
+    description: '10 EMA Rejection + 200 EMA Magnetic Line automated market observation & notifications',
+    parentPath: '/dashboard',
+    protected: true,
+    helpTopicId: 'data-health-feeds'
+  },
   '/scanner': {
     path: '/scanner',
     view: 'SCANNER',

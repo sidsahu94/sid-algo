@@ -30,6 +30,9 @@ class MemoryStore {
     this.strategies = [];
     this.alertRules = [];
     this.alertNotifications = [];
+    this.emaObserverConfig = null;
+    this.emaObserverEvents = [];
+    this.emaObserverNotifications = [];
     this.autoTraderConfig = null;
     this.autoTraderDecisions = [];
     this.autoTraderStats = null;
@@ -103,6 +106,9 @@ class MemoryStore {
     if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
     if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
     if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
+    if (raw.emaObserverConfig && typeof raw.emaObserverConfig === 'object') this.emaObserverConfig = raw.emaObserverConfig;
+    if (Array.isArray(raw.emaObserverEvents)) this.emaObserverEvents = raw.emaObserverEvents.slice(0, 1000);
+    if (Array.isArray(raw.emaObserverNotifications)) this.emaObserverNotifications = raw.emaObserverNotifications.slice(0, 400);
     if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
     if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
@@ -135,6 +141,9 @@ class MemoryStore {
       strategies: this.strategies,
       alertRules: this.alertRules,
       alertNotifications: this.alertNotifications.slice(0, 200),
+      emaObserverConfig: this.emaObserverConfig,
+      emaObserverEvents: Array.isArray(this.emaObserverEvents) ? this.emaObserverEvents.slice(0, 1000) : [],
+      emaObserverNotifications: Array.isArray(this.emaObserverNotifications) ? this.emaObserverNotifications.slice(0, 400) : [],
       autoTraderConfig: this.autoTraderConfig,
       autoTraderDecisions: (this.autoTraderDecisions || []).slice(0, 100),
       autoTraderStats: this.autoTraderStats,
