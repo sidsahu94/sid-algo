@@ -28,7 +28,9 @@ class ProviderRegistry {
     this.register(this.binance);
     this.register(this.coinbase);
     this.register(this.swissquote);
-    this.register(this.synthetic);
+    if (process.env.ZERO_MOCK_MODE !== 'true') {
+      this.register(this.synthetic);
+    }
     this.register(this.oanda);
   }
 

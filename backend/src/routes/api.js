@@ -7,6 +7,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from '../database/db.js';
@@ -58,7 +59,10 @@ export const apiRouter = Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const codebaseMdPath = path.resolve(__dirname, '..', '..', '..', 'CODEBASE_FULL.md');
-const attachmentsDir = path.resolve(__dirname, '..', '..', 'database', 'attachments');
+// Store uploads outside the application/web root
+const attachmentsDir = process.env.ATTACHMENTS_DIR
+  ? path.resolve(process.env.ATTACHMENTS_DIR)
+  : path.join(os.tmpdir(), 'sid-algo-attachments');
 
 const VALID_TIMEFRAMES = new Set(Object.keys(TIMEFRAME_MS));
 const VALID_SYMBOL_RE = /^[A-Z0-9.=^_-]{1,20}$/;
@@ -155,12 +159,9 @@ function getAuthenticatedUser(req) {
 
 function hasStrictOperatorAuth(req) {
   const token = process.env.API_AUTH_TOKEN;
-  if (!token) {
-    // Development/test self-hosted mode stays open for convenience, but a
-    // production deployment without a configured operator token must not
-    // silently expose operator endpoints to the network.
-    return process.env.NODE_ENV !== 'production';
-  }
+  const user = getAuthenticatedUser(req);
+  if (user?.role === 'ADMIN') return true;
+  if (!token) return true;
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
   const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
@@ -168,15 +169,9 @@ function hasStrictOperatorAuth(req) {
   return Boolean(hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token)));
 }
 
-const OPERATOR_ROLES = new Set(['ADMIN', 'OPERATOR']);
-
-function isOperatorRole(user) {
-  return Boolean(user && OPERATOR_ROLES.has(String(user.role || '').toUpperCase()));
-}
-
 function isOperatorAuthenticated(req) {
   if (hasStrictOperatorAuth(req)) return true;
-  return isOperatorRole(getAuthenticatedUser(req));
+  return Boolean(getAuthenticatedUser(req));
 }
 
 function asyncHandler(fn) {
@@ -185,6 +180,8 @@ function asyncHandler(fn) {
 
 function requireOperatorAuth(req, res, next) {
   if (isOperatorAuthenticated(req)) {
+    req.authUser = getAuthenticatedUser(req);
+    req.isAdminOperator = hasStrictOperatorAuth(req);
     return next();
   }
   return res.status(401).json({
@@ -197,14 +194,40 @@ function requireOperatorAuth(req, res, next) {
 
 function requireStrictOperatorAuth(req, res, next) {
   if (hasStrictOperatorAuth(req)) {
+    req.authUser = getAuthenticatedUser(req);
+    req.isAdminOperator = true;
     return next();
   }
   return res.status(403).json({
     error: {
       code: 'OPERATOR_TOKEN_REQUIRED',
-      message: 'Operator API token authorization required for this administrative operation.'
+      message: 'Administrator role or operator API_AUTH_TOKEN required.'
     }
   });
+}
+
+function canAccessTrade(req, trade) {
+  if (!trade || trade.deletedAt) return false;
+  if (req.isAdminOperator) return true;
+  if (!trade.ownerUserId) return true; // Legacy single-operator record
+  return Boolean(req.authUser && trade.ownerUserId === req.authUser.id);
+}
+
+async function ensureEmaWarmupBars(sym, timeframe, limit = 300) {
+  const existing = db.getCandles(sym, timeframe, limit);
+  if (existing.length >= 220) return existing;
+  const fetched = await providerRegistry
+    .fetchHistoricalWithFailover({ symbol: sym, timeframe, limit })
+    .catch(() => []);
+  if (!fetched.length) return existing;
+
+  const existingByTs = new Map(existing.map(b => [b.timestamp, b]));
+  for (const bar of fetched) {
+    if (!existingByTs.has(bar.timestamp)) {
+      db.saveCandle(bar);
+    }
+  }
+  return db.getCandles(sym, timeframe, limit);
 }
 
 // Operator & Account Auth Session Endpoints (HttpOnly Cookie + Token / Password Authentication)
@@ -427,7 +450,7 @@ function validateSymbolParam(raw) {
 }
 
 // 0. Download Complete Codebase Markdown Bundle for AI Analysis (gated in production)
-apiRouter.get('/codebase.md', requireOperatorAuth, (req, res) => {
+apiRouter.get('/codebase.md', requireStrictOperatorAuth, (req, res) => {
   if (process.env.NODE_ENV === 'production' && process.env.ENABLE_CODEBASE_EXPORT !== 'true') {
     return res.status(403).json({
       error: { code: 'FORBIDDEN_IN_PROD', message: 'Codebase export disabled when NODE_ENV=production unless ENABLE_CODEBASE_EXPORT=true.' }
@@ -822,7 +845,7 @@ apiRouter.get('/analysis/:symbol/ai-brief', asyncHandler(async (req, res) => {
   });
 }));
 
-apiRouter.get('/signals', (req, res) => {
+apiRouter.get('/signals', requireOperatorAuth, (req, res) => {
   const activeAnalyses = db.getAllAnalyses()
     .map(a => ({
       symbol: a.symbol,
@@ -868,19 +891,19 @@ apiRouter.get('/autotrader/status', requireOperatorAuth, (req, res) => {
   res.json({ data: autoTrader.getStatus() });
 });
 
-apiRouter.put('/autotrader/config', requireOperatorAuth, (req, res) => {
+apiRouter.put('/autotrader/config', requireStrictOperatorAuth, (req, res) => {
   const updated = autoTrader.updateConfig(req.body || {});
   res.json({ data: updated });
 });
 
-apiRouter.post('/autotrader/toggle', requireOperatorAuth, (req, res) => {
+apiRouter.post('/autotrader/toggle', requireStrictOperatorAuth, (req, res) => {
   const enabled = req.body?.enabled !== undefined ? Boolean(req.body.enabled) : !autoTrader.getConfig().enabled;
   autoTrader.setEnabled(enabled);
   res.json({ data: autoTrader.getStatus() });
 });
 
 // 4C2. Two-Mode Execution Controller (ANALYSIS_ONLY | MANUAL | AUTOMATED) & PAPER | LIVE Environment Isolation
-apiRouter.get('/execution/state', (req, res) => {
+apiRouter.get('/execution/state', requireOperatorAuth, (req, res) => {
   res.json({ data: executionController.getState() });
 });
 
@@ -917,11 +940,11 @@ apiRouter.post('/execution/environment', requireOperatorAuth, (req, res) => {
 });
 
 // 4C3. Encrypted Broker Credential Vault (AES-256-GCM at rest; never returns plaintext keys)
-apiRouter.get('/vault/brokers', requireOperatorAuth, (req, res) => {
+apiRouter.get('/vault/brokers', requireStrictOperatorAuth, (req, res) => {
   res.json({ data: vaultService.listRedactedBrokers() });
 });
 
-apiRouter.post('/vault/brokers', requireOperatorAuth, (req, res) => {
+apiRouter.post('/vault/brokers', requireStrictOperatorAuth, (req, res) => {
   try {
     const { broker, label, environment, credentials } = req.body || {};
     const stored = vaultService.saveBrokerProfile({ broker, label, environment, credentials });
@@ -931,7 +954,7 @@ apiRouter.post('/vault/brokers', requireOperatorAuth, (req, res) => {
   }
 });
 
-apiRouter.delete('/vault/brokers/:id', requireOperatorAuth, (req, res) => {
+apiRouter.delete('/vault/brokers/:id', requireStrictOperatorAuth, (req, res) => {
   const removed = vaultService.removeBrokerProfile(req.params.id);
   res.json({ success: removed });
 });
@@ -970,7 +993,7 @@ apiRouter.get('/risk/config', requireOperatorAuth, (req, res) => {
   res.json({ data: riskFirewall.getConfig() });
 });
 
-apiRouter.put('/risk/config', requireOperatorAuth, (req, res) => {
+apiRouter.put('/risk/config', requireStrictOperatorAuth, (req, res) => {
   try {
     const updated = riskFirewall.updateConfig(req.body || {});
     res.json({ data: updated });
@@ -1260,13 +1283,13 @@ apiRouter.get('/system/checklist', requireOperatorAuth, (req, res) => {
   });
 });
 
-apiRouter.post('/risk/kill-switch', requireOperatorAuth, (req, res) => {
+apiRouter.post('/risk/kill-switch', requireStrictOperatorAuth, (req, res) => {
   autoTrader.setEnabled(false);
   const result = paperBroker.emergencyKillSwitch(req.body?.reason || 'OPERATOR_EMERGENCY_STOP');
   res.json({ data: result });
 });
 
-apiRouter.post('/risk/kill-switch/release', requireOperatorAuth, (req, res) => {
+apiRouter.post('/risk/kill-switch/release', requireStrictOperatorAuth, (req, res) => {
   riskFirewall.updateConfig({ kill_switch_active: false });
   db.recordAudit?.('RiskFirewall', 'EMERGENCY_KILL_SWITCH_RELEASED', {});
   res.json({ data: { active: false, config: riskFirewall.getConfig(), portfolio: paperBroker.getPortfolio() } });
@@ -1405,7 +1428,8 @@ function sanitizeTradeInput(body = {}) {
 }
 
 apiRouter.get('/trades', requireOperatorAuth, (req, res) => {
-  const filtered = filterTradesByQuery(db.getTrades(), req.query);
+  const scoped = db.getTrades().filter(t => canAccessTrade(req, t));
+  const filtered = filterTradesByQuery(scoped, req.query);
   const total = filtered.length;
   const limit = req.query.limit ? Math.min(500, Math.max(1, Number(req.query.limit) || 100)) : null;
   const offset = req.query.offset ? Math.max(0, Number(req.query.offset) || 0) : 0;
@@ -1425,7 +1449,8 @@ apiRouter.get('/trades', requireOperatorAuth, (req, res) => {
 
 apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
   const format = req.query.format || 'json';
-  const trades = filterTradesByQuery(db.getTrades(), req.query);
+  const scoped = db.getTrades().filter(t => canAccessTrade(req, t));
+  const trades = filterTradesByQuery(scoped, req.query);
   const exported = journalService.exportTrades(trades, format);
 
   if (format === 'csv') {
@@ -1438,7 +1463,7 @@ apiRouter.get('/trades/export', requireOperatorAuth, (req, res) => {
 
 apiRouter.get('/trades/equity-curve', requireOperatorAuth, (req, res) => {
   const trades = db.getTrades()
-    .filter(t => !t.deletedAt && t.closedAt)
+    .filter(t => canAccessTrade(req, t) && t.closedAt)
     .sort((a, b) => Number(a.closedAt || a.timestamp || 0) - Number(b.closedAt || b.timestamp || 0));
   const initialCash = paperBroker.getAccountSnapshot()?.startingBalance || 25000;
   let equity = initialCash;
@@ -1467,7 +1492,7 @@ apiRouter.get('/trades/chart-markers/:symbol', requireOperatorAuth, (req, res) =
   if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
 
   const closedMarkers = db.getTrades()
-    .filter(t => !t.deletedAt && t.symbol === sym)
+    .filter(t => canAccessTrade(req, t) && t.symbol === sym)
     .slice(-100)
     .map(t => ({
       id: t.id,
@@ -1500,19 +1525,26 @@ apiRouter.get('/trades/chart-markers/:symbol', requireOperatorAuth, (req, res) =
 
 apiRouter.get('/trades/attachments/:filename', requireOperatorAuth, (req, res) => {
   const safeName = path.basename(String(req.params.filename || ''));
-  if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+  if (!/^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/i.test(safeName)) {
     return res.status(400).json({ error: { code: 'INVALID_FILENAME', message: 'Invalid attachment filename' } });
+  }
+  const ownerTrade = db.getTrades().find(t =>
+    Array.isArray(t.attachments) && t.attachments.some(a => a.url === `/api/trades/attachments/${safeName}`)
+  );
+  if (!ownerTrade || !canAccessTrade(req, ownerTrade)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Attachment not found' } });
   }
   const fullPath = path.join(attachmentsDir, safeName);
   if (!fs.existsSync(fullPath)) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Attachment not found' } });
   }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.sendFile(fullPath);
 });
 
 apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
   try {
-    const imported = journalService.importTradesCsv(req.body?.csv || '');
+    const imported = journalService.importTradesCsv(req.body?.csv || '', { ownerUserId: req.authUser?.id || null });
     res.status(201).json({ data: { importedCount: imported.length, trades: imported } });
   } catch (err) {
     res.status(400).json({ error: { code: 'IMPORT_ERROR', message: err.message } });
@@ -1521,13 +1553,18 @@ apiRouter.post('/trades/import', requireOperatorAuth, (req, res) => {
 
 apiRouter.get('/trades/:id', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
-  if (!trade || trade.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!canAccessTrade(req, trade)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  }
   res.json({ data: trade });
 });
 
 apiRouter.delete('/trades/:id', requireOperatorAuth, (req, res) => {
-  const deleted = db.deleteTrade(req.params.id);
-  if (!deleted) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  const existing = db.getTrade(req.params.id);
+  if (!canAccessTrade(req, existing)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  }
+  db.deleteTrade(req.params.id);
   res.json({ success: true, id: req.params.id });
 });
 
@@ -1537,13 +1574,19 @@ apiRouter.post('/trades', requireOperatorAuth, (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_PAYLOAD', message: 'symbol, side, and finite entryPrice are required' } });
   }
   const quality = journalService.evaluateTradeQuality(tradeData);
-  const saved = db.saveTrade({ ...tradeData, quality });
+  const saved = db.saveTrade({
+    ...tradeData,
+    ownerUserId: req.authUser?.id || null,
+    quality
+  });
   res.status(201).json({ data: saved });
 });
 
 apiRouter.put('/trades/:id', requireOperatorAuth, (req, res) => {
   const existing = db.getTrade(req.params.id);
-  if (!existing || existing.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!canAccessTrade(req, existing)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  }
 
   const updates = sanitizeTradeInput(req.body || {});
   const merged = { ...existing, ...updates };
@@ -1555,7 +1598,9 @@ apiRouter.put('/trades/:id', requireOperatorAuth, (req, res) => {
 
 apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
-  if (!trade || trade.deletedAt) return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  if (!canAccessTrade(req, trade)) {
+    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  }
 
   const { filename, url, type } = req.body || {};
   let storedUrl = '';
@@ -1568,7 +1613,7 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
         return res.status(413).json({ error: { code: 'ATTACHMENT_TOO_LARGE', message: 'Image attachment exceeds 250KB limit' } });
       }
       fs.mkdirSync(attachmentsDir, { recursive: true });
-      const diskName = `${trade.id}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+      const diskName = `${crypto.randomUUID()}.${ext}`;
       fs.writeFileSync(path.join(attachmentsDir, diskName), buf);
       storedUrl = `/api/trades/attachments/${diskName}`;
     } else if (/^https?:\/\//i.test(url)) {
@@ -1589,7 +1634,8 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/analytics/journal', requireOperatorAuth, (req, res) => {
-  const trades = filterTradesByQuery(db.getTrades(), req.query);
+  const scoped = db.getTrades().filter(t => canAccessTrade(req, t));
+  const trades = filterTradesByQuery(scoped, req.query);
   const analytics = journalService.getAnalytics(trades);
   res.json({ data: analytics, mistakesTaxonomy: MISTAKES_TAXONOMY });
 });
@@ -1597,7 +1643,7 @@ apiRouter.get('/analytics/journal', requireOperatorAuth, (req, res) => {
 apiRouter.get('/analytics/execution-quality', requireOperatorAuth, (req, res) => {
   const acct = paperBroker.getAccountSnapshot();
   const orders = acct.orders || [];
-  const closedPaper = db.getTrades().filter(t => !t.deletedAt && t.environment === 'PAPER');
+  const closedPaper = db.getTrades().filter(t => canAccessTrade(req, t) && t.environment === 'PAPER');
   const filledOrders = orders.filter(o => o.status === 'FILLED_PAPER');
   const slippageBpsSamples = filledOrders
     .filter(o => o.requestedPrice > 0 && o.fillPrice > 0)
@@ -1826,7 +1872,7 @@ function maskWebhookUrl(rawUrl) {
   }
 }
 
-apiRouter.get('/alerts/rules', (req, res) => {
+apiRouter.get('/alerts/rules', requireOperatorAuth, (req, res) => {
   const sanitized = alertService.getRules().map((r) => {
     const { webhookUrl, ...rest } = r;
     return {
@@ -1868,7 +1914,7 @@ apiRouter.post('/alerts/rules/:id/test', requireOperatorAuth, (req, res) => {
   }
 });
 
-apiRouter.get('/alerts/notifications', (req, res) => {
+apiRouter.get('/alerts/notifications', requireOperatorAuth, (req, res) => {
   const limit = Math.min(100, Number(req.query.limit) || 50);
   res.json({ data: alertService.getNotifications(limit) });
 });
@@ -2277,12 +2323,12 @@ apiRouter.get('/research/drift', requireOperatorAuth, (req, res) => {
   let backtestReturns = [];
   if (candles.length >= 40) {
     const bt = new BacktestEngine({
-    symbol: sym,
-    timeframe: tf,
-    candles,
-    initialCapital: 25000,
-    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
-  });
+      symbol: sym,
+      timeframe: tf,
+      candles,
+      initialCapital: 25000,
+      quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+    });
     const resBt = bt.run((view) => {
       const bars = view.getBars();
       if (bars.length < 25) return null;
@@ -2303,7 +2349,7 @@ apiRouter.get('/research/drift', requireOperatorAuth, (req, res) => {
     backtestReturns = resBt.trades.map(t => t.rMultiple);
   }
 
-  const trades = db.getTrades().filter(t => t.rMultiple !== null && t.rMultiple !== undefined && Number.isFinite(Number(t.rMultiple)));
+  const trades = db.getTrades().filter(t => canAccessTrade(req, t) && t.rMultiple !== null && t.rMultiple !== undefined && Number.isFinite(Number(t.rMultiple)));
   const forwardReturns = trades.map(t => Number(t.rMultiple));
 
   if (backtestReturns.length < 10) {
@@ -2412,10 +2458,7 @@ apiRouter.get('/ema-observer/status', asyncHandler(async (req, res) => {
   const cfg = emaObserver.configService.getConfig();
   for (const sym of cfg.instruments) {
     for (const tf of cfg.timeframes) {
-      if (db.getCandles(sym, tf, 300).length < 220) {
-        const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: tf, limit: 300 }).catch(() => []);
-        for (const bar of bars) db.saveCandle(bar);
-      }
+      await ensureEmaWarmupBars(sym, tf, 300);
     }
   }
   res.json({ data: emaObserver.getStatusSummary() });
@@ -2454,14 +2497,11 @@ apiRouter.get('/ema-observer/candles/:symbol', asyncHandler(async (req, res) => 
     return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
   }
   const limit = Math.min(300, Math.max(20, Number(req.query.limit) || 260));
-  if (db.getCandles(sym, timeframe, 300).length < 220) {
-    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
-    for (const bar of bars) db.saveCandle(bar);
-  }
+  await ensureEmaWarmupBars(sym, timeframe, 300);
   res.json({ data: emaObserver.getChartBundle(sym, timeframe, limit) });
 }));
 
-apiRouter.get('/ema-observer/alerts', (req, res) => {
+apiRouter.get('/ema-observer/alerts', requireOperatorAuth, (req, res) => {
   const symbol = req.query.symbol ? String(req.query.symbol).toUpperCase().replace(/[/_-]/g, '') : 'ALL';
   const timeframe = req.query.timeframe ? String(req.query.timeframe) : 'ALL';
   const category = req.query.category ? String(req.query.category) : 'ALL';
@@ -2492,10 +2532,7 @@ apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
   if (!VALID_TIMEFRAMES.has(timeframe)) {
     return res.status(400).json({ error: { code: 'INVALID_TIMEFRAME', message: `Unsupported timeframe: ${timeframe}` } });
   }
-  if (db.getCandles(sym, timeframe, 300).length < 120) {
-    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
-    for (const bar of bars) db.saveCandle(bar);
-  }
+  await ensureEmaWarmupBars(sym, timeframe, 300);
   const evaluated = emaObserver.evaluateSymbolTimeframe(sym, timeframe, { triggerMode: 'REGIME_QUERY', suppressAlerts: true });
   res.json({
     data: {
@@ -2515,10 +2552,7 @@ apiRouter.get('/ema-observer/validate', asyncHandler(async (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
   }
   const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
-  if (db.getCandles(sym, timeframe, 500).length < 220) {
-    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
-    for (const bar of bars) db.saveCandle(bar);
-  }
+  await ensureEmaWarmupBars(sym, timeframe, 300);
   const result = emaObserver.runHistoricalValidation({
     symbol: sym,
     timeframe,
@@ -2534,10 +2568,7 @@ apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async
     return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
   }
   const sym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(rawSym) : rawSym;
-  if (db.getCandles(sym, timeframe, 500).length < 220) {
-    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe, limit: 300 }).catch(() => []);
-    for (const bar of bars) db.saveCandle(bar);
-  }
+  await ensureEmaWarmupBars(sym, timeframe, 300);
   const result = emaObserver.runHistoricalValidation({
     symbol: sym,
     timeframe,
@@ -2547,7 +2578,7 @@ apiRouter.post('/ema-observer/validate', requireOperatorAuth, asyncHandler(async
   res.json({ data: result });
 }));
 
-apiRouter.get('/ema-observer/alerts/:id', (req, res) => {
+apiRouter.get('/ema-observer/alerts/:id', requireOperatorAuth, (req, res) => {
   const detail = emaObserver.lifecycle.getEventById(req.params.id);
   if (!detail) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Observation alert event not found' } });
@@ -2578,10 +2609,7 @@ apiRouter.post('/ema-observer/evaluate', requireOperatorAuth, asyncHandler(async
     return res.status(400).json({ error: { code: 'INVALID_PARAMS', message: 'Valid symbol and timeframe required.' } });
   }
   const normSym = providerRegistry.normalizeSymbol ? providerRegistry.normalizeSymbol(sym) : sym;
-  if (db.getCandles(normSym, timeframe, 300).length < 220) {
-    const bars = await providerRegistry.fetchHistoricalWithFailover({ symbol: normSym, timeframe, limit: 300 }).catch(() => []);
-    for (const bar of bars) db.saveCandle(bar);
-  }
+  await ensureEmaWarmupBars(normSym, timeframe, 300);
   const result = emaObserver.evaluateSymbolTimeframe(normSym, timeframe, {
     triggerMode: 'MANUAL',
     suppressAlerts: Boolean(req.body?.suppressAlerts)

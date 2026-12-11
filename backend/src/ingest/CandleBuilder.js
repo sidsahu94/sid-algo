@@ -12,8 +12,8 @@ const HTF_ONLY = ['3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
 export class CandleBuilder {
   constructor(onCandleClosed, onCandleForming, onCandleRevised = null) {
-    this.formingCandles = new Map(); // key: `${feed}:${symbol}:${timeframe}` -> candle
-    this.closedCache = new Map();    // key: `${feed}:${symbol}:${timeframe}:${ts}` -> closed candle
+    this.formingCandles = new Map(); // key: `${symbol}:${timeframe}` -> candle
+    this.closedCache = new Map();    // key: `${symbol}:${timeframe}:${ts}` -> closed candle
     this.seededBars = new Map();     // key: `${symbol}:${timeframe}:${ts}` -> partial historical forming bar
     this.onCandleClosed = onCandleClosed || (() => {});
     this.onCandleForming = onCandleForming || (() => {});
@@ -76,7 +76,7 @@ export class CandleBuilder {
 
   _applyBarInput(timeframe, input, isPrimary1m) {
     const stepMs = TIMEFRAME_MS[timeframe] || 60000;
-    const key = `${input.feed}:${input.symbol}:${timeframe}`;
+    const key = `${input.symbol}:${timeframe}`;
     const barTimestamp = Math.floor(input.timestamp / stepMs) * stepMs;
     const current = this.formingCandles.get(key);
 
@@ -161,7 +161,8 @@ export class CandleBuilder {
       return;
     }
 
-    // Same bucket update
+    // Same bucket update (supports seamless feed failover)
+    current.feed = input.feed;
     current.high = Math.max(current.high, input.high);
     current.low = Math.min(current.low, input.low);
     current.close = input.close;
@@ -172,7 +173,7 @@ export class CandleBuilder {
 
   _applyCandle1mToHTF(timeframe, bar1m) {
     const stepMs = TIMEFRAME_MS[timeframe];
-    const key = `${bar1m.feed}:${bar1m.symbol}:${timeframe}`;
+    const key = `${bar1m.symbol}:${timeframe}`;
     const barTimestamp = Math.floor(bar1m.timestamp / stepMs) * stepMs;
     const current = this.formingCandles.get(key);
 
@@ -213,6 +214,7 @@ export class CandleBuilder {
 
     if (barTimestamp < current.timestamp) return;
 
+    current.feed = bar1m.feed;
     current.high = Math.max(current.high, bar1m.high);
     current.low = Math.min(current.low, bar1m.low);
     current.close = bar1m.close;
@@ -258,6 +260,6 @@ export class CandleBuilder {
   }
 
   getFormingCandle(feed, symbol, timeframe = '1m') {
-    return this.formingCandles.get(`${feed}:${symbol}:${timeframe}`);
+    return this.formingCandles.get(`${symbol}:${timeframe}`);
   }
 }

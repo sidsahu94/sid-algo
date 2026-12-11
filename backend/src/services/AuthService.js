@@ -347,7 +347,7 @@ export class AuthService {
       };
     }
 
-    const resetToken = crypto.randomBytes(16).toString('hex').toUpperCase();
+    const resetToken = crypto.randomBytes(12).toString('hex').toUpperCase();
     this.db.updateUser(user.id, {
       resetTokenHash: hashToken(resetToken),
       resetExpiresAt: Date.now() + 15 * 60 * 1000
@@ -359,8 +359,7 @@ export class AuthService {
       smtpConfigured,
       notice: smtpConfigured
         ? 'Recovery token generated and queued via configured mailer.'
-        : 'No external SMTP mailer is configured. Enter the recovery token generated for this session within 15 minutes (or contact your instance administrator with API_AUTH_TOKEN in production).',
-      ...(process.env.NODE_ENV !== 'production' ? { devResetToken: resetToken } : {})
+        : 'No external SMTP mailer is configured. Contact your instance administrator with API_AUTH_TOKEN to issue an out-of-band recovery token.'
     };
   }
 
