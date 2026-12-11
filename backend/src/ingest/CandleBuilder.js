@@ -42,7 +42,10 @@ export class CandleBuilder {
    */
   processTick(tick, options = {}) {
     const tfs = options.skip1mFromTicks ? HTF_ONLY : ROLLUP_TIMEFRAMES;
-    const tickVol = Number.isFinite(Number(tick.size)) && Number(tick.size) > 0 ? Number(tick.size) : 0;
+    const volumeFromTicks = options.volumeFromTicks !== false;
+    const tickVol = volumeFromTicks && Number.isFinite(Number(tick.size)) && Number(tick.size) > 0
+      ? Number(tick.size)
+      : 0;
 
     for (const tf of tfs) {
       this._applyBarInput(tf, {
@@ -54,7 +57,7 @@ export class CandleBuilder {
         low: tick.price,
         close: tick.price,
         volume: tickVol,
-        tickIncrement: 1,
+        tickIncrement: volumeFromTicks ? 1 : 0,
         isSynthetic: Boolean(tick.isSynthetic),
         volumeType: tickVol > 0 ? 'REAL' : 'TICK'
       }, tf === '1m');

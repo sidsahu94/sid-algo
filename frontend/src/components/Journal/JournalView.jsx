@@ -548,10 +548,10 @@ export function JournalView({ onNotice }) {
       {/* Trade Detail, Edit, Attachments & AI Post-Mortem Modal */}
       {selectedTrade && editDraft && (
         <div className="modal-backdrop" onClick={() => setSelectedTrade(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()}>
+          <div role="dialog" aria-modal="true" aria-labelledby="journal-trade-title" className="modal-panel" onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <h3 style={{ fontSize: '15px', fontWeight: 700 }}>Trade #{selectedTrade.id} • {selectedTrade.symbol} ({selectedTrade.side})</h3>
-              <button onClick={() => setSelectedTrade(null)} className="btn">✕ Close</button>
+              <h3 id="journal-trade-title" style={{ fontSize: '15px', fontWeight: 600 }}>Trade #{selectedTrade.id} · {selectedTrade.symbol} ({selectedTrade.side})</h3>
+              <button type="button" onClick={() => setSelectedTrade(null)} className="btn">Close</button>
             </div>
 
             <div className="responsive-3col" style={{ marginBottom: '12px', fontSize: '12px' }}>
@@ -590,21 +590,22 @@ export function JournalView({ onNotice }) {
                 </div>
               </div>
               <textarea
+                aria-label="Trade review notes"
                 rows={3}
                 value={editDraft.notes}
                 onChange={e => setEditDraft({ ...editDraft, notes: e.target.value })}
-                placeholder="Trade review notes..."
-                style={{ width: '100%', padding: '8px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+                placeholder="Trade review notes…"
+                style={{ width: '100%', padding: '8px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}
               />
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button onClick={handleSaveEdit} className="btn btn-primary">Save Trade Review</button>
-                <button onClick={handleRunPostMortem} className="btn" style={{ borderColor: 'var(--accent-purple)', color: '#c4b5fd' }}>🤖 AI Post-Mortem Interview</button>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button type="button" onClick={handleSaveEdit} className="btn btn-primary">Save Trade Review</button>
+                <button type="button" onClick={handleRunPostMortem} className="btn" style={{ borderColor: 'var(--accent-violet)', color: 'var(--accent-violet)' }}>AI Post-Mortem Interview</button>
               </div>
             </div>
 
             {postMortem && (
-              <div className="card" style={{ marginBottom: '12px', borderColor: 'var(--accent-purple)' }}>
-                <h4 style={{ fontSize: '12px', fontWeight: 700, color: '#c4b5fd', marginBottom: '6px' }}>AI Post-Mortem Reflection</h4>
+              <div className="card" style={{ marginBottom: '12px', borderColor: 'var(--accent-violet)' }}>
+                <h4 style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-violet)', marginBottom: '6px' }}>AI Post-Mortem Reflection</h4>
                 <p style={{ fontSize: '12px', marginBottom: '8px' }}>{postMortem.coachingNote}</p>
                 {postMortem.reflectionQuestions.map((q, idx) => (
                   <div key={idx} style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '3px' }}>• {q}</div>
@@ -615,9 +616,9 @@ export function JournalView({ onNotice }) {
             <div className="card">
               <h4 style={{ fontSize: '11px', fontWeight: 700, marginBottom: '6px' }}>Chart Screenshots / Attachments ({selectedTrade.attachments?.length || 0})</h4>
               <div style={{ display: 'flex', gap: '6px', marginBottom: '8px', flexWrap: 'wrap' }}>
-                <input placeholder="Filename (setup.png)" value={attachName} onChange={e => setAttachName(e.target.value)} style={{ flex: 1, padding: '6px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
-                <input placeholder="Image URL (optional)" value={attachUrl} onChange={e => setAttachUrl(e.target.value)} style={{ flex: 1, padding: '6px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
-                <button onClick={handleAddAttachment} className="btn">Attach</button>
+                <input aria-label="Attachment filename" placeholder="Filename (setup.png)" value={attachName} onChange={e => setAttachName(e.target.value)} style={{ flex: 1, padding: '6px 8px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '11px' }} />
+                <input aria-label="Attachment image URL" placeholder="Image URL (optional)" value={attachUrl} onChange={e => setAttachUrl(e.target.value)} style={{ flex: 1, padding: '6px 8px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '11px' }} />
+                <button type="button" onClick={handleAddAttachment} className="btn">Attach</button>
               </div>
               {(selectedTrade.attachments || []).map(a => {
                 const safeHref = typeof a.url === 'string' && (/^https?:\/\//i.test(a.url) || a.url.startsWith('/api/trades/attachments/')) ? a.url : '';
@@ -626,7 +627,7 @@ export function JournalView({ onNotice }) {
                     {safeHref ? (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                         <a href={safeHref} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-cyan)' }}>• {a.filename} ↗</a>
-                        <img src={safeHref} alt={a.filename} style={{ maxHeight: '120px', maxWidth: '100%', objectFit: 'contain', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
+                        <img src={safeHref} width="240" height="120" alt={a.filename} style={{ maxHeight: '120px', maxWidth: '100%', width: 'auto', objectFit: 'contain', borderRadius: '4px', border: '1px solid var(--border-color)' }} />
                       </div>
                     ) : (
                       <span>• {a.filename}</span>

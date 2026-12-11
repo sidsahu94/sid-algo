@@ -95,8 +95,31 @@ export function calculateMetrics(trades, initialCapital = 10000) {
     const prev = equityCurve[i - 1];
     if (prev > 0) returnsPct.push((equityCurve[i] - prev) / prev);
   }
+
+  // Annualisation must reflect the strategy's actual trade cadence, not an
+  // assumed one-trade-per-day. When trades carry timestamps we derive the
+  // real number of trades per year from the first entry to the last exit;
+  // otherwise we fall back to a daily (252) convention explicitly.
+  const timedTrades = trades.filter(
+    (t) => Number.isFinite(t.entryTime) && Number.isFinite(t.exitTime)
+  );
+  let annualizationTradesPerYear = 252;
+  let annualizationSource = 'ASSUMED_DAILY';
+  if (timedTrades.length >= 2) {
+    const firstEntry = Math.min(...timedTrades.map((t) => t.entryTime));
+    const lastExit = Math.max(...timedTrades.map((t) => t.exitTime));
+    const spanYears = (lastExit - firstEntry) / (365.25 * 24 * 60 * 60 * 1000);
+    if (Number.isFinite(spanYears) && spanYears > 0) {
+      annualizationTradesPerYear = Math.min(1e6, Math.max(1, timedTrades.length / spanYears));
+      annualizationSource = 'TRADE_TIMESTAMPS';
+    }
+  }
+  const annualizationFactor = Math.sqrt(annualizationTradesPerYear);
+
   let sharpeRatio = 0;
   let sortinoRatio = 0;
+  let sharpePerTrade = 0;
+  let sortinoPerTrade = 0;
   let var95Pct = 0;
   if (returnsPct.length > 1) {
     const meanRet = returnsPct.reduce((a, b) => a + b, 0) / returnsPct.length;
@@ -105,10 +128,16 @@ export function calculateMetrics(trades, initialCapital = 10000) {
     const downDev = downside.length > 0
       ? Math.sqrt(downside.reduce((a, r) => a + r * r, 0) / returnsPct.length)
       : 0;
-    const scale = Math.sqrt(252);
-    if (stdAll > 0) sharpeRatio = Number(((meanRet / stdAll) * scale).toFixed(2));
-    if (downDev > 0) sortinoRatio = Number(((meanRet / downDev) * scale).toFixed(2));
-    else if (meanRet > 0) sortinoRatio = 9.99;
+    if (stdAll > 0) {
+      sharpePerTrade = meanRet / stdAll;
+      sharpeRatio = Number((sharpePerTrade * annualizationFactor).toFixed(2));
+    }
+    if (downDev > 0) {
+      sortinoPerTrade = meanRet / downDev;
+      sortinoRatio = Number((sortinoPerTrade * annualizationFactor).toFixed(2));
+    } else if (meanRet > 0) {
+      sortinoRatio = 9.99;
+    }
 
     const sortedRets = [...returnsPct].sort((a, b) => a - b);
     const varIdx = Math.max(0, Math.floor(0.05 * sortedRets.length));
@@ -134,6 +163,10 @@ export function calculateMetrics(trades, initialCapital = 10000) {
     sqn,
     sharpeRatio,
     sortinoRatio,
+    sharpePerTrade: Number(sharpePerTrade.toFixed(4)),
+    sortinoPerTrade: Number(sortinoPerTrade.toFixed(4)),
+    annualizationTradesPerYear: Number(annualizationTradesPerYear.toFixed(2)),
+    annualizationSource,
     calmarRatio,
     recoveryFactor,
     var95Pct,

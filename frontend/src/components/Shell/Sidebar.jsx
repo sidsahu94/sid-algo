@@ -1,38 +1,39 @@
 import React from 'react';
+import { Icon } from './Icons.jsx';
 
 export const SIDEBAR_SECTIONS = [
   {
-    group: 'HOME',
+    group: 'Home',
     items: [
-      { path: '/dashboard', label: 'Home', icon: '◈' },
-      { path: '/ema-observer', label: '10/200 EMA Observer', icon: '◎' },
-      { path: '/charts', label: 'Charts', icon: '∿' },
-      { path: '/strategies', label: 'Strategies', icon: '★' },
-      { path: '/news', label: 'News', icon: '▤' }
+      { path: '/dashboard', label: 'Home', icon: 'home' },
+      { path: '/ema-observer', label: '10/200 EMA Observer', icon: 'radar' },
+      { path: '/charts', label: 'Charts', icon: 'chart' },
+      { path: '/strategies', label: 'Strategies', icon: 'layers' },
+      { path: '/news', label: 'News', icon: 'news' }
     ]
   },
   {
-    group: 'TRADING & RISK',
+    group: 'Trading & risk',
     items: [
-      { path: '/workspace', label: 'Pro Workspace', icon: '▦' },
-      { path: '/paper', label: 'Strategy Risk Desk', icon: '⚖' },
-      { path: '/scanner', label: 'Market Scanner', icon: '⌖' }
+      { path: '/workspace', label: 'Pro Workspace', icon: 'layout' },
+      { path: '/paper', label: 'Strategy Risk Desk', icon: 'shield' },
+      { path: '/scanner', label: 'Market Scanner', icon: 'scan' }
     ]
   },
   {
-    group: 'RESEARCH & JOURNAL',
+    group: 'Research & journal',
     items: [
-      { path: '/backtesting', label: 'AI Backtesting', icon: '⏱' },
-      { path: '/replay', label: 'Market Replay', icon: '▶' },
-      { path: '/journal', label: 'Trade Journal', icon: '✎' }
+      { path: '/backtesting', label: 'AI Backtesting', icon: 'clock' },
+      { path: '/replay', label: 'Market Replay', icon: 'play' },
+      { path: '/journal', label: 'Trade Journal', icon: 'journal' }
     ]
   },
   {
-    group: 'SYSTEM & MORE',
+    group: 'System & more',
     items: [
-      { path: '/alerts', label: 'Health & Alerts', icon: '⛨' },
-      { path: '/settings', label: 'Settings', icon: '⚙' },
-      { path: '/help', label: 'Help Guide', icon: '?' }
+      { path: '/alerts', label: 'Health & Alerts', icon: 'bell' },
+      { path: '/settings', label: 'Settings', icon: 'sliders' },
+      { path: '/help', label: 'Help Guide', icon: 'help' }
     ]
   }
 ];
@@ -40,26 +41,26 @@ export const SIDEBAR_SECTIONS = [
 export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, unreadAlerts = 0 }) {
   return (
     <aside className={`sid-sidebar ${collapsed ? 'collapsed' : ''}`} aria-label="Primary Sidebar Navigation">
-      <div style={{ display: 'flex', justifyContent: collapsed ? 'center' : 'space-between', alignItems: 'center', padding: '2px 4px 6px', borderBottom: '1px solid var(--border-color)' }}>
+      <div style={{ display: 'flex', justifyContent: collapsed ? 'center' : 'space-between', alignItems: 'center', padding: '0 4px 8px', borderBottom: '1px solid var(--border-color)' }}>
         {!collapsed && (
-          <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', letterSpacing: '1px' }}>
-            WORKSPACES
+          <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--accent-silver)' }}>
+            Workspaces
           </span>
         )}
         <button
           type="button"
           onClick={onToggleCollapse}
           className="btn"
-          style={{ padding: '2px 7px', fontSize: '11px' }}
+          style={{ minHeight: '28px', padding: '4px 6px' }}
           title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
-          {collapsed ? '»' : '«'}
+          <Icon name={collapsed ? 'chevRight' : 'chevLeft'} size={14} />
         </button>
       </div>
 
       {SIDEBAR_SECTIONS.map((sec) => (
-        <div key={sec.group} style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+        <div key={sec.group} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <div className="sid-nav-group-label">{sec.group}</div>
           {sec.items.map((item) => {
             const active = currentPath === item.path;
@@ -70,14 +71,17 @@ export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, 
                 type="button"
                 onClick={() => onNavigate(item.path)}
                 title={item.label}
+                aria-current={active ? 'page' : undefined}
                 className={`sid-nav-item ${active ? 'active' : ''}`}
               >
-                <span style={{ width: '18px', textAlign: 'center', flexShrink: 0, fontSize: '13px' }}>{item.icon}</span>
+                <span style={{ width: '20px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Icon name={item.icon} size={16} />
+                </span>
                 <span className="sid-nav-label" style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                   {item.label}
                 </span>
                 {!collapsed && badgeText !== null && (
-                  <span style={{ background: 'var(--accent-red)', color: '#101316', fontSize: '9px', fontWeight: 800, padding: '1px 5px', borderRadius: '10px' }}>
+                  <span className="mono" style={{ background: 'var(--accent-red)', color: 'var(--on-accent)', fontSize: '10px', fontWeight: 600, padding: '1px 6px', borderRadius: '4px' }}>
                     {badgeText}
                   </span>
                 )}

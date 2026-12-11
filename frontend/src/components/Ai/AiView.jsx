@@ -1,9 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { getSymbolSpec } from '@trading-platform/shared';
 
 export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null }) {
   const plan = analysis?.signal?.tradePlan;
-  const specPrec = getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
+  const specPrec = getSymbolSpecFallback(selectedSymbol);
   const [symbol, setSymbol] = useState(selectedSymbol);
   const [side, setSide] = useState(plan?.side || 'BUY');
   const initEntry = plan?.entry || analysis?.currentPrice || 51000;
@@ -24,7 +23,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
 
   useEffect(() => {
     setSymbol(selectedSymbol);
-    const prec = getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
+    const prec = getSymbolSpecFallback(selectedSymbol);
     if (plan && analysis?.symbol === selectedSymbol) {
       setSide(plan.side || 'BUY');
       setEntryPrice(plan.entry);
@@ -71,10 +70,9 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
     }
   };
 
-  const handleSendMessage = async (e) => {
-    e.preventDefault();
-    if (!inputMessage.trim()) return;
-    const msg = inputMessage;
+  const sendQuery = async (text) => {
+    const msg = String(text || '').trim();
+    if (!msg) return;
     setInputMessage('');
     setChatMessages(prev => [...prev, { sender: 'USER', text: msg }]);
 
@@ -98,68 +96,81 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
     }
   };
 
+  const handleSendMessage = (e) => {
+    e.preventDefault();
+    sendQuery(inputMessage);
+  };
+
+  const liveRisk = Math.abs(Number(entryPrice) - Number(stopLoss));
+  const liveReward = Math.abs(Number(takeProfit) - Number(entryPrice));
+  const previewRRR = liveRisk > 0 ? (liveReward / liveRisk).toFixed(2) : '--';
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '12px' }}>
         <div style={{ minWidth: '240px', flex: '1 1 300px' }}>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Grounded AI Risk Officer & Pair Research Assistant
+          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
+            Grounded AI Risk Officer &amp; Research Assistant
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Challenges confirmation bias against live price, RRR, macro regimes & news embargoes. All figures cryptographically verified.
+            Stress-tests setups against live price, R:R floor, macro regimes, and calendar embargoes
           </span>
         </div>
-        <span className="badge badge-health-high">NUMERIC VERIFICATION ACTIVE</span>
+        <span className="badge badge-health-high">Numeric Verification Active</span>
       </div>
 
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
-        {/* Left: Challenge */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
-            Adversarial Setup Challenger
-          </h3>
+        {/* Left: Challenger */}
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-violet)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-violet)' }}>
+              Adversarial Setup Challenger
+            </h3>
+            <span className="mono" style={{ fontSize: '12px', color: 'var(--accent-cyan)', fontWeight: 600 }}>Est. R:R {previewRRR}R</span>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
             <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
-              <input value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="ai-sym" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Symbol</label>
+              <input id="ai-sym" name="ai-symbol" autoComplete="off" value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
-              <select value={side} onChange={e => setSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <label htmlFor="ai-side" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Side</label>
+              <select id="ai-side" value={side} onChange={e => setSide(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
                 <option value="BUY">BUY</option>
                 <option value="SELL">SELL</option>
               </select>
             </div>
             <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY</label>
-              <input type="number" step="any" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="ai-entry" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Entry</label>
+              <input id="ai-entry" type="number" step="any" className="mono" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
-              <input type="number" step="any" value={stopLoss} onChange={e => setStopLoss(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="ai-sl" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Stop loss</label>
+              <input id="ai-sl" type="number" step="any" className="mono" value={stopLoss} onChange={e => setStopLoss(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div style={{ gridColumn: '1 / span 2' }}>
-              <label style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT</label>
-              <input type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="ai-tp" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Take profit</label>
+              <input id="ai-tp" type="number" step="any" className="mono" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
           </div>
 
-          <button onClick={handleChallenge} className="btn" style={{ background: 'var(--accent-amber)', color: '#000', border: 'none', padding: '9px' }}>
+          <button type="button" onClick={handleChallenge} className="btn" style={{ background: 'var(--accent-gold)', color: 'var(--on-accent)', border: 'none', fontWeight: 600, minHeight: '36px' }}>
             Run Adversarial Stress Test
           </button>
 
           {challengeResult && (
-            <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', border: `1px solid ${challengeResult.verdict === 'ACCEPT_SETUP' ? '#10b981' : '#ef4444'}`, borderRadius: '6px', fontSize: '12px' }}>
+            <div style={{ padding: '12px', background: 'var(--bg-secondary)', border: `1px solid ${challengeResult.verdict === 'ACCEPT_SETUP' ? 'var(--accent-green)' : 'var(--accent-red)'}`, borderRadius: '8px', fontSize: '12px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <strong style={{ color: challengeResult.verdict === 'ACCEPT_SETUP' ? '#10b981' : '#ef4444' }}>
-                  VERDICT: {challengeResult.verdict}
+                <strong style={{ color: challengeResult.verdict === 'ACCEPT_SETUP' ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
+                  Verdict: {challengeResult.verdict}
                 </strong>
-                <span>RRR: <strong>1:{challengeResult.rrr}</strong></span>
+                <span className="mono">RRR <strong>1:{challengeResult.rrr}</strong></span>
               </div>
               <div style={{ marginBottom: '6px' }}>{challengeResult.summary}</div>
               {(challengeResult.objections || []).map((obj, idx) => (
-                <div key={idx} style={{ padding: '5px 8px', background: 'rgba(239,68,68,0.1)', borderRadius: '4px', marginTop: '4px' }}>
-                  <strong style={{ color: '#ef4444', fontSize: '10px' }}>[{obj.category}] </strong>{obj.message}
+                <div key={idx} style={{ padding: '6px 8px', background: 'rgba(240, 100, 100, 0.12)', borderRadius: '6px', marginTop: '4px' }}>
+                  <strong style={{ color: 'var(--accent-red)', fontSize: '11px' }}>[{obj.category}] </strong>{obj.message}
                 </div>
               ))}
             </div>
@@ -167,20 +178,28 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
         </div>
 
         {/* Right: Chat */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '300px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '10px' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '320px', borderTop: '2px solid var(--accent-cyan)' }}>
+          <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '10px', color: 'var(--accent-cyan)' }}>
             Live Tool-Grounded Research Dialogue ({symbol})
           </h3>
-          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '10px', background: 'rgba(0,0,0,0.25)', borderRadius: '4px', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
+            {[`What is the trend on ${symbol}?`, 'Any upcoming RED news embargo?', 'Check support and resistance levels'].map(q => (
+              <button key={q} type="button" onClick={() => sendQuery(q)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
+                {q}
+              </button>
+            ))}
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', marginBottom: '10px' }}>
             {chatMessages.map((msg, i) => (
               <div
                 key={i}
                 style={{
                   alignSelf: msg.sender === 'USER' ? 'flex-end' : 'flex-start',
-                  background: msg.sender === 'USER' ? 'var(--accent-cyan)' : 'var(--bg-secondary)',
-                  color: msg.sender === 'USER' ? '#000' : '#fff',
+                  background: msg.sender === 'USER' ? 'var(--accent-cyan)' : 'var(--bg-card)',
+                  color: msg.sender === 'USER' ? 'var(--on-accent)' : 'var(--text-main)',
+                  border: msg.sender === 'USER' ? 'none' : '1px solid var(--border-color)',
                   padding: '8px 12px',
-                  borderRadius: '6px',
+                  borderRadius: '8px',
                   maxWidth: '88%',
                   fontSize: '12px',
                   lineHeight: 1.45
@@ -188,18 +207,22 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
               >
                 {msg.text}
                 {msg.verified && (
-                  <div style={{ fontSize: '9px', color: '#34d399', marginTop: '4px' }}>✓ Numerically Verified</div>
+                  <div style={{ fontSize: '10px', color: 'var(--accent-green)', marginTop: '4px', fontWeight: 500 }}>✓ Numerically verified</div>
                 )}
               </div>
             ))}
           </div>
 
           <form onSubmit={handleSendMessage} style={{ display: 'flex', gap: '8px' }}>
+            <label htmlFor="ai-chat-input" style={{ position: 'absolute', left: '-9999px' }}>Ask AI Risk Officer</label>
             <input
+              id="ai-chat-input"
+              name="ai-question"
+              autoComplete="off"
               value={inputMessage}
               onChange={e => setInputMessage(e.target.value)}
-              placeholder={`Ask deterministic rule-grounded Risk Officer about ${symbol} (non-LLM telemetry)...`}
-              style={{ flex: 1, padding: '9px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+              placeholder={`Ask deterministic Risk Officer about ${symbol}…`}
+              style={{ flex: 1, padding: '8px 10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}
             />
             <button type="submit" className="btn btn-primary">Ask</button>
           </form>
@@ -207,4 +230,11 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
       </div>
     </div>
   );
+}
+
+function getSymbolSpecFallback(sym) {
+  if (!sym) return 2;
+  if (/JPY$/.test(sym)) return 3;
+  if (/USD$/.test(sym) && !/^XAU|^XAG|^BTC|^ETH|^SOL|^XRP|^BNB/.test(sym)) return 5;
+  return 2;
 }

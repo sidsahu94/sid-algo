@@ -89,11 +89,11 @@ export function HelpCentreView({ onNavigate, initialTopicId = null, onReplayOnbo
       <div className="card" style={{ borderColor: 'var(--accent-gold)', display: 'flex', flexDirection: 'column', gap: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
-            <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase', letterSpacing: '0.8px' }}>
-              SID ALGO Interactive Visual Help Assistant
+            <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--accent-gold)' }}>
+              Interactive visual help assistant
             </div>
-            <h2 style={{ fontSize: '16px', fontWeight: 800, marginTop: '2px' }}>
-              Ask Any Question About Using SID ALGO
+            <h2 style={{ fontSize: '16px', fontWeight: 600, marginTop: '2px' }}>
+              Ask any question about SID ALGO
             </h2>
           </div>
           {onReplayOnboarding && (

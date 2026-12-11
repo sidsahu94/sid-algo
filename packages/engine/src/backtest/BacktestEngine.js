@@ -6,6 +6,7 @@
 
 import { PITView } from '../pit/PITView.js';
 import { calculateMetrics } from './Metrics.js';
+import { evaluateExecutionRules, getNyseSessionState } from '../risk/ExecutionRules.js';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
 function getQuoteToUsd(spec, price, explicitRate = null) {
@@ -34,13 +35,15 @@ export class BacktestEngine {
     commissionPerLot = 5.0,
     slippagePips = 0.5,
     fundingRateBpsPerDay = 0,
-    quoteToUsdRate = null
+    quoteToUsdRate = null,
+    executionRules = null
   }) {
     this.symbol = symbol;
     this.timeframe = timeframe || '1m';
     this.stepMs = TIMEFRAME_MS[this.timeframe] || 60000;
     this.spec = getSymbolSpec(symbol);
     this.quoteToUsdRate = quoteToUsdRate;
+    this.executionRules = executionRules;
     this.candles = [...candles].sort((a, b) => a.timestamp - b.timestamp);
     this.initialCapital = initialCapital;
     this.spread = spreadPips * this.spec.pipSize;
@@ -51,12 +54,20 @@ export class BacktestEngine {
     this.trades = [];
     this.equityCurve = [];
     this.ambiguousTradesCount = 0;
+    this.blockedEntriesCount = 0;
+    this.blockedReasons = [];
   }
 
   run(strategyFn) {
     let openPosition = null;
     let pendingOrder = null;
     let balance = this.initialCapital;
+    let currentDayKey = null;
+    let dailyRealizedPnl = 0;
+    let tradesToday = 0;
+    let ordersToday = 0;
+    this.blockedEntriesCount = 0;
+    this.blockedReasons = [];
     this.equityCurve = this.candles.length > 20
       ? [{ time: this.candles[20].timestamp, balance: Number(balance.toFixed(2)) }]
       : [];
@@ -64,6 +75,15 @@ export class BacktestEngine {
     for (let i = 20; i < this.candles.length; i++) {
       const currentBar = this.candles[i];
       const asOf = currentBar.closeTime || (currentBar.timestamp + this.stepMs);
+      const dayKey = this.executionRules
+        ? getNyseSessionState(asOf, this.executionRules).nyDate
+        : new Date(asOf).toISOString().slice(0, 10);
+      if (dayKey !== currentDayKey) {
+        currentDayKey = dayKey;
+        dailyRealizedPnl = 0;
+        tradesToday = 0;
+        ordersToday = 0;
+      }
       const view = new PITView(this.candles.slice(0, i + 1), asOf);
 
       if (pendingOrder) {
@@ -123,6 +143,7 @@ export class BacktestEngine {
           const rMultiple = stopDist > 0 ? Number((profitDist / stopDist).toFixed(2)) : 0;
 
           balance += netPnl;
+          dailyRealizedPnl += netPnl;
           const roundedBal = Number(balance.toFixed(2));
           this.equityCurve.push({ time: currentBar.timestamp, balance: roundedBal });
 
@@ -152,12 +173,51 @@ export class BacktestEngine {
       if (!openPosition && !pendingOrder) {
         const decision = strategyFn(view);
         if (decision && (decision.signal === 'BUY' || decision.signal === 'SELL')) {
-          pendingOrder = {
-            direction: decision.signal,
-            stopLoss: decision.stopLoss,
-            takeProfit: decision.takeProfit,
-            lots: decision.lots || 0.1
-          };
+          const candidateLots = decision.lots || 0.1;
+          let allowEntry = true;
+          if (this.executionRules) {
+            const ruleCheck = evaluateExecutionRules({
+              order: {
+                symbol: this.symbol,
+                side: decision.signal,
+                orderType: 'MARKET',
+                qty: candidateLots,
+                entryPrice: currentBar.close,
+                stopLoss: decision.stopLoss,
+                takeProfit: decision.takeProfit
+              },
+              account: {
+                cash: balance,
+                positions: [],
+                pendingOrders: [],
+                dailyRealizedPnl,
+                tradesToday,
+                ordersToday
+              },
+              config: {
+                budget: balance,
+                ...this.executionRules
+              },
+              spec: this.spec,
+              asOf,
+              quoteToUsdRate: this.quoteToUsdRate
+            });
+            if (!ruleCheck.passed) {
+              allowEntry = false;
+              this.blockedEntriesCount += 1;
+              this.blockedReasons.push({ asOf, reasons: ruleCheck.reasons });
+            }
+          }
+          if (allowEntry) {
+            tradesToday += 1;
+            ordersToday += 1;
+            pendingOrder = {
+              direction: decision.signal,
+              stopLoss: decision.stopLoss,
+              takeProfit: decision.takeProfit,
+              lots: candidateLots
+            };
+          }
         }
       }
     }
@@ -170,6 +230,8 @@ export class BacktestEngine {
       initialCapital: this.initialCapital,
       finalBalance: Number(balance.toFixed(2)),
       ambiguousTradesCount: this.ambiguousTradesCount,
+      blockedEntriesCount: this.blockedEntriesCount,
+      blockedReasons: this.blockedReasons,
       trades: this.trades,
       equityCurve: this.equityCurve,
       metrics

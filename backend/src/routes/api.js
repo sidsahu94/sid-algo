@@ -28,7 +28,9 @@ import {
   calculateATR,
   detectLiquidityPools,
   detectFractalSwings,
-  calculateVolumeProfile
+  calculateVolumeProfile,
+  getNyseSessionState,
+  evaluateBatchExecutionRules
 } from '@trading-platform/engine';
 import {
   runtimeState,
@@ -153,7 +155,12 @@ function getAuthenticatedUser(req) {
 
 function hasStrictOperatorAuth(req) {
   const token = process.env.API_AUTH_TOKEN;
-  if (!token) return true;
+  if (!token) {
+    // Development/test self-hosted mode stays open for convenience, but a
+    // production deployment without a configured operator token must not
+    // silently expose operator endpoints to the network.
+    return process.env.NODE_ENV !== 'production';
+  }
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
   const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
@@ -161,9 +168,15 @@ function hasStrictOperatorAuth(req) {
   return Boolean(hasValidSessionCookie(req, token) || (provided && safeEqual(provided, token)));
 }
 
+const OPERATOR_ROLES = new Set(['ADMIN', 'OPERATOR']);
+
+function isOperatorRole(user) {
+  return Boolean(user && OPERATOR_ROLES.has(String(user.role || '').toUpperCase()));
+}
+
 function isOperatorAuthenticated(req) {
   if (hasStrictOperatorAuth(req)) return true;
-  return Boolean(getAuthenticatedUser(req));
+  return isOperatorRole(getAuthenticatedUser(req));
 }
 
 function asyncHandler(fn) {
@@ -212,6 +225,19 @@ apiRouter.get('/auth/session', (req, res) => {
 
 apiRouter.post('/auth/register', (req, res) => {
   try {
+    authService.enforceActionLimit(`register:${req.ip || 'local'}`, { max: 10, windowMs: 60 * 60 * 1000 });
+    const isProduction = process.env.NODE_ENV === 'production';
+    const bootstrap = db.countUsers() === 0;
+    const openRegistration = process.env.ALLOW_OPEN_REGISTRATION === 'true';
+    const operatorInitiated = isOperatorAuthenticated(req);
+    if (isProduction && !bootstrap && !openRegistration && !operatorInitiated) {
+      return res.status(403).json({
+        error: {
+          code: 'REGISTRATION_CLOSED',
+          message: 'Self-registration is closed. Ask the instance operator to create your account.'
+        }
+      });
+    }
     const out = authService.register(req.body || {});
     setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
     res.status(201).json({
@@ -250,9 +276,12 @@ apiRouter.post('/auth/verify-email', (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required to verify email.' } });
   try {
+    authService.enforceActionLimit(`verify:${user.id}`, { max: 10, windowMs: 15 * 60 * 1000 });
     const updated = authService.verifyEmail(user.id, req.body?.code);
+    authService.clearActionLimit(`verify:${user.id}`);
     res.json({ data: { user: updated } });
   } catch (err) {
+    if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
     res.status(err.statusCode || 400).json({ error: { code: err.code || 'VERIFY_ERROR', message: err.message } });
   }
 });
@@ -261,6 +290,7 @@ apiRouter.post('/auth/resend-verification', (req, res) => {
   const user = getAuthenticatedUser(req);
   if (!user) return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'Sign in required.' } });
   try {
+    authService.enforceActionLimit(`resend:${user.id}`, { max: 3, windowMs: 15 * 60 * 1000 });
     const result = authService.resendVerification(user.id);
     res.json({ data: result });
   } catch (err) {
@@ -269,16 +299,25 @@ apiRouter.post('/auth/resend-verification', (req, res) => {
 });
 
 apiRouter.post('/auth/forgot-password', (req, res) => {
-  const result = authService.forgotPassword(req.body?.email);
-  res.json({ data: result });
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    authService.enforceActionLimit(`forgot:${req.ip || 'local'}:${email}`, { max: 5, windowMs: 15 * 60 * 1000 });
+    const result = authService.forgotPassword(req.body?.email);
+    res.json({ data: result });
+  } catch (err) {
+    if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'FORGOT_ERROR', message: err.message } });
+  }
 });
 
 apiRouter.post('/auth/reset-password', (req, res) => {
   try {
+    authService.enforceActionLimit(`reset:${req.ip || 'local'}`, { max: 10, windowMs: 15 * 60 * 1000 });
     const out = authService.resetPassword(req.body || {});
     setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
     res.json({ data: { authenticated: true, user: out.user } });
   } catch (err) {
+    if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
     res.status(err.statusCode || 400).json({ error: { code: err.code || 'RESET_ERROR', message: err.message } });
   }
 });
@@ -898,6 +937,35 @@ apiRouter.delete('/vault/brokers/:id', requireOperatorAuth, (req, res) => {
 });
 
 // 4D. Risk Firewall & Paper Execution Desk
+apiRouter.get('/risk/session-state', (req, res) => {
+  const cfg = riskFirewall.getConfig();
+  res.json({ data: getNyseSessionState(Date.now(), cfg) });
+});
+
+apiRouter.post('/risk/check-batch', requireOperatorAuth, (req, res) => {
+  const orders = Array.isArray(req.body?.orders) ? req.body.orders.slice(0, 25) : [];
+  if (orders.length === 0) {
+    return res.status(400).json({ error: { code: 'INVALID_BATCH', message: 'Provide a non-empty orders array (max 25).' } });
+  }
+  const cfg = riskFirewall.getConfig();
+  const acct = db.paperAccount;
+  const quotesBySymbol = {};
+  for (const o of orders) {
+    const sym = validateSymbolParam(o?.symbol);
+    if (sym) {
+      const tick = db.getLatestTick(sym);
+      if (tick?.price > 0) quotesBySymbol[sym] = { price: tick.price, timestamp: tick.timestamp };
+    }
+  }
+  const result = evaluateBatchExecutionRules(orders, {
+    account: acct,
+    config: cfg,
+    asOf: Date.now(),
+    quotesBySymbol
+  });
+  res.json({ data: result });
+});
+
 apiRouter.get('/risk/config', requireOperatorAuth, (req, res) => {
   res.json({ data: riskFirewall.getConfig() });
 });

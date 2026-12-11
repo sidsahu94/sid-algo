@@ -27,8 +27,41 @@ export class AuthService {
   constructor(db) {
     this.db = db;
     this.loginAttempts = new Map();
+    this.actionAttempts = new Map();
     this.maxFailures = 5;
     this.lockoutMs = 15 * 60 * 1000;
+  }
+
+  /**
+   * Sliding-window limiter for sensitive account actions (verification,
+   * password recovery). Separate from login lockout so a stolen session cannot
+   * brute-force short codes or spam recovery without bound.
+   */
+  enforceActionLimit(key, { max = 10, windowMs = 15 * 60 * 1000 } = {}) {
+    const now = Date.now();
+    const bucket = this.actionAttempts.get(key);
+    const inWindow = bucket && (now - bucket.firstAt) < windowMs ? bucket : { count: 0, firstAt: now };
+    if (inWindow.count >= max) {
+      const retrySec = Math.max(1, Math.ceil((inWindow.firstAt + windowMs - now) / 1000));
+      const err = new Error(`Too many attempts. Retry in ${retrySec}s.`);
+      err.statusCode = 429;
+      err.code = 'RATE_LIMITED';
+      err.retryAfterSec = retrySec;
+      throw err;
+    }
+    inWindow.count += 1;
+    this.actionAttempts.set(key, inWindow);
+    if (this.actionAttempts.size > 5000) {
+      let evict = 500;
+      for (const oldKey of this.actionAttempts.keys()) {
+        this.actionAttempts.delete(oldKey);
+        if (--evict <= 0) break;
+      }
+    }
+  }
+
+  clearActionLimit(key) {
+    this.actionAttempts.delete(key);
   }
 
   getSigningSecret() {
@@ -65,8 +98,15 @@ export class AuthService {
   }
 
   createUserSessionCookieValue(userId) {
+    const user = this.db.findUserById(userId);
     const exp = Date.now() + USER_SESSION_TTL_MS;
-    const payload = Buffer.from(JSON.stringify({ uid: userId, exp }), 'utf8').toString('base64url');
+    const payload = Buffer.from(JSON.stringify({
+      uid: userId,
+      exp,
+      // Server-side revocation counter: bumping the user's sessionVersion
+      // invalidates every previously issued cookie immediately.
+      v: Number(user?.sessionVersion || 0)
+    }), 'utf8').toString('base64url');
     const sig = crypto.createHmac('sha256', this.getSigningSecret()).update(payload).digest('hex');
     return `${payload}.${sig}`;
   }
@@ -81,10 +121,21 @@ export class AuthService {
       const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
       if (!parsed?.uid || !Number.isFinite(parsed.exp) || parsed.exp < Date.now()) return null;
       const user = this.db.findUserById(parsed.uid);
-      return user ? this.toPublicUser(user) : null;
+      if (!user) return null;
+      // Reject cookies issued before the latest revocation/password reset.
+      if (Number(parsed.v || 0) !== Number(user.sessionVersion || 0)) return null;
+      return this.toPublicUser(user);
     } catch {
       return null;
     }
+  }
+
+  revokeUserSessions(userId) {
+    const user = this.db.findUserById(userId);
+    if (!user) return null;
+    return this.db.updateUser(userId, {
+      sessionVersion: Number(user.sessionVersion || 0) + 1
+    });
   }
 
   _checkRateLimit(key) {
@@ -149,7 +200,8 @@ export class AuthService {
       throw err;
     }
 
-    const verifyCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const verifyCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+    const isFirstUser = this.db.countUsers() === 0;
     const user = {
       id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
       email: cleanEmail,
@@ -161,7 +213,11 @@ export class AuthService {
       resetTokenHash: null,
       resetExpiresAt: null,
       onboardingComplete: false,
-      role: 'TRADER',
+      sessionVersion: 0,
+      // The bootstrap account owns the single-operator terminal. Later
+      // self-registered accounts are plain traders and cannot reach
+      // money/config/vault endpoints.
+      role: isFirstUser ? 'ADMIN' : 'TRADER',
       preferences: {
         preferredMarket: 'CRYPTO',
         experienceLevel: 'INTERMEDIATE',
@@ -194,7 +250,9 @@ export class AuthService {
         notice: smtpConfigured
           ? 'Verification code dispatched to your registered email.'
           : 'No external SMTP mailer is configured on this self-hosted instance. Enter the verification code below to confirm your address.',
-        ...(process.env.NODE_ENV !== 'production' || !smtpConfigured ? { localVerificationCode: verifyCode } : {})
+        // Never leak verification codes over the API in production. Local
+        // self-hosted development may surface them for convenience.
+        ...(process.env.NODE_ENV !== 'production' ? { localVerificationCode: verifyCode } : {})
       }
     };
   }
@@ -261,7 +319,7 @@ export class AuthService {
       err.statusCode = 404;
       throw err;
     }
-    const verifyCode = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const verifyCode = crypto.randomBytes(4).toString('hex').toUpperCase();
     this.db.updateUser(user.id, {
       verifyTokenHash: hashToken(verifyCode),
       verifyExpiresAt: Date.now() + 24 * 60 * 60 * 1000
@@ -272,7 +330,7 @@ export class AuthService {
       notice: smtpConfigured
         ? 'A fresh verification code has been dispatched.'
         : 'Self-hosted mode (no SMTP): use this verification code directly.',
-      ...(process.env.NODE_ENV !== 'production' || !smtpConfigured ? { localVerificationCode: verifyCode } : {})
+      ...(process.env.NODE_ENV !== 'production' ? { localVerificationCode: verifyCode } : {})
     };
   }
 
@@ -289,7 +347,7 @@ export class AuthService {
       };
     }
 
-    const resetToken = crypto.randomBytes(12).toString('hex').toUpperCase();
+    const resetToken = crypto.randomBytes(16).toString('hex').toUpperCase();
     this.db.updateUser(user.id, {
       resetTokenHash: hashToken(resetToken),
       resetExpiresAt: Date.now() + 15 * 60 * 1000
@@ -332,7 +390,10 @@ export class AuthService {
     const updated = this.db.updateUser(user.id, {
       passwordHash: this.hashPassword(rawPass),
       resetTokenHash: null,
-      resetExpiresAt: null
+      resetExpiresAt: null,
+      // Every existing session/token issued under the old password is now
+      // revoked; the caller receives a fresh cookie below.
+      sessionVersion: Number(user.sessionVersion || 0) + 1
     });
     this.db.recordAudit?.('AuthService', 'PASSWORD_RESET_COMPLETED', { userId: user.id });
     return {

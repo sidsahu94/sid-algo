@@ -297,7 +297,17 @@ export class PaperBrokerService {
       let shouldRestPending = false;
       const isTriggeredStop = isInternalTrigger && orderRequest._triggerOrderType === 'STOP_MARKET';
       if (isInternalTrigger && !isTriggeredStop) {
-        fillPrice = Number(orderRequest.limitPrice || liveTick?.price);
+        // A resting limit that triggers should fill at the limit or better,
+        // never worse, using the executable side of the book.
+        const limitPx = Number(orderRequest.limitPrice);
+        const basePx = Number(liveTick?.price);
+        const askPx = (Number.isFinite(liveTick?.ask) && liveTick.ask > 0) ? liveTick.ask : basePx;
+        const bidPx = (Number.isFinite(liveTick?.bid) && liveTick.bid > 0) ? liveTick.bid : basePx;
+        if (Number.isFinite(limitPx) && limitPx > 0 && Number.isFinite(basePx) && basePx > 0) {
+          fillPrice = side === 'BUY' ? Math.min(limitPx, askPx) : Math.max(limitPx, bidPx);
+        } else {
+          fillPrice = Number.isFinite(limitPx) && limitPx > 0 ? limitPx : basePx;
+        }
       } else if (orderType === 'MARKET' || isTriggeredStop) {
         if (!liveTick || !Number.isFinite(liveTick.price) || liveTick.price <= 0) {
           if (isTriggeredStop && Number.isFinite(orderRequest.limitPrice)) {
@@ -658,13 +668,15 @@ export class PaperBrokerService {
     const pendingList = Array.isArray(this.db.paperAccount?.pendingOrders) ? [...this.db.paperAccount.pendingOrders] : [];
     for (const p of pendingList) {
       if (p.symbol !== tick.symbol) continue;
+      const pendingAsk = (Number.isFinite(tick.ask) && tick.ask > 0) ? tick.ask : tick.price;
+      const pendingBid = (Number.isFinite(tick.bid) && tick.bid > 0) ? tick.bid : tick.price;
       const hitLimit = p.orderType === 'LIMIT' && (
-        (p.side === 'BUY' && tick.price <= p.triggerPrice) ||
-        (p.side === 'SELL' && tick.price >= p.triggerPrice)
+        (p.side === 'BUY' && pendingAsk <= p.triggerPrice) ||
+        (p.side === 'SELL' && pendingBid >= p.triggerPrice)
       );
       const hitStop = (p.orderType === 'STOP_MARKET' || p.orderType === 'STOP_LIMIT') && (
-        (p.side === 'BUY' && tick.price >= p.triggerPrice) ||
-        (p.side === 'SELL' && tick.price <= p.triggerPrice)
+        (p.side === 'BUY' && pendingAsk >= p.triggerPrice) ||
+        (p.side === 'SELL' && pendingBid <= p.triggerPrice)
       );
       if (hitLimit || hitStop) {
         if (p.orderType === 'STOP_LIMIT') {
@@ -781,7 +793,7 @@ export class PaperBrokerService {
         if (unrealized !== null && pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
           this.closePosition(pos.id, effBid, 'MARGIN_LIQUIDATION', { internalTrigger: true });
           trailingBroadcastNeeded = false;
-        } else if (pos.stopLoss && tick.price <= pos.stopLoss) {
+        } else if (pos.stopLoss && effBid <= pos.stopLoss) {
           const slFill = Math.min(pos.stopLoss, effBid);
           this.closePosition(pos.id, slFill, 'STOP_LOSS_HIT', { internalTrigger: true });
           trailingBroadcastNeeded = false;
@@ -801,7 +813,7 @@ export class PaperBrokerService {
         if (unrealized !== null && pos.marginUsed > 0 && spec.defaultLeverage > 1 && (pos.marginUsed + unrealized) <= (pos.marginUsed * 0.5)) {
           this.closePosition(pos.id, effAsk, 'MARGIN_LIQUIDATION', { internalTrigger: true });
           trailingBroadcastNeeded = false;
-        } else if (pos.stopLoss && tick.price >= pos.stopLoss) {
+        } else if (pos.stopLoss && effAsk >= pos.stopLoss) {
           const slFill = Math.max(pos.stopLoss, effAsk);
           this.closePosition(pos.id, slFill, 'STOP_LOSS_HIT', { internalTrigger: true });
           trailingBroadcastNeeded = false;

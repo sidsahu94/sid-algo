@@ -70,36 +70,38 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
         <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Live News, SEC EDGAR Fundamentals &amp; Economic Calendar
+          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
+            Live News, SEC EDGAR Filings &amp; Economic Calendar
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Real-time RSS headline stream, US 10-Q/10-K XBRL Fundamentals, and live weekly USD Calendar Embargoes.
+            RSS headline stream, US 10-Q/10-K XBRL fundamentals, and live weekly calendar embargoes
           </span>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input
             aria-label="Filter news headlines"
+            name="news-search"
+            autoComplete="off"
             value={newsSearch}
             onChange={(e) => setNewsSearch(e.target.value)}
-            placeholder="Search news or ticker..."
-            style={{ padding: '6px 10px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+            placeholder="Search news or ticker…"
+            style={{ padding: '6px 10px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}
           />
-          <select aria-label="Filter calendar currency" value={currencyFilter} onChange={(e) => setCurrencyFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+          <select aria-label="Filter calendar currency" value={currencyFilter} onChange={(e) => setCurrencyFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
             <option value="ALL">All Currencies</option>
             <option value="USD">USD</option>
             <option value="EUR">EUR</option>
             <option value="GBP">GBP</option>
             <option value="JPY">JPY</option>
           </select>
-          <select aria-label="Filter event impact" value={impactFilter} onChange={(e) => setImpactFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+          <select aria-label="Filter event impact" value={impactFilter} onChange={(e) => setImpactFilter(e.target.value)} style={{ padding: '6px 8px', fontSize: '12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
             <option value="ALL">All Impact</option>
             <option value="RED">High (RED)</option>
             <option value="ORANGE">Medium</option>
             <option value="YELLOW">Low</option>
           </select>
-          <button onClick={loadFeed} disabled={loading} className="btn btn-primary">
-            {loading ? 'Refreshing...' : '↻ Refresh Intel'}
+          <button type="button" onClick={loadFeed} disabled={loading} className="btn btn-primary">
+            {loading ? 'Refreshing…' : 'Refresh Intel'}
           </button>
         </div>
       </div>
@@ -151,12 +153,12 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
       )}
 
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-cyan)' }}>
-            Breaking Headlines ({filteredHeadlines.length})
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-cyan)' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
+            Breaking headlines ({filteredHeadlines.length})
           </h3>
           {filteredHeadlines.map((h) => (
-            <div key={h.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', borderLeft: '3px solid var(--accent-cyan)' }}>
+            <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', borderLeft: '3px solid var(--accent-cyan)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
                 <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', fontSize: '10px' }}>{h.ticker}</span>
                 <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
@@ -164,11 +166,11 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
                 </span>
               </div>
               {isSafeHttpUrl(h.link) ? (
-                <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
+                <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
                   {h.title}
                 </a>
               ) : (
-                <span style={{ color: '#f1f5f9', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
+                <span style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
                   {h.title}
                 </span>
               )}
@@ -183,9 +185,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
           ))}
         </div>
 
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-amber)' }}>
-            Economic Calendar &amp; Historical Reactions ({calSource || 'UNAVAILABLE'})
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-gold)' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+            Economic calendar &amp; historical reactions ({calSource || 'UNAVAILABLE'})
           </h3>
           {filteredCalendar.map(evt => {
             const iw = evt.impactWindow;
@@ -197,7 +199,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
               : computeObservedEventMove(evt.scheduledTime);
             const isFuture = evt.scheduledTime > Date.now();
             return (
-              <div key={evt.id} style={{ padding: '10px', background: 'rgba(0,0,0,0.28)', borderRadius: '5px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div key={evt.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>

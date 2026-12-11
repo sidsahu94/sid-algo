@@ -62,14 +62,14 @@ export function ChartsPage({
             aria-label="Chart instrument"
             value={selectedSymbol}
             onChange={(e) => setSelectedSymbol(e.target.value)}
-            style={{ padding: '5px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px' }}
+            style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}
           >
             {symbolOptions.map((sym) => (
               <option key={sym} value={sym}>{sym}</option>
             ))}
           </select>
 
-          <div style={{ display: 'flex', gap: '3px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
@@ -80,10 +80,11 @@ export function ChartsPage({
                   borderRadius: '4px',
                   border: '1px solid var(--border-color)',
                   fontSize: '11px',
-                  fontWeight: 700,
+                  fontWeight: 600,
                   cursor: 'pointer',
+                  touchAction: 'manipulation',
                   background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                  color: selectedTimeframe === tf ? '#101316' : 'var(--text-muted)'
+                  color: selectedTimeframe === tf ? 'var(--on-accent)' : 'var(--text-muted)'
                 }}
               >
                 {tf}

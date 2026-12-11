@@ -226,12 +226,12 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
       )}
 
       {/* Strategy Details Modal */}
-      {detailStrat && (
+          {detailStrat && (
         <div className="modal-backdrop" onClick={() => setDetailStrat(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="strat-detail-title" className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
               <div>
-                <h3 style={{ fontSize: '16px', fontWeight: 800 }}>{detailStrat.name}</h3>
+                <h3 id="strat-detail-title" style={{ fontSize: '16px', fontWeight: 600 }}>{detailStrat.name}</h3>
                 <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{detailStrat.styleTag || detailStrat.category} · Version {detailStrat.version}</span>
               </div>
               <button type="button" onClick={() => setDetailStrat(null)} className="btn" style={{ padding: '4px 10px' }}>Close</button>

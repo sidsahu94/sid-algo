@@ -157,6 +157,34 @@ test('Scanner, TimeMachine, Analysis, Signals, and Risk API endpoints respond ac
     // 4. Risk Size & Portfolio endpoint
     const portRes = await fetch(`http://localhost:${port}/api/paper/portfolio`);
     assert.equal(portRes.status, 200);
+
+    // 5. Execution Rules NYSE session-state endpoint
+    const ssRes = await fetch(`http://localhost:${port}/api/risk/session-state`);
+    assert.equal(ssRes.status, 200);
+    const ssJson = await ssRes.json();
+    assert.ok(ssJson.data);
+    assert.equal(typeof ssJson.data.isOpen, 'boolean');
+    assert.equal(typeof ssJson.data.inEntryWindow, 'boolean');
+    assert.equal(typeof ssJson.data.nyDate, 'string');
+    assert.ok(ssJson.data.nyTimeHHMM >= 0);
+
+    // 6. Batch execution rule evaluation endpoint (intra-batch duplicate detection)
+    const batchRes = await fetch(`http://localhost:${port}/api/risk/check-batch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        orders: [
+          { symbol: 'BTCUSDT', side: 'BUY', qty: 0.05, entryPrice: 50000, stopLoss: 49000, takeProfit: 52500 },
+          { symbol: 'BTCUSDT', side: 'BUY', qty: 0.05, entryPrice: 50000, stopLoss: 49000, takeProfit: 52500 }
+        ]
+      })
+    });
+    assert.equal(batchRes.status, 200);
+    const batchJson = await batchRes.json();
+    assert.equal(batchJson.data.results.length, 2);
+    assert.equal(batchJson.data.results[0].allowed, true);
+    assert.equal(batchJson.data.results[1].allowed, false);
+    assert.equal(batchJson.data.results[1].reasonCode, 'BATCH_DUPLICATE_SYMBOL');
   } finally {
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));

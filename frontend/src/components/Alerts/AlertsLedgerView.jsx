@@ -169,21 +169,21 @@ export function AlertsLedgerView({ onNotice }) {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '18px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '10px' }}>
         <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
-            Alerts Engine, SHA-256 Signal Ledger & Provider Console
+          <h2 style={{ fontSize: '16px', fontWeight: 600 }}>
+            Alerts Engine, SHA-256 Signal Ledger &amp; Provider Console
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Manage real-time alert rules, verify cryptographic signal transitions, and monitor live feed provider latency.
+            Manage real-time alert rules, verify cryptographic signal transitions, and monitor live feed provider latency
           </span>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <button onClick={handleVerifyChain} className="btn btn-primary">🔐 Verify SHA-256 Ledger</button>
-          <button onClick={handleDownloadBackup} className="btn">⬇ Export Backup JSON</button>
+          <button type="button" onClick={handleVerifyChain} className="btn btn-primary">Verify SHA-256 Ledger</button>
+          <button type="button" onClick={handleDownloadBackup} className="btn">Export Backup JSON</button>
           <label className="btn" style={{ cursor: 'pointer' }}>
-            ⬆ Restore Backup
+            Restore Backup
             <input type="file" accept=".json" onChange={handleRestoreBackup} style={{ display: 'none' }} />
           </label>
-          <button onClick={loadAll} className="btn">↻ Refresh</button>
+          <button type="button" onClick={loadAll} className="btn">Refresh</button>
         </div>
       </div>
 

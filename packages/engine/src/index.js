@@ -40,6 +40,7 @@ export * from './confluence/Confluence.js';
 export * from './signals/SignalEngine.js';
 export * from './signals/AlgoAnalyzer.js';
 export * from './risk/RiskEngine.js';
+export * from './risk/ExecutionRules.js';
 
 export * from './replay/ReplayEngine.js';
 export * from './backtest/Metrics.js';

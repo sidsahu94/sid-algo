@@ -30,7 +30,7 @@ export class DataHealthTracker {
     if (!symbol) return;
     const rawLag = ingestTimestamp - tickTimestamp;
     const lagMs = Number.isFinite(rawLag) ? Math.max(0, rawLag) : 0;
-    if (Number.isFinite(rawLag) && !meta.isSynthetic) {
+    if (Number.isFinite(rawLag) && !meta.isSynthetic && meta.latencyEligible !== false) {
       this.latencies.push(lagMs);
       if (this.latencies.length > 1000) this.latencies.shift();
     }

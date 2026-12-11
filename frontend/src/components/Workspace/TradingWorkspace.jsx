@@ -163,11 +163,11 @@ export function TradingWorkspace({
     >
       <div style={{ padding: '8px 10px', borderBottom: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px', background: 'var(--bg-secondary)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
-            {activeItem?.assetClass || 'MARKET'} / {selectedSymbol}
+          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+            {activeItem?.assetClass || 'Market'} · {selectedSymbol}
           </span>
-          <button type="button" onClick={() => setLeftCollapsed(true)} className="btn" style={{ padding: '1px 6px', fontSize: '10px' }} title="Collapse Watchlist Panel">
-            ✕
+          <button type="button" onClick={() => setLeftCollapsed(true)} className="btn" aria-label="Collapse watchlist panel" style={{ minHeight: '24px', padding: '2px 6px', fontSize: '11px' }} title="Collapse Watchlist Panel">
+            ×
           </button>
         </div>
         <select
@@ -207,21 +207,21 @@ export function TradingWorkspace({
     >
       <div className="card">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-          <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
+          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-gold)' }}>
             AI Intelligence ({selectedSymbol} · {selectedTimeframe})
           </span>
           <div style={{ display: 'flex', gap: '4px' }}>
-            <button onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }} title="Toggle favorite">
+            <button type="button" aria-label={userPrefs.favoriteSymbols?.includes(selectedSymbol) ? `Remove ${selectedSymbol} from favorites` : `Add ${selectedSymbol} to favorites`} onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }} title="Toggle favorite">
               {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? '★' : '☆'}
             </button>
-            <button aria-label="Copy AI Brief" onClick={onCopyAiBrief} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+            <button type="button" aria-label="Copy AI Brief" onClick={onCopyAiBrief} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
               {copiedBrief ? '✓' : 'Brief'}
             </button>
-            <button aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ padding: '2px 7px', fontSize: '10px' }}>
+            <button type="button" aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
               ↻
             </button>
-            <button type="button" onClick={() => setRightCollapsed(true)} className="btn" style={{ padding: '2px 6px', fontSize: '10px' }} title="Collapse AI Panel">
-              ✕
+            <button type="button" aria-label="Collapse AI Panel" onClick={() => setRightCollapsed(true)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }} title="Collapse AI Panel">
+              ×
             </button>
           </div>
         </div>
@@ -229,10 +229,10 @@ export function TradingWorkspace({
         {/* Headline Decision Card + Timestamp/Source */}
         <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-            <div style={{ fontSize: '17px', fontWeight: 800, color: sigStateColor }}>
-              {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'ANALYZING...'}
+            <div style={{ fontSize: '17px', fontWeight: 600, color: sigStateColor }}>
+              {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'Analyzing…'}
             </div>
-            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 700 }}>
+            <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 600 }}>
               {sig?.score ?? 0}/100
             </div>
           </div>
@@ -292,10 +292,12 @@ export function TradingWorkspace({
           </summary>
           <input
             aria-label="Search indicators"
+            name="indicator-filter"
+            autoComplete="off"
             value={indicatorFilter}
             onChange={(e) => setIndicatorFilter(e.target.value)}
-            placeholder="Filter indicator..."
-            style={{ width: '100%', padding: '4px 7px', fontSize: '11px', marginBottom: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+            placeholder="Filter indicator…"
+            style={{ width: '100%', padding: '6px 8px', fontSize: '11px', marginBottom: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}
           />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '5px', fontSize: '11px' }}>
             {indicatorRows.map((row) => (

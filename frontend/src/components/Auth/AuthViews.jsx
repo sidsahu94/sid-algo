@@ -3,10 +3,10 @@ import React, { useState } from 'react';
 function AuthBrandHeader({ title, subtitle, onNavigate }) {
   return (
     <div style={{ textAlign: 'center', marginBottom: '6px' }}>
-      <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
-        <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '62px', width: 'auto', objectFit: 'contain', borderRadius: '6px' }} />
+      <button type="button" onClick={() => onNavigate('/')} aria-label="Return to landing page" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+        <img src="/logo-sid-algo.png" width="136" height="62" alt="SID ALGO" style={{ height: '62px', width: 'auto', objectFit: 'contain', borderRadius: '6px' }} />
       </button>
-      <h1 style={{ fontSize: '20px', fontWeight: 800, marginTop: '10px' }}>{title}</h1>
+      <h1 style={{ fontSize: '20px', fontWeight: 600, marginTop: '12px' }}>{title}</h1>
       <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>{subtitle}</p>
     </div>
   );
@@ -77,16 +77,16 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
               </div>
             </>
           ) : (
-            <div>
-              <label htmlFor="auth-op-token" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>OPERATOR API_AUTH_TOKEN</label>
-              <input id="auth-op-token" type="password" required value={opToken} onChange={(e) => setOpToken(e.target.value)} placeholder="Paste instance operator token..." style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '13px' }} />
-            </div>
+              <div>
+                <label htmlFor="auth-op-token" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Operator API token</label>
+                <input id="auth-op-token" type="password" required value={opToken} onChange={(e) => setOpToken(e.target.value)} placeholder="Paste instance operator token…" style={{ width: '100%', padding: '9px 11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '13px' }} />
+              </div>
           )}
 
-          {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
+          {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '6px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
 
           <button type="submit" disabled={submitting} className="btn btn-primary" style={{ padding: '10px', fontSize: '13px' }}>
-            {submitting ? 'Authenticating...' : (mode === 'OPERATOR' ? 'Unlock Operator Session' : 'Sign In')}
+            {submitting ? 'Authenticating…' : (mode === 'OPERATOR' ? 'Unlock Operator Session' : 'Sign In')}
           </button>
         </form>
 
@@ -166,7 +166,7 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
           {error && <div role="alert" style={{ padding: '8px 10px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', borderRadius: '5px', color: 'var(--accent-red)', fontSize: '12px' }}>{error}</div>}
 
           <button type="submit" disabled={submitting} className="btn btn-primary" style={{ padding: '10px', fontSize: '13px' }}>
-            {submitting ? 'Creating Account...' : 'Create Account'}
+            {submitting ? 'Creating Account…' : 'Create Account'}
           </button>
         </form>
 
@@ -242,7 +242,7 @@ export function VerifyEmailView({ user, onVerifyEmail, onResendVerification, onN
           {err && <div style={{ color: 'var(--accent-red)', fontSize: '12px' }}>{err}</div>}
           {msg && <div style={{ color: 'var(--accent-cyan)', fontSize: '12px' }}>{msg}</div>}
           <button type="submit" disabled={busy} className="btn btn-primary" style={{ padding: '10px' }}>
-            {busy ? 'Verifying...' : 'Confirm Email & Continue'}
+            {busy ? 'Verifying…' : 'Confirm Email & Continue'}
           </button>
         </form>
 

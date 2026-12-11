@@ -583,6 +583,43 @@ export function getSymbolSpec(symbol) {
       };
     }
 
+    // Auto-classify USD-quoted crypto majors (BTCUSD, ETHUSD, SOLUSD …).
+    // Without this, a 3+3 FX regex or the generic equity fallback would
+    // mislabel them, giving crypto the wrong contract size and session clock.
+    const KNOWN_USD_COINS = new Set([
+      'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'AVAX', 'DOT', 'LINK',
+      'LTC', 'BCH', 'XLM', 'TRX', 'HBAR', 'SHIB', 'PEPE', 'MATIC', 'TON',
+      'NEAR', 'ATOM', 'ETC', 'UNI', 'APT', 'ARB', 'OP', 'SUI', 'INJ', 'SEI'
+    ]);
+    const usdCoinMatch = canonical.match(/^([A-Z0-9]{2,10})USD$/);
+    if (usdCoinMatch && KNOWN_USD_COINS.has(usdCoinMatch[1])) {
+      const base = usdCoinMatch[1];
+      const isSubDollar = ['DOGE', 'SHIB', 'PEPE', 'ADA', 'XLM', 'TRX', 'HBAR'].includes(base);
+      const precision = isSubDollar ? 5 : 2;
+      const tickSize = isSubDollar ? 0.00001 : 0.01;
+      return {
+        symbol: canonical,
+        name: `${base} / US Dollar`,
+        assetClass: 'CRYPTO',
+        quoteCurrency: 'USD',
+        baseCurrency: base,
+        contractSize: 1.0,
+        tickSize,
+        tickValuePerLot: tickSize,
+        pipSize: tickSize * 10,
+        pipValuePerLot: tickSize * 10,
+        minLot: isSubDollar ? 1 : 0.01,
+        lotStep: isSubDollar ? 1 : 0.01,
+        maxLot: 100000,
+        pricePrecision: precision,
+        defaultLeverage: 5,
+        marginRate: 0.2,
+        volumeType: 'REAL',
+        dailyCloseHourUTC: 0,
+        weekendGaps: false
+      };
+    }
+
     // Auto-classify Indian NSE / BSE equities
     const upperRaw = String(symbol || '').toUpperCase();
     if (upperRaw.endsWith('.NS') || upperRaw.endsWith('.BO')) {

@@ -7,6 +7,7 @@
 
 import crypto from 'node:crypto';
 import { getSymbolSpec, getCommissionSchedule } from '@trading-platform/shared';
+import { getNyseSessionState } from '@trading-platform/engine';
 
 const ALLOWED_CONFIG_SCHEMA = {
   budget: { type: 'number', min: 100, max: 100000000 },
@@ -32,22 +33,6 @@ const ALLOWED_CONFIG_SCHEMA = {
   flat_by: { type: 'time' },
   blocked: { type: 'stringArray' }
 };
-
-function getNewYorkHHMM(ts = Date.now()) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'America/New_York',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false
-    }).formatToParts(new Date(ts));
-    const h = parts.find(p => p.type === 'hour')?.value || '00';
-    const m = parts.find(p => p.type === 'minute')?.value || '00';
-    return `${h}:${m}`;
-  } catch {
-    return '12:00';
-  }
-}
 
 export function getQuoteToUsdRate(spec, price, db = null) {
   if (!spec || !spec.quoteCurrency || ['USD', 'USDT', 'USDC'].includes(spec.quoteCurrency)) {
@@ -420,12 +405,19 @@ export class RiskFirewallService {
       }
     }
 
-    // Gate 12: Enforce US Equity Window, flat_by Cutoff & PDT Guard when toggled on
+    // Gate 12: Enforce US Equity Window, NYSE Holidays, Early-Close 3h shift, flat_by Cutoff & PDT Guard
     const isEquity = spec.assetClass === 'EQUITY' || spec.assetClass === 'ETF';
     if (isEquity && cfg.enforce_equity_window) {
-      const hhmm = getNewYorkHHMM();
-      if (hhmm < (cfg.no_entries_before || '09:45') || hhmm > (cfg.no_entries_after || '15:30') || (cfg.flat_by && hhmm >= cfg.flat_by)) {
-        reasons.push(`window: Outside allowed US Equity window (${cfg.no_entries_before}–${cfg.no_entries_after} / flat_by ${cfg.flat_by} ET; current ${hhmm} ET).`);
+      const session = getNyseSessionState(Date.now(), cfg);
+      if (!session.inTradingWindow) {
+        const detail = session.isHoliday
+          ? `NYSE holiday (${session.holidayName})`
+          : session.isWeekend
+            ? 'NYSE weekend closed'
+            : `Outside allowed US Equity window (${session.effectiveBefore}–${session.effectiveAfter} / flat_by ${session.effectiveFlatBy} ET; current ${session.nyHHMM} ET)`;
+        reasons.push(`window: ${detail}.`);
+      } else if (session.isEarlyClose) {
+        warnings.push(`NYSE 1:00 p.m. ET early close today (${session.earlyCloseReason}); entry window shifted to ${session.effectiveAfter} ET.`);
       }
     }
     if (isEquity && cfg.pdt_guard && acct.cash < 25000 && acct.tradesToday >= 3) {

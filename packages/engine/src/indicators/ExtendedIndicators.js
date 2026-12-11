@@ -33,8 +33,12 @@ export function calculateMFI(candles, period = 14) {
       if (tp[j] > tp[j - 1]) posFlow += mf[j];
       else if (tp[j] < tp[j - 1]) negFlow += mf[j];
     }
-    if (negFlow === 0) res[i] = 100;
-    else {
+    if (posFlow === 0 && negFlow === 0) {
+      // Perfectly flat money flow carries no directional information.
+      res[i] = 50;
+    } else if (negFlow === 0) {
+      res[i] = 100;
+    } else {
       const ratio = posFlow / negFlow;
       res[i] = Number((100 - 100 / (1 + ratio)).toFixed(2));
     }

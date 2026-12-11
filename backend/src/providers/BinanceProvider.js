@@ -150,7 +150,10 @@ export class BinanceProvider extends MarketDataProvider {
     if (this.isClosing) return;
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
 
-    const streamParam = streams.join('/');
+    // Always follow the current desired subscription set so symbols added while
+    // the socket was down are included on reconnect.
+    const desiredStreams = Array.from(this.subscribedStreams?.size ? this.subscribedStreams : (streams || []));
+    const streamParam = desiredStreams.join('/');
     const url = `wss://stream.binance.com:9443/stream?streams=${streamParam}`;
 
     try {
@@ -158,7 +161,7 @@ export class BinanceProvider extends MarketDataProvider {
 
       this.ws.on('open', () => {
         this.reconnectAttempts = 0;
-        console.log(`[BinanceProvider] WebSocket connected to stream: ${streams.length} feeds`);
+        console.log(`[BinanceProvider] WebSocket connected to stream: ${desiredStreams.length} feeds`);
       });
 
       this.ws.on('message', (data) => {
@@ -255,7 +258,11 @@ export class BinanceProvider extends MarketDataProvider {
         transport: 'WS',
         priceSide: 'bid_ask',
         dataMode: 'LIVE',
-        isSynthetic: false
+        isSynthetic: false,
+        // Binance bookTicker has no exchange event time; Date.now() here is an
+        // ingest clock, so exclude it from latency statistics.
+        latencyEligible: false,
+        timestampSource: 'INGEST'
       };
       for (const sub of this.subscribers) {
         sub(event);
@@ -284,7 +291,6 @@ export class BinanceProvider extends MarketDataProvider {
   }
 
   subscribeSymbols(symbols = []) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const params = [];
     for (const s of symbols) {
       const lower = String(s || '').toLowerCase().replace(/[/_-]/g, '');
@@ -297,9 +303,31 @@ export class BinanceProvider extends MarketDataProvider {
         }
       }
     }
-    if (params.length > 0) {
+    // If the socket is down, the desired set is updated above and the
+    // reconnect path will include these streams.
+    if (params.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params, id: Date.now() }));
+      } catch {}
+    }
+  }
+
+  unsubscribeSymbols(symbols = []) {
+    const params = [];
+    for (const s of symbols) {
+      const lower = String(s || '').toLowerCase().replace(/[/_-]/g, '');
+      if (!lower) continue;
+      for (const suffix of ['@kline_1m', '@trade', '@bookTicker', '@miniTicker']) {
+        const stream = `${lower}${suffix}`;
+        if (this.subscribedStreams?.has(stream)) {
+          this.subscribedStreams.delete(stream);
+          params.push(stream);
+        }
+      }
+    }
+    if (params.length > 0 && this.ws && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ method: 'UNSUBSCRIBE', params, id: Date.now() }));
       } catch {}
     }
   }

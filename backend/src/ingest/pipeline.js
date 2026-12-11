@@ -11,6 +11,11 @@ import { CandleBuilder } from './CandleBuilder.js';
 import { dataHealthTracker } from './DataHealthTracker.js';
 import { db } from '../database/db.js';
 
+// Feeds that deliver authoritative exchange 1m klines. For these feeds the
+// candle builder must not aggregate 1m (or HTF volume) from raw ticks, or the
+// same volume gets counted twice and OHLC/volume flip-flops between sources.
+const AUTHORITATIVE_1M_KLINE_FEEDS = new Set(['bybit-spot', 'binance-spot']);
+
 export class IngestionPipeline {
   constructor(publishCallback, listeners = {}) {
     this.publish = publishCallback || (() => {});
@@ -63,12 +68,14 @@ export class IngestionPipeline {
     dataHealthTracker.recordTick(tick.symbol, tick.timestamp, Date.now(), {
       isSynthetic: tick.isSynthetic,
       dataMode: tick.dataMode,
-      transport
+      transport,
+      latencyEligible: tick.latencyEligible !== false
     });
 
     if (seqResult.isLate) {
-      // Late ticks do NOT overwrite live mark price or mutate newer forming bars
-      this.candleBuilder.processTick(tick, { skip1mFromTicks: tick.feed === 'bybit-spot' });
+      // A late tick may only revise an already-closed older bucket in the
+      // builder; it must never touch the live mark price or the newest bar.
+      this._applyTickToBuilder(tick);
       return;
     }
 
@@ -85,11 +92,19 @@ export class IngestionPipeline {
       this.onTickHook(tick);
     }
 
-    // Bybit sends authoritative kline.1 exchange volume via processRawCandle,
-    // so only roll ticks into forming HTF / or 1m if not exchange kline feed.
+    // Feeds with authoritative 1m klines own 1m OHLC and all HTF volume via
+    // rollup; ticks only sharpen HTF price (open/high/low/close).
     if (!tick.suspect) {
-      this.candleBuilder.processTick(tick, { skip1mFromTicks: tick.feed === 'bybit-spot' });
+      this._applyTickToBuilder(tick);
     }
+  }
+
+  _applyTickToBuilder(tick) {
+    const authoritative = AUTHORITATIVE_1M_KLINE_FEEDS.has(tick.feed);
+    this.candleBuilder.processTick(tick, {
+      skip1mFromTicks: authoritative,
+      volumeFromTicks: !authoritative
+    });
   }
 
   processRawCandle(rawCandle, feedId) {

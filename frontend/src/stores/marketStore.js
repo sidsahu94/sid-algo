@@ -749,15 +749,15 @@ export function useMarketStore() {
                 recentDecisions: [dec, ...(prev.recentDecisions || [])].slice(0, 30)
               } : prev);
               if (dec.action === 'EXECUTED') {
-                pushToast(`🤖 AutoTrader: ${dec.reason}`, 'success');
+                pushToast(`AutoTrader: ${dec.reason}`, 'success');
               }
             } else if (payload.type === 'alert.fired') {
               setUnreadAlerts((c) => c + 1);
-              pushToast(`🔔 ${payload.data?.message || 'Alert triggered'}`, 'info');
+              pushToast(payload.data?.message || 'Alert triggered', 'info');
             } else if (payload.type === 'ema_observer.alert') {
               setUnreadAlerts((c) => c + 1);
               setLastEmaAlert(payload.data);
-              pushToast(`◎ ${payload.data?.title || '10/200 EMA Observation'}`, 'info');
+              pushToast(payload.data?.title || '10/200 EMA Observation', 'info');
             } else if (payload.type === 'ema_observer.snapshot') {
               setLastEmaSnapshot(payload.data);
             }

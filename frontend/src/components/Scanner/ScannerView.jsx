@@ -1,4 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Icon } from '../Shell/Icons.jsx';
+
+function assetTagStyle(assetClass) {
+  if (assetClass === 'CRYPTO') return { bg: 'rgba(124, 140, 255, 0.14)', color: 'var(--accent-violet)', border: 'rgba(124, 140, 255, 0.30)' };
+  if (assetClass === 'FOREX') return { bg: 'rgba(56, 189, 248, 0.14)', color: 'var(--accent-sky)', border: 'rgba(56, 189, 248, 0.30)' };
+  if (assetClass === 'COMMODITY_METALS' || assetClass === 'COMMODITY_ENERGY') return { bg: 'rgba(214, 180, 106, 0.14)', color: 'var(--accent-gold)', border: 'rgba(214, 180, 106, 0.30)' };
+  return { bg: 'rgba(32, 201, 166, 0.14)', color: 'var(--accent-cyan)', border: 'rgba(32, 201, 166, 0.30)' };
+}
 
 export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDesk, onNotice }) {
   const [assetClass, setAssetClass] = useState('ALL');
@@ -24,15 +32,25 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
     runScan(assetClass, timeframe);
   }, [assetClass, timeframe]);
 
+  const counts = useMemo(() => {
+    const rows = scanData?.results || [];
+    return {
+      confirmed: rows.filter(r => r.signalState === 'CONFIRMED').length,
+      potential: rows.filter(r => r.signalState === 'POTENTIAL').length,
+      watch: rows.filter(r => r.signalState === 'WATCH').length,
+      noTrade: rows.filter(r => !['CONFIRMED', 'POTENTIAL', 'WATCH'].includes(r.signalState)).length
+    };
+  }, [scanData]);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '12px' }}>
         <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-            Live Multi-Market Algo Scanner &amp; Setup Screener
+          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
+            Multi-Market Setup Screener
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Scans Trend, HTF Alignment, Support/Resistance, Opening Range Breakouts, Bull Flags &amp; SMC Confluence in parallel.
+            Parallel trend, HTF bias, S/R levels, ORB breakouts, and SMC confluence scoring
           </span>
         </div>
 
@@ -41,7 +59,7 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
             aria-label="Filter asset class"
             value={assetClass}
             onChange={(e) => setAssetClass(e.target.value)}
-            style={{ padding: '7px 10px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            style={{ padding: '7px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}
           >
             <option value="ALL">All Markets</option>
             <option value="CRYPTO">Crypto Spot</option>
@@ -53,7 +71,7 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
             aria-label="Scanner timeframe"
             value={timeframe}
             onChange={(e) => setTimeframe(e.target.value)}
-            style={{ padding: '7px 10px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}
+            style={{ padding: '7px 10px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}
           >
             <option value="5m">5m Intraday (ORB)</option>
             <option value="15m">15m Structure</option>
@@ -61,92 +79,115 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
             <option value="1D">1D Daily Setups</option>
           </select>
 
-          <button onClick={() => runScan()} disabled={loading} className="btn btn-primary">
-            {loading ? 'Scanning...' : '↻ Rescan Live'}
+          <button type="button" onClick={() => runScan()} disabled={loading} className="btn btn-primary">
+            <Icon name="refresh" size={14} />
+            <span>{loading ? 'Scanning…' : 'Rescan Live'}</span>
           </button>
         </div>
       </div>
 
       {scanData && (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '12px', flexWrap: 'wrap', gap: '8px' }}>
-          <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap' }}>
-            <span>Scanned: <strong>{scanData.totalScanned} symbols</strong></span>
-            <span>Actionable Triggers: <strong style={{ color: 'var(--accent-cyan)' }}>{scanData.hitsCount}</strong></span>
-            <span>Timeframe: <strong>{scanData.timeframe}</strong></span>
+        <div className="responsive-4col">
+          <div className="card" style={{ borderLeft: '3px solid var(--accent-green)' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Confirmed triggers</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-green)', marginTop: '2px' }}>{counts.confirmed}</div>
           </div>
-          <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>{scanData.disclaimer}</span>
+          <div className="card" style={{ borderLeft: '3px solid var(--accent-cyan)' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Potential setups</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-cyan)', marginTop: '2px' }}>{counts.potential}</div>
+          </div>
+          <div className="card" style={{ borderLeft: '3px solid var(--accent-gold)' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Watchlist alerts</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-gold)', marginTop: '2px' }}>{counts.watch}</div>
+          </div>
+          <div className="card">
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Scanned ({scanData.timeframe})</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, marginTop: '2px' }}>{scanData.totalScanned}</div>
+          </div>
         </div>
       )}
 
       <div className="card" style={{ flex: 1, padding: 0, overflow: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
-          <thead style={{ background: 'var(--bg-secondary)', position: 'sticky', top: 0 }}>
+          <thead style={{ background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: 5 }}>
             <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Symbol</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Price</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Trend / HTF</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>S / R Levels</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Signal</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Score</th>
-              <th style={{ padding: '10px 10px', whiteSpace: 'nowrap' }}>Setups</th>
-              <th style={{ padding: '10px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>Symbol</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>Price</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>Trend / HTF</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>S / R levels</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>Signal</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap', minWidth: '120px' }}>Confluence</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, whiteSpace: 'nowrap' }}>Setups</th>
+              <th style={{ padding: '10px 12px', fontWeight: 500, textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading && (!scanData?.results?.length) && (
-              <tr><td colSpan={8} style={{ padding: '18px' }}><div className="skeleton" style={{ height: '90px' }} /></td></tr>
+              <tr><td colSpan={8} style={{ padding: '16px' }}><div className="skeleton" style={{ height: '96px' }} /></td></tr>
             )}
             {(scanData?.results || []).map((row) => {
               const stateColor = row.signalState === 'CONFIRMED'
-                ? (row.direction === 'bear' ? '#ef4444' : '#10b981')
-                : row.signalState === 'POTENTIAL' ? '#06b6d4'
-                : row.signalState === 'WATCH' ? '#f59e0b' : 'var(--text-muted)';
+                ? (row.direction === 'bear' ? 'var(--accent-red)' : 'var(--accent-green)')
+                : row.signalState === 'POTENTIAL' ? 'var(--accent-cyan)'
+                : row.signalState === 'WATCH' ? 'var(--accent-gold)' : 'var(--text-muted)';
+              const acStyle = assetTagStyle(row.assetClass);
+              const score = Math.max(0, Math.min(100, Math.round(row.confluenceScore || 0)));
 
               return (
-                <tr key={row.symbol} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                <tr key={row.symbol} style={{ borderBottom: '1px solid var(--border-color)' }}>
                   <td style={{ padding: '10px 12px' }}>
-                    <div style={{ fontWeight: 700 }}>{row.symbol}</div>
-                    <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{row.assetClass} • {row.dataMode}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 600 }}>{row.symbol}</span>
+                      <span style={{ fontSize: '10px', padding: '1px 5px', borderRadius: '4px', background: acStyle.bg, color: acStyle.color, border: `1px solid ${acStyle.border}` }}>
+                        {row.assetClass === 'COMMODITY_METALS' ? 'METALS' : row.assetClass}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{row.dataMode}</div>
                   </td>
-                  <td style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>
-                    {row.price != null ? row.price.toLocaleString(undefined, { maximumFractionDigits: 4 }) : '---'}
+                  <td className="mono" style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontWeight: 500 }}>
+                    {row.price != null ? row.price.toLocaleString(undefined, { maximumFractionDigits: 4 }) : '--'}
                   </td>
                   <td style={{ padding: '10px 12px', fontSize: '11px' }}>
-                    <strong>{row.trend}</strong>
+                    <strong style={{ fontWeight: 600 }}>{row.trend}</strong>
                     <div style={{ color: 'var(--text-muted)' }}>HTF: {row.htfBias || 'neutral'}</div>
                   </td>
-                  <td style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
+                  <td className="mono" style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontSize: '11px' }}>
                     S:{row.nearestSupport ?? '--'} / R:{row.nearestResistance ?? '--'}
                   </td>
                   <td style={{ padding: '10px 12px' }}>
-                    <span className="badge" style={{ background: 'rgba(255,255,255,0.05)', color: stateColor, border: `1px solid ${stateColor}40` }}>
+                    <span className="badge" style={{ background: 'var(--bg-secondary)', color: stateColor, border: `1px solid ${stateColor}` }}>
                       {row.signalState}
                     </span>
                   </td>
-                  <td style={{ padding: '10px 12px', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
-                    {row.confluenceScore || 0}/100
+                  <td style={{ padding: '10px 12px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <div className="progress-track" style={{ flex: 1 }}>
+                        <div className="progress-fill" style={{ width: `${score}%`, background: stateColor }} />
+                      </div>
+                      <span className="mono" style={{ fontFamily: 'var(--font-mono)', fontWeight: 600, fontSize: '11px', minWidth: '28px' }}>{score}</span>
+                    </div>
                   </td>
                   <td style={{ padding: '10px 12px' }}>
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                       {(row.setups || []).slice(0, 3).map((s, idx) => (
-                        <span key={idx} className="badge" style={{ fontSize: '9px', background: 'rgba(6,182,212,0.12)', color: '#22d3ee' }}>
+                        <span key={idx} className="badge" style={{ fontSize: '10px', background: 'rgba(124, 140, 255, 0.12)', color: 'var(--accent-violet)', border: '1px solid rgba(124, 140, 255, 0.25)' }}>
                           {s.label}
                         </span>
                       ))}
                     </div>
                   </td>
                   <td style={{ padding: '10px 12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                    <button onClick={() => onSelectSymbol(row.symbol, timeframe)} className="btn" style={{ padding: '4px 8px', fontSize: '11px', marginRight: '4px' }}>
+                    <button type="button" onClick={() => onSelectSymbol(row.symbol, timeframe)} className="btn" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px', marginRight: '4px' }}>
                       Chart
                     </button>
                     {row.tradePlan && (
                       <>
                         {onSendToPaperDesk && (
-                          <button onClick={() => onSendToPaperDesk(row.symbol, row.tradePlan)} className="btn" style={{ padding: '4px 8px', fontSize: '11px', marginRight: '4px', borderColor: '#10b981', color: '#34d399' }}>
+                          <button type="button" onClick={() => onSendToPaperDesk(row.symbol, row.tradePlan)} className="btn" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px', marginRight: '4px', borderColor: 'var(--accent-green)', color: 'var(--accent-green)' }}>
                             Ticket
                           </button>
                         )}
-                        <button onClick={() => onOpenTimeMachine(row.symbol, row.tradePlan)} className="btn btn-primary" style={{ padding: '4px 8px', fontSize: '11px' }}>
+                        <button type="button" onClick={() => onOpenTimeMachine(row.symbol, row.tradePlan)} className="btn btn-primary" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}>
                           10k Sim
                         </button>
                       </>

@@ -134,24 +134,21 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
           {[0.5, 1, 2, 5].map(s => (
             <button
               key={s}
+              type="button"
               onClick={() => setSpeed(s)}
-              className="btn"
-              style={{
-                padding: '3px 8px',
-                background: speed === s ? 'var(--accent-cyan)' : undefined,
-                color: speed === s ? '#000' : undefined
-              }}
+              className={speed === s ? 'btn btn-primary' : 'btn'}
+              style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}
             >
               {s}x
             </button>
           ))}
         </div>
 
-        <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-          Bar {engine.visibleCandleCount} / {totalBars} • Balance: <strong style={{ color: '#10b981' }}>${engine.balance.toLocaleString()}</strong>
+        <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+          Bar {engine.visibleCandleCount} / {totalBars} · Balance <strong style={{ color: 'var(--accent-green)' }}>${engine.balance.toLocaleString()}</strong>
         </div>
 
-        <span className="badge badge-synthetic">PIT REPLAY ENGINE: NO LOOKAHEAD</span>
+        <span className="badge badge-synthetic">PIT Replay · No Lookahead</span>
       </div>
 
       {/* Main Responsive Split Area */}
@@ -180,31 +177,31 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
 
           {/* Execution Panel */}
           <div className="card">
-            <h3 style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
-              Bar-by-Bar Execution (High/Low SL/TP)
+            <h3 style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '8px' }}>
+              Bar-by-bar execution (High/Low SL/TP)
             </h3>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '8px', fontSize: '11px' }}>
-              <label>SL % <input type="number" step="0.1" value={customSlDistPct} onChange={e => setCustomSlDistPct(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)' }} /></label>
-              <label>Target R <input type="number" step="0.5" value={customTpR} onChange={e => setCustomTpR(e.target.value)} style={{ width: '100%', padding: '4px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)' }} /></label>
+              <label>SL % <input type="number" step="0.1" className="mono" value={customSlDistPct} onChange={e => setCustomSlDistPct(e.target.value)} style={{ width: '100%', padding: '5px 6px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }} /></label>
+              <label>Target R <input type="number" step="0.5" className="mono" value={customTpR} onChange={e => setCustomTpR(e.target.value)} style={{ width: '100%', padding: '5px 6px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }} /></label>
             </div>
 
             {!openPos ? (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-                <button onClick={() => handleOpenTrade('BUY')} style={{ padding: '9px', background: 'rgba(16,185,129,0.2)', border: '1px solid #10b981', color: '#10b981', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}>
+                <button type="button" onClick={() => handleOpenTrade('BUY')} style={{ padding: '9px', background: 'rgba(32,201,151,0.16)', border: '1px solid var(--accent-green)', color: 'var(--accent-green)', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', touchAction: 'manipulation' }}>
                   BUY
                 </button>
-                <button onClick={() => handleOpenTrade('SELL')} style={{ padding: '9px', background: 'rgba(239,68,68,0.2)', border: '1px solid #ef4444', color: '#ef4444', borderRadius: '4px', fontWeight: 700, cursor: 'pointer' }}>
+                <button type="button" onClick={() => handleOpenTrade('SELL')} style={{ padding: '9px', background: 'rgba(240,100,100,0.16)', border: '1px solid var(--accent-red)', color: 'var(--accent-red)', borderRadius: '6px', fontWeight: 600, cursor: 'pointer', touchAction: 'manipulation' }}>
                   SELL
                 </button>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                <div style={{ padding: '8px', background: 'rgba(0,0,0,0.3)', borderRadius: '4px' }}>
+                <div className="mono" style={{ padding: '8px', background: 'var(--bg-primary)', borderRadius: '6px' }}>
                   <div><strong>{openPos.direction}</strong> @ {openPos.entryPrice}</div>
-                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SL: {openPos.stopLoss?.toFixed(prec)} | TP: {openPos.takeProfit?.toFixed(prec)}</div>
-                  <div style={{ fontSize: '11px' }}>MAE: {openPos.mae?.toFixed(prec)} | MFE: {openPos.mfe?.toFixed(prec)}</div>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SL {openPos.stopLoss?.toFixed(prec)} · TP {openPos.takeProfit?.toFixed(prec)}</div>
+                  <div style={{ fontSize: '11px' }}>MAE {openPos.mae?.toFixed(prec)} · MFE {openPos.mfe?.toFixed(prec)}</div>
                 </div>
-                <button onClick={() => handleCloseManual(openPos.id)} className="btn" style={{ background: 'var(--accent-amber)', color: '#000' }}>
+                <button type="button" onClick={() => handleCloseManual(openPos.id)} className="btn" style={{ background: 'var(--accent-gold)', color: 'var(--on-accent)', border: 'none', fontWeight: 600 }}>
                   Close at Market
                 </button>
               </div>
@@ -212,16 +209,16 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
           </div>
 
           <div className="card" style={{ flex: 1, overflowY: 'auto' }}>
-            <h4 style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px' }}>
-              Closed Replay Trades ({engine.closedTrades.length})
+            <h4 style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '8px' }}>
+              Closed replay trades ({engine.closedTrades.length})
             </h4>
             {engine.closedTrades.map(t => (
-              <div key={t.id} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.25)', borderRadius: '4px', marginBottom: '6px', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <strong>{t.direction}</strong> <span style={{ color: (t.pnl || 0) >= 0 ? '#10b981' : '#ef4444' }}>${t.pnl} ({t.rMultiple}R)</span>
+              <div key={t.id} style={{ padding: '6px 8px', background: 'var(--bg-primary)', borderRadius: '6px', marginBottom: '6px', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div className="mono">
+                  <strong>{t.direction}</strong> <span style={{ color: (t.pnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${t.pnl} ({t.rMultiple}R)</span>
                 </div>
-                <button onClick={() => handleSaveToJournal(t)} disabled={savingId === t.id} className="btn" style={{ padding: '2px 6px', fontSize: '10px' }}>
-                  {savingId === t.id ? 'Saving...' : 'Save Journal'}
+                <button type="button" onClick={() => handleSaveToJournal(t)} disabled={savingId === t.id} className="btn" style={{ minHeight: '24px', padding: '2px 8px', fontSize: '10px' }}>
+                  {savingId === t.id ? 'Saving…' : 'Save Journal'}
                 </button>
               </div>
             ))}

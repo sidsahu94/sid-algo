@@ -219,7 +219,7 @@ const FEED_PRIORITY = {
   'bybit-spot': 1,
   'swissquote-bbo': 1,
   'binance-spot': 2,
-  'oanda-fx': 2,
+  'oanda-v20': 2,
   'coinbase-spot': 3,
   'yahoo-finance': 5
 };

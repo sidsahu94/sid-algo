@@ -540,6 +540,10 @@ class MemoryStore {
     return this.users.find(u => u.email === norm) || null;
   }
 
+  countUsers() {
+    return Array.isArray(this.users) ? this.users.length : 0;
+  }
+
   findUserById(id) {
     if (!id) return null;
     return this.users.find(u => u.id === id) || null;

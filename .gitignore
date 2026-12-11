@@ -42,3 +42,7 @@ pino.log
 *.sw?
 .DS_Store
 Thumbs.db
+
+# Playwright CLI transient artifacts
+.playwright-cli/
+

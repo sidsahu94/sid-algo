@@ -210,7 +210,8 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#070a10';
+    const styles = getComputedStyle(document.documentElement);
+    ctx.fillStyle = styles.getPropertyValue('--bg-canvas').trim() || '#0B0E12';
     ctx.fillRect(0, 0, w, h);
 
     const bands = tmResult.bands;

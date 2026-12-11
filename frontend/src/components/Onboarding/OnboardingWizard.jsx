@@ -26,10 +26,10 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onNavigate }) {
       <div className="card" style={{ width: '100%', maxWidth: '540px', padding: '24px', display: 'flex', flexDirection: 'column', gap: '18px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <img src="/logo-sid-algo.png" alt="SID ALGO" style={{ height: '36px', width: 'auto', objectFit: 'contain', borderRadius: '5px' }} />
+            <img src="/logo-sid-algo.png" width="80" height="36" alt="SID ALGO" style={{ height: '36px', width: 'auto', objectFit: 'contain', borderRadius: '6px' }} />
             <div>
-              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700, letterSpacing: '0.8px', textTransform: 'uppercase' }}>Quick Setup</div>
-              <h1 style={{ fontSize: '18px', fontWeight: 800 }}>Personalize SID ALGO{user?.name ? `, ${user.name}` : ''}</h1>
+              <div style={{ fontSize: '11px', color: 'var(--accent-gold)', fontWeight: 500 }}>Quick setup</div>
+              <h1 style={{ fontSize: '18px', fontWeight: 600 }}>Personalize SID ALGO{user?.name ? `, ${user.name}` : ''}</h1>
             </div>
           </div>
           <button type="button" onClick={() => handleFinish(true)} className="btn" style={{ fontSize: '11px' }}>

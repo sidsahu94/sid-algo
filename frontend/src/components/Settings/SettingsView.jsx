@@ -80,21 +80,21 @@ export function SettingsView({
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '18px 22px', overflowY: 'auto', height: '100%' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
         <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 700, textTransform: 'uppercase' }}>
+          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
             Settings, Workspace Customization &amp; Execution Guardrails
           </h2>
           <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Preferences persist cleanly in browser storage and apply immediately across charts, filters, and trading profiles.
+            Preferences persist across sessions and apply immediately across charts, filters, and trading profiles
           </span>
         </div>
-        <button onClick={onResetDefaults} className="btn">Restore Defaults</button>
+        <button type="button" onClick={onResetDefaults} className="btn">Restore Defaults</button>
       </div>
 
       <div className="responsive-2col">
         {/* Appearance & Chart Styling */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
-            Appearance &amp; Chart Preferences
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-cyan)' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
+            Appearance &amp; chart preferences
           </h3>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Interface Theme</span>
@@ -187,9 +187,9 @@ export function SettingsView({
         </div>
 
         {/* Analysis Profile & Execution Safety */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
-            Analysis Profile &amp; Execution Environment
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-gold)' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+            Analysis profile &amp; execution environment
           </h3>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px' }}>Experience Tier</span>
@@ -309,14 +309,14 @@ export function SettingsView({
       </div>
 
       {/* Encrypted Broker Credential Vault (AES-256-GCM at rest) */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-violet)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
-            <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
-              Broker Credential Vault (AES-256-GCM Encrypted at Rest)
+            <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-violet)' }}>
+              Broker Credential Vault (AES-256-GCM encrypted at rest)
             </h3>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Secrets are encrypted server-side and never returned in API responses.
+              Secrets are encrypted server-side and never returned in API responses
             </span>
           </div>
           <span className="badge" style={{ fontSize: '10px', background: 'rgba(16,185,129,0.14)', color: '#34d399' }}>
@@ -344,12 +344,12 @@ export function SettingsView({
             </select>
           </div>
           <div>
-            <label htmlFor="vb-key" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>API KEY / TOKEN</label>
-            <input id="vb-key" type="password" value={vaultForm.apiKey} onChange={e => setVaultForm({ ...vaultForm, apiKey: e.target.value })} placeholder="Paste API key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+            <label htmlFor="vb-key" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>API key / token</label>
+            <input id="vb-key" type="password" autoComplete="off" value={vaultForm.apiKey} onChange={e => setVaultForm({ ...vaultForm, apiKey: e.target.value })} placeholder="Paste API key…" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }} />
           </div>
           <div>
-            <label htmlFor="vb-sec" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SECRET / TOTP (OPTIONAL)</label>
-            <input id="vb-sec" type="password" value={vaultForm.apiSecret} onChange={e => setVaultForm({ ...vaultForm, apiSecret: e.target.value })} placeholder="API secret or TOTP key..." style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+            <label htmlFor="vb-sec" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Secret / TOTP (optional)</label>
+            <input id="vb-sec" type="password" autoComplete="off" value={vaultForm.apiSecret} onChange={e => setVaultForm({ ...vaultForm, apiSecret: e.target.value })} placeholder="API secret or TOTP key…" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }} />
           </div>
           <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '11px' }}>Encrypt &amp; Save</button>
         </form>

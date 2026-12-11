@@ -1,5 +1,28 @@
 import { calculateRSI } from './RSI.js';
-import { calculateSMA } from './SMA.js';
+
+/**
+ * Simple moving average that only produces a value where the whole window is
+ * populated with finite numbers. This keeps warm-up values `null` instead of
+ * bleeding zeros into the smoothed StochRSI K/D lines.
+ */
+function smoothValidSeries(series, period) {
+  const out = new Array(series.length).fill(null);
+  if (!Number.isInteger(period) || period <= 0) return out;
+  for (let i = period - 1; i < series.length; i++) {
+    let sum = 0;
+    let valid = true;
+    for (let j = i - period + 1; j <= i; j++) {
+      const v = series[j];
+      if (v === null || v === undefined || !Number.isFinite(v)) {
+        valid = false;
+        break;
+      }
+      sum += v;
+    }
+    if (valid) out[i] = sum / period;
+  }
+  return out;
+}
 
 /**
  * Stochastic RSI (StochRSI)
@@ -12,7 +35,7 @@ import { calculateSMA } from './SMA.js';
  */
 export function calculateStochRSI(closes, rsiPeriod = 14, stochPeriod = 14, smoothK = 3, smoothD = 3) {
   if (!Array.isArray(closes) || closes.length < rsiPeriod + stochPeriod) {
-    return new Array(closes ? closes.length : 0).fill({ k: null, d: null, rawStoch: null });
+    return new Array(closes ? closes.length : 0).fill(null).map(() => ({ k: null, d: null, rawStoch: null }));
   }
 
   const rsi = calculateRSI(closes, rsiPeriod);
@@ -36,27 +59,11 @@ export function calculateStochRSI(closes, rsiPeriod = 14, stochPeriod = 14, smoo
     }
   }
 
-  // Smooth K
-  const validStoch = rawStoch.map(v => v === null ? 0 : v);
-  const kSMA = calculateSMA(validStoch, smoothK);
-  const kLine = new Array(closes.length).fill(null);
+  // Smooth K over the valid stochastic values only (nulls stay null).
+  const kLine = smoothValidSeries(rawStoch, smoothK);
 
-  for (let i = 0; i < closes.length; i++) {
-    if (rawStoch[i] !== null && kSMA[i] !== null) {
-      kLine[i] = kSMA[i];
-    }
-  }
-
-  // Smooth D
-  const validK = kLine.map(v => v === null ? 0 : v);
-  const dSMA = calculateSMA(validK, smoothD);
-  const dLine = new Array(closes.length).fill(null);
-
-  for (let i = 0; i < closes.length; i++) {
-    if (kLine[i] !== null && dSMA[i] !== null) {
-      dLine[i] = dSMA[i];
-    }
-  }
+  // Smooth D over the valid K values only (nulls stay null).
+  const dLine = smoothValidSeries(kLine, smoothD);
 
   const results = new Array(closes.length);
   for (let i = 0; i < closes.length; i++) {

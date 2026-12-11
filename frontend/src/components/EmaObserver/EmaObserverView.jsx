@@ -280,12 +280,12 @@ export function EmaObserverView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
       {/* Strategy Owner Identity Banner */}
-      <div className="panel" style={{ padding: '14px 16px', background: 'linear-gradient(135deg, rgba(29,35,42,0.98) 0%, rgba(16,19,22,0.98) 100%)', border: '1px solid var(--border-color)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+      <div className="panel" style={{ padding: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '1.2px', color: 'var(--accent-gold)', textTransform: 'uppercase' }}>
-                STRATEGY OWNER · SHUBHAM GADEKAR
+              <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--accent-gold)' }}>
+                Strategy Owner · Shubham Gadekar
               </span>
               <span className={`badge ${wsStatus === 'connected' ? 'badge-live' : 'badge-synthetic'}`}>
                 <span className="pulse-dot" />
@@ -295,22 +295,22 @@ export function EmaObserverView({
                 <span className="badge badge-synthetic">MODIFIED EMA PERIODS</span>
               )}
             </div>
-            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 800, color: '#fff', letterSpacing: '0.3px' }}>
-              10 EMA REJECTION + 200 EMA MAGNETIC LINE
+            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-main)' }}>
+              10 EMA Rejection + 200 EMA Magnetic Line
             </h1>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Automated Market Observation &amp; Alert Platform · <strong style={{ color: '#cbd5e1' }}>Zero BUY/SELL Recommendations · Final Decision Always Remains With User</strong>
+            <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              Automated Market Observation &amp; Alert Platform · <strong style={{ color: 'var(--accent-silver)', fontWeight: 500 }}>Zero BUY/SELL Recommendations · Final Decision Always Remains With User</strong>
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ display: 'flex', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-              <span style={{ color: '#ef4444', fontWeight: 700 }}>● {cfg?.ema10Period || 10} EMA (Red)</span>
-              <span style={{ color: '#475569' }}>|</span>
-              <span style={{ color: '#ffffff', fontWeight: 700 }}>● {cfg?.ema200Period || 200} MAGNETIC LINE (White)</span>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div className="mono" style={{ display: 'flex', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+              <span style={{ color: 'var(--accent-red)', fontWeight: 600 }}>● {cfg?.ema10Period || 10} EMA</span>
+              <span style={{ color: 'var(--border-strong)' }}>|</span>
+              <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>● {cfg?.ema200Period || 200} Magnetic Line</span>
             </div>
-            <button type="button" className="btn" onClick={handleEvaluateNow} disabled={evaluating} style={{ fontSize: '11px', padding: '5px 10px' }}>
-              {evaluating ? 'Scanning...' : '⟳ Scan Now'}
+            <button type="button" className="btn" onClick={handleEvaluateNow} disabled={evaluating} style={{ fontSize: '12px' }}>
+              {evaluating ? 'Scanning…' : 'Scan Now'}
             </button>
           </div>
         </div>
@@ -380,14 +380,14 @@ export function EmaObserverView({
                 <div key={card.symbol} className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 800, color: '#fff' }}>{card.symbol}</div>
-                      <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Monitoring: {(cfg?.timeframes || []).join(' · ')}</div>
+                      <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-main)' }}>{card.symbol}</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Monitoring: {(cfg?.timeframes || []).join(' · ')}</div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '15px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                      <div className="mono" style={{ fontSize: '15px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: 'var(--text-main)' }}>
                         {Number.isFinite(snap.livePrice) ? snap.livePrice.toFixed(prec) : '--'}
                       </div>
-                      <span style={{ fontSize: '9px', fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: fStyle.bg, color: fStyle.color, border: `1px solid ${fStyle.border}` }}>
+                      <span style={{ fontSize: '10px', fontWeight: 600, padding: '2px 6px', borderRadius: '4px', background: fStyle.bg, color: fStyle.color, border: `1px solid ${fStyle.border}` }}>
                         {snap.feedHealth?.status || 'UNKNOWN'}
                       </span>
                     </div>

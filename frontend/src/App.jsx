@@ -1,9 +1,10 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import { useMarketStore } from './stores/marketStore.js';
 import { useAppRouter } from './router/routes.js';
 import { Sidebar, SIDEBAR_SECTIONS } from './components/Shell/Sidebar.jsx';
 import { PageHeader } from './components/Shell/PageHeader.jsx';
 import { CommandPalette } from './components/Shell/CommandPalette.jsx';
+import { Icon } from './components/Shell/Icons.jsx';
 import './styles/terminal.css';
 
 const LandingPage = lazy(() => import('./components/Landing/LandingPage.jsx').then(m => ({ default: m.LandingPage })));
@@ -196,29 +197,35 @@ export function App() {
   }, [currentRoute.view, setSelectedTimeframe]);
 
   // Poll Workspace Live Microstructure, MTF Matrix, Liquidity Walls & Chart Markers
+  // Uses watchlistRef so live WebSocket ticks never re-trigger REST fetches
+  const watchlistRef = useRef(watchlist);
+  useEffect(() => {
+    watchlistRef.current = watchlist;
+  }, [watchlist]);
+
   useEffect(() => {
     if (currentRoute.view !== 'TERMINAL') return;
     let active = true;
-    const item = watchlist.find((w) => w.symbol === selectedSymbol);
+    const item = watchlistRef.current.find((w) => w.symbol === selectedSymbol);
     const isCrypto = item?.assetClass === 'CRYPTO' || /USDT$|BTC|ETH|SOL|XRP|BNB|DOGE|AVAX|ADA|LINK|SUI/i.test(selectedSymbol);
 
     const fetchLiveDetails = () => {
       if (isCrypto) {
         fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
-          .then((r) => r.json())
-          .then((j) => { if (active) setMicrostructure(j.data || null); })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (active && j) setMicrostructure(j.data || null); })
           .catch(() => {});
         fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/liquidity-walls`)
-          .then((r) => r.json())
-          .then((j) => { if (active) setLiquidityWalls(j.data || null); })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (active && j) setLiquidityWalls(j.data || null); })
           .catch(() => {});
       } else {
         setMicrostructure(null);
         setLiquidityWalls(null);
       }
       fetch(`/api/analysis/${encodeURIComponent(selectedSymbol)}/mtf-matrix`)
-        .then((r) => r.json())
-        .then((j) => { if (active) setMtfMatrix(j.data || null); })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j) => { if (active && j) setMtfMatrix(j.data || null); })
         .catch(() => {});
       fetch(`/api/trades/chart-markers/${encodeURIComponent(selectedSymbol)}`, { credentials: 'include' })
         .then((r) => (r.ok ? r.json() : null))
@@ -232,7 +239,7 @@ export function App() {
       active = false;
       clearInterval(timer);
     };
-  }, [selectedSymbol, currentRoute.view, watchlist]);
+  }, [selectedSymbol, currentRoute.view]);
 
   // Redirect authenticated users away from login/register pages automatically
   useEffect(() => {
@@ -461,42 +468,49 @@ export function App() {
 
   return (
     <div className="app-shell">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       {/* Persistent Institutional Top Header */}
       <header className="terminal-header" style={{ position: 'relative' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
           <button
+            type="button"
             className="btn mobile-menu-btn"
             aria-label="Toggle workspace menu"
+            aria-expanded={mobileNavOpen}
             onClick={() => setMobileNavOpen(!mobileNavOpen)}
-            style={{ padding: '4px 8px', fontSize: '13px' }}
+            style={{ padding: '4px 8px' }}
           >
-            ☰
+            <Icon name="menu" size={16} />
           </button>
           <button
             type="button"
             onClick={() => navigate('/dashboard')}
-            style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: 0 }}
+            aria-label="SID ALGO Control Centre"
+            style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: 0, touchAction: 'manipulation' }}
             title="SID ALGO Control Centre"
           >
-            <img src="/icon-192.png" alt="SID ALGO" style={{ height: '28px', width: '28px', borderRadius: '5px', objectFit: 'contain' }} />
-            <div style={{ textAlign: 'left', lineHeight: 1.1 }}>
-              <div style={{ fontSize: '12px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text-main)' }}>SID ALGO</div>
-              <div style={{ fontSize: '8px', letterSpacing: '1.1px', color: 'var(--accent-gold)', fontWeight: 700 }}>QUANT INTELLIGENCE</div>
+            <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', borderRadius: '6px', objectFit: 'contain' }} />
+            <div style={{ textAlign: 'left', lineHeight: 1.15 }}>
+              <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>SID ALGO</div>
+              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 500 }}>Quant Terminal</div>
             </div>
           </button>
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
             className="btn"
-            style={{ fontSize: '11px', padding: '4px 9px', fontFamily: 'var(--font-mono)' }}
+            aria-label={`Search symbol or command (${selectedSymbol})`}
+            style={{ fontSize: '12px', padding: '4px 10px', fontFamily: 'var(--font-mono)' }}
             title="Global Command Centre & Search (Ctrl+K)"
           >
-            ⌕ {selectedSymbol} <span className="hide-on-mobile">· Ctrl+K</span>
+            <Icon name="search" size={14} />
+            <span className="mono">{selectedSymbol}</span>
+            <span className="keycap hide-on-mobile">Ctrl+K</span>
           </button>
         </div>
 
         {/* Status, Notifications, Help, Theme & User Profile */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', maxWidth: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', maxWidth: '100%' }}>
           <span
             className={`badge ${isOnline && wsStatus === 'connected' && dataMode === 'LIVE' && dataHealth >= 60 ? 'badge-live' : 'badge-synthetic'}`}
             title="Live Market Data Connection Health"
@@ -516,10 +530,11 @@ export function App() {
               type="button"
               onClick={handleInstallAppClick}
               className="btn btn-gold hide-on-mobile"
-              style={{ fontSize: '10px', padding: '4px 8px' }}
+              style={{ fontSize: '11px', padding: '4px 10px' }}
               title="Install SID ALGO Standalone App"
             >
-              ⬇ Install App
+              <Icon name="download" size={14} />
+              <span>Install App</span>
             </button>
           )}
 
@@ -527,38 +542,45 @@ export function App() {
             type="button"
             onClick={loadNotificationsPopover}
             className="btn hide-on-mobile"
-            aria-label="Notifications"
-            style={{ fontSize: '11px', padding: '4px 8px', position: 'relative' }}
+            aria-label={unreadAlerts > 0 ? `Notifications (${unreadAlerts} unread)` : 'Notifications'}
+            aria-expanded={notifMenuOpen}
+            style={{ fontSize: '12px', padding: '4px 8px', position: 'relative' }}
             title="Notification Centre"
           >
-            🔔{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}
+            <Icon name="bell" size={15} />
+            {unreadAlerts > 0 && <span className="mono" style={{ fontSize: '11px' }}>{unreadAlerts}</span>}
           </button>
 
           <button
             type="button"
             onClick={() => handleOpenHelpTopic(currentRoute.helpTopicId)}
             className="btn"
+            aria-label="Help & Visual User Guide"
             style={{ fontSize: '11px', padding: '4px 8px', color: 'var(--accent-gold)' }}
             title="Help & Visual User Guide"
           >
-            ? <span className="hide-on-mobile">Guide</span>
+            <Icon name="help" size={15} />
+            <span className="hide-on-mobile">Guide</span>
           </button>
 
           <button
             type="button"
             onClick={toggleTheme}
             className="btn"
-            style={{ fontSize: '11px', padding: '4px 8px' }}
-            title="Switch Dark / Light Theme"
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            style={{ padding: '4px 8px' }}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
           >
-            {theme === 'dark' ? '☀' : '☾'}
+            <Icon name={theme === 'dark' ? 'sun' : 'moon'} size={15} />
           </button>
 
           <button
             type="button"
             onClick={() => setProfileMenuOpen(!profileMenuOpen)}
             className="btn"
-            style={{ fontSize: '11px', padding: '4px 9px', borderColor: authState.user || authState.operatorUnlocked ? 'var(--accent-cyan)' : 'var(--border-color)' }}
+            aria-expanded={profileMenuOpen}
+            aria-label="Account menu"
+            style={{ fontSize: '12px', padding: '4px 10px', borderColor: authState.user || authState.operatorUnlocked ? 'var(--accent-cyan)' : 'var(--border-strong)' }}
           >
             {authState.user ? authState.user.name.split(' ')[0] : (authState.operatorUnlocked ? 'Operator' : (authState.guestExplore ? 'Guest' : 'Account'))} ▾
           </button>
@@ -566,15 +588,15 @@ export function App() {
 
         {/* Notifications Popover */}
         {notifMenuOpen && (
-          <div style={{ position: 'absolute', right: '90px', top: '100%', width: '300px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px' }}>
+          <div style={{ position: 'absolute', right: '96px', top: '100%', width: '300px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 12px 28px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong>Recent Notifications</strong>
+              <strong style={{ fontWeight: 600 }}>Recent Notifications</strong>
               <button type="button" onClick={() => { setNotifMenuOpen(false); navigate('/alerts'); }} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '11px' }}>Open Alerts →</button>
             </div>
             {recentNotifications.length > 0 ? recentNotifications.slice(0, 5).map((n) => (
-              <div key={n.id} style={{ padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '4px' }}>
-                <div style={{ fontWeight: 600 }}>{n.message}</div>
-                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()}</div>
+              <div key={n.id} style={{ padding: '8px', background: 'var(--bg-card)', borderRadius: '6px' }}>
+                <div style={{ fontWeight: 500 }}>{n.message}</div>
+                <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()}</div>
               </div>
             )) : <div style={{ color: 'var(--text-muted)' }}>No notifications triggered yet.</div>}
           </div>
@@ -582,25 +604,31 @@ export function App() {
 
         {/* User Profile & System Popover */}
         {profileMenuOpen && (
-          <div style={{ position: 'absolute', right: '14px', top: '100%', width: '270px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 14px 30px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+          <div style={{ position: 'absolute', right: '16px', top: '100%', width: '272px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 12px 28px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
             <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
-              <div style={{ fontWeight: 700 }}>{authState.user ? authState.user.name : (authState.operatorUnlocked ? 'Operator Session' : 'Guest Explorer')}</div>
-              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+              <div style={{ fontWeight: 600 }}>{authState.user ? authState.user.name : (authState.operatorUnlocked ? 'Operator Session' : 'Guest Explorer')}</div>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                 {authState.user ? `${authState.user.email} · ${authState.user.emailVerified ? 'Verified' : 'Unverified'}` : 'Read-only market exploration'}
               </div>
             </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
-              <span>Paper Equity</span>
-              <strong style={{ fontFamily: 'var(--font-mono)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}>
+              <span>Paper equity</span>
+              <strong className="mono" style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
             </div>
-            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/onboarding'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>↻ Replay Onboarding Tour</button>
-            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/settings'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>⚙ Account &amp; Preferences</button>
-            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/'); }} className="btn" style={{ textAlign: 'left', fontSize: '11px' }}>⌂ View Landing Page</button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/onboarding'); }} className="btn" style={{ justifyContent: 'flex-start', fontSize: '12px' }}>
+              <Icon name="refresh" size={14} /> Replay onboarding tour
+            </button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/settings'); }} className="btn" style={{ justifyContent: 'flex-start', fontSize: '12px' }}>
+              <Icon name="sliders" size={14} /> Account &amp; preferences
+            </button>
+            <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/'); }} className="btn" style={{ justifyContent: 'flex-start', fontSize: '12px' }}>
+              <Icon name="home" size={14} /> Landing page
+            </button>
             {authState.authRequired && !authState.authenticated && (
-              <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/login'); }} className="btn btn-primary" style={{ fontSize: '11px' }}>Sign In / Register</button>
+              <button type="button" onClick={() => { setProfileMenuOpen(false); navigate('/login'); }} className="btn btn-primary" style={{ fontSize: '12px' }}>Sign In / Register</button>
             )}
             {(authState.user || authState.operatorUnlocked || authState.guestExplore) && (
-              <button type="button" onClick={() => { setProfileMenuOpen(false); setLogoutConfirmOpen(true); }} className="btn" style={{ color: 'var(--accent-red)', fontSize: '11px' }}>Sign Out</button>
+              <button type="button" onClick={() => { setProfileMenuOpen(false); setLogoutConfirmOpen(true); }} className="btn" style={{ color: 'var(--accent-red)', fontSize: '12px' }}>Sign Out</button>
             )}
           </div>
         )}
@@ -662,7 +690,7 @@ export function App() {
           unreadAlerts={unreadAlerts}
         />
 
-        <main className="sid-main-stage">
+        <main id="main-content" className="sid-main-stage">
           {currentRoute.view !== 'TERMINAL' && currentRoute.view !== 'CHARTS' && (
             <PageHeader
               title={currentRoute.title}
@@ -676,7 +704,7 @@ export function App() {
             />
           )}
 
-          <div style={{ flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div key={currentRoute.view} className="view-stage">
             <Suspense fallback={<div style={{ padding: '24px' }}><div className="skeleton" style={{ height: '240px', width: '100%' }} /></div>}>
               {currentRoute.view === 'OVERVIEW' && (
                 <OverviewView
@@ -859,10 +887,10 @@ export function App() {
       {/* Mobile 5-Tab Bottom Navigation: Home, Charts, Strategies, News, More */}
       <nav className="mobile-bottom-nav" aria-label="Mobile quick navigation">
         {[
-          { path: '/dashboard', label: 'Home', icon: '◈' },
-          { path: '/charts', label: 'Charts', icon: '∿' },
-          { path: '/strategies', label: 'Strategies', icon: '★' },
-          { path: '/news', label: 'News', icon: '▤' }
+          { path: '/dashboard', label: 'Home', icon: 'home' },
+          { path: '/charts', label: 'Charts', icon: 'chart' },
+          { path: '/strategies', label: 'Strategies', icon: 'layers' },
+          { path: '/news', label: 'News', icon: 'news' }
         ].map((b) => (
           <button
             key={b.path}
@@ -871,9 +899,10 @@ export function App() {
               setMobileNavOpen(false);
               navigate(b.path);
             }}
+            aria-current={pathname === b.path ? 'page' : undefined}
             className={`mobile-bottom-btn ${pathname === b.path ? 'active' : ''}`}
           >
-            <span style={{ fontSize: '14px' }}>{b.icon}</span>
+            <Icon name={b.icon} size={16} />
             <span>{b.label}</span>
           </button>
         ))}
@@ -883,7 +912,7 @@ export function App() {
           className={`mobile-bottom-btn ${mobileNavOpen ? 'active' : ''}`}
           aria-expanded={mobileNavOpen}
         >
-          <span style={{ fontSize: '14px' }}>☰</span>
+          <Icon name="menu" size={16} />
           <span>More</span>
         </button>
       </nav>
@@ -904,12 +933,12 @@ export function App() {
       {/* Operator Session / Account Unlock Modal on 401 */}
       {authModalOpen && (
         <div className="modal-backdrop" onClick={() => setAuthModalOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '410px' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Authentication Required</h3>
-              <button onClick={() => setAuthModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Esc</button>
+          <div role="dialog" aria-modal="true" aria-labelledby="auth-modal-title" className="modal-panel" style={{ maxWidth: '410px' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 id="auth-modal-title" style={{ fontSize: '15px', fontWeight: 600 }}>Authentication Required</h3>
+              <button type="button" onClick={() => setAuthModalOpen(false)} className="btn" aria-label="Close authentication modal" style={{ minHeight: '28px', padding: '4px 8px' }}>Esc</button>
             </div>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '12px' }}>
               Enter your operator API token or sign in with your SID ALGO account.
             </p>
             <form
@@ -925,19 +954,22 @@ export function App() {
                   setAuthError(err.message);
                 }
               }}
-              style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}
+              style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}
             >
+              <label htmlFor="modal-op-token" style={{ position: 'absolute', left: '-9999px' }}>Operator API token</label>
               <input
+                id="modal-op-token"
+                name="operator-token"
                 type="password"
-                autoFocus
+                autoComplete="off"
                 value={tokenInput}
                 onChange={(e) => setTokenInput(e.target.value)}
-                placeholder="Operator API token..."
-                style={{ padding: '9px 11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', fontSize: '12px' }}
+                placeholder="Operator API token…"
+                style={{ padding: '10px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '6px', fontSize: '13px' }}
               />
-              {authError && <div style={{ color: 'var(--accent-red)', fontSize: '12px' }}>{authError}</div>}
-              <button type="submit" className="btn btn-primary" style={{ padding: '9px' }}>Unlock with Operator Token</button>
-              <button type="button" onClick={() => { setAuthModalOpen(false); setIntendedPath(pathname); navigate('/login'); }} className="btn" style={{ padding: '8px' }}>Sign In with Email Account →</button>
+              {authError && <div role="alert" style={{ color: 'var(--accent-red)', fontSize: '12px' }}>{authError}</div>}
+              <button type="submit" className="btn btn-primary" style={{ padding: '10px 12px' }}>Unlock with Operator Token</button>
+              <button type="button" onClick={() => { setAuthModalOpen(false); setIntendedPath(pathname); navigate('/login'); }} className="btn" style={{ padding: '8px 12px' }}>Sign In with Email Account →</button>
             </form>
           </div>
         </div>
@@ -946,10 +978,10 @@ export function App() {
       {/* Logout Confirmation Modal */}
       {logoutConfirmOpen && (
         <div className="modal-backdrop" onClick={() => setLogoutConfirmOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '380px' }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: '15px', fontWeight: 700, marginBottom: '8px' }}>Confirm Sign Out</h3>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '14px' }}>
-              Your workspace preferences and journal remain saved cleanly. Sign out of this session?
+          <div role="dialog" aria-modal="true" aria-labelledby="logout-modal-title" className="modal-panel" style={{ maxWidth: '380px' }} onClick={(e) => e.stopPropagation()}>
+            <h3 id="logout-modal-title" style={{ fontSize: '15px', fontWeight: 600, marginBottom: '8px' }}>Confirm Sign Out</h3>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '16px' }}>
+              Your workspace preferences and journal remain saved. Sign out of this session?
             </p>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
               <button type="button" onClick={() => setLogoutConfirmOpen(false)} className="btn">Cancel</button>
@@ -974,16 +1006,16 @@ export function App() {
       {/* Cross-Device Standalone App Install Guide Modal */}
       {installModalOpen && (
         <div className="modal-backdrop" onClick={() => setInstallModalOpen(false)}>
-          <div className="modal-panel" style={{ maxWidth: '500px' }} onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <h3 style={{ fontSize: '14px', fontWeight: 700 }}>Install SID ALGO Standalone App</h3>
-              <button onClick={() => setInstallModalOpen(false)} className="btn" style={{ padding: '2px 8px' }}>Close</button>
+          <div role="dialog" aria-modal="true" aria-labelledby="install-modal-title" className="modal-panel" style={{ maxWidth: '500px' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 id="install-modal-title" style={{ fontSize: '15px', fontWeight: 600 }}>Install SID ALGO Standalone App</h3>
+              <button type="button" onClick={() => setInstallModalOpen(false)} className="btn" style={{ minHeight: '28px', padding: '4px 8px' }}>Close</button>
             </div>
-            <img src="/guides/guide-pwa-install.svg" alt="SID ALGO Installation Guide" style={{ width: '100%', height: 'auto', borderRadius: '6px', marginBottom: '10px' }} />
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px', color: 'var(--accent-silver)' }}>
-              <div><strong>Desktop (Chrome / Edge):</strong> Click the Install icon in the browser address bar or Browser Menu → Install SID ALGO.</div>
-              <div><strong>Android (Chrome):</strong> Tap Menu (⋮) → Install app / Add to Home screen.</div>
-              <div><strong>iPhone / iPad (Safari):</strong> Tap Share (↑) → Add to Home Screen.</div>
+            <img src="/guides/guide-pwa-install.svg" width="460" height="220" alt="SID ALGO Installation Guide" style={{ width: '100%', height: 'auto', borderRadius: '6px', marginBottom: '12px' }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px', color: 'var(--accent-silver)' }}>
+              <div><strong style={{ fontWeight: 600 }}>Desktop (Chrome / Edge):</strong> Click the Install icon in the address bar or Browser Menu → Install SID ALGO.</div>
+              <div><strong style={{ fontWeight: 600 }}>Android (Chrome):</strong> Tap Menu → Install app / Add to Home screen.</div>
+              <div><strong style={{ fontWeight: 600 }}>iPhone / iPad (Safari):</strong> Tap Share → Add to Home Screen.</div>
             </div>
           </div>
         </div>

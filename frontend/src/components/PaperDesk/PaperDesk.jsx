@@ -48,6 +48,7 @@ export function PaperDesk({
   const [eqCurve, setEqCurve] = useState([]);
   const [shadowTrades, setShadowTrades] = useState([]);
   const [corrMatrix, setCorrMatrix] = useState(null);
+  const [nyseSession, setNyseSession] = useState(null);
   const [editingStrat, setEditingStrat] = useState(null);
   const [selectedStratId, setSelectedStratId] = useState('');
   const [sizingMode, setSizingMode] = useState('AUTO');
@@ -57,7 +58,7 @@ export function PaperDesk({
 
   const loadConfig = async () => {
     try {
-      const [rcRes, stRes, spRes, exRes, eqRes, crRes, shRes, corRes] = await Promise.all([
+      const [rcRes, stRes, spRes, exRes, eqRes, crRes, shRes, corRes, nyRes] = await Promise.all([
         fetch('/api/risk/config', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies', { credentials: 'include' }).catch(() => null),
         fetch('/api/strategies/performance', { credentials: 'include' }).catch(() => null),
@@ -65,8 +66,13 @@ export function PaperDesk({
         fetch('/api/analytics/execution-quality', { credentials: 'include' }).catch(() => null),
         fetch('/api/trades/equity-curve', { credentials: 'include' }).catch(() => null),
         fetch('/api/shadow/trades', { credentials: 'include' }).catch(() => null),
-        fetch('/api/analytics/correlation', { credentials: 'include' }).catch(() => null)
+        fetch('/api/analytics/correlation', { credentials: 'include' }).catch(() => null),
+        fetch('/api/risk/session-state').catch(() => null)
       ]);
+      if (nyRes?.ok) {
+        const j = await nyRes.json();
+        if (j.data) setNyseSession(j.data);
+      }
       if (shRes?.ok) {
         const j = await shRes.json();
         if (Array.isArray(j.data)) setShadowTrades(j.data);
@@ -515,129 +521,143 @@ export function PaperDesk({
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
           <div>
-            <h2 style={{ fontSize: '16px', fontWeight: 800 }}>Strategy Risk Settings &amp; Execution Control</h2>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              Essential risk guardrails verified server-side before any order executes.
+            <h2 style={{ fontSize: '16px', fontWeight: 600 }}>Strategy Risk Settings &amp; Execution Control</h2>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              Risk guardrails verified server-side before order execution
             </span>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button onClick={() => setConfigOpen(!configOpen)} className="btn" style={{ fontSize: '11px' }}>
-              ⚙ {configOpen ? 'Hide Advanced Firewall' : 'Advanced Settings'}
+            <button type="button" onClick={() => setConfigOpen(!configOpen)} className="btn" style={{ fontSize: '12px' }}>
+              {configOpen ? 'Hide Advanced Firewall' : 'Advanced Settings'}
             </button>
-            <button onClick={handleResetAccount} className="btn" style={{ fontSize: '11px' }}>↺ Reset Balance</button>
-            <button onClick={handleKillSwitch} className="btn" style={{ background: killActive ? '#20C997' : '#F06464', color: '#101316', border: 'none', fontWeight: 800, fontSize: '11px' }}>
-              {killActive ? '🔓 Resume Trading' : '🛑 Emergency Stop'}
+            <button type="button" onClick={handleResetAccount} className="btn" style={{ fontSize: '12px' }}>Reset Balance</button>
+            <button type="button" onClick={handleKillSwitch} className="btn" style={{ background: killActive ? 'var(--accent-green)' : 'var(--accent-red)', color: 'var(--on-accent)', border: 'none', fontWeight: 600, fontSize: '12px' }}>
+              {killActive ? 'Resume Trading' : 'Emergency Stop'}
             </button>
           </div>
         </div>
 
         {/* Simple User-Facing Risk Configuration Row */}
-        <form onSubmit={handleSaveRiskConfig} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', alignItems: 'end' }}>
-          <div>
-            <label htmlFor="sd-strat" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SELECTED STRATEGY</label>
-            <select id="sd-strat" value={selectedStratId || (activeStrategies[0]?.id || '')} onChange={(e) => setSelectedStratId(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+        <form onSubmit={handleSaveRiskConfig} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(176px, 1fr))', gap: '12px', alignItems: 'end' }}>
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-strat" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Selected strategy</label>
+            <select id="sd-strat" value={selectedStratId || (activeStrategies[0]?.id || '')} onChange={(e) => setSelectedStratId(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}>
               {activeStrategies.map((s) => (
                 <option key={s.id} value={s.id}>{s.name} ({s.enabled ? 'Active' : 'Paused'})</option>
               ))}
             </select>
           </div>
-          <div>
-            <label htmlFor="sd-riskamt" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>RISK PER TRADE ($ / {riskPctEstimate}%)</label>
-            <input id="sd-riskamt" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={(e) => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-riskamt" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk per trade ($ / {riskPctEstimate}%)</label>
+            <input id="sd-riskamt" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={(e) => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }} />
           </div>
-          <div>
-            <label htmlFor="sd-daily" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>DAILY LOSS LIMIT ($)</label>
-            <input id="sd-daily" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={(e) => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-daily" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Daily loss limit ($)</label>
+            <input id="sd-daily" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={(e) => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }} />
           </div>
-          <div>
-            <label htmlFor="sd-maxopen" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>MAX OPEN TRADES</label>
-            <input id="sd-maxopen" type="number" min="1" max="20" value={cfgDraft.max_open_positions ?? 8} onChange={(e) => setCfgDraft({ ...cfgDraft, max_open_positions: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }} />
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-maxopen" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Max open trades</label>
+            <input id="sd-maxopen" type="number" min="1" max="20" value={cfgDraft.max_open_positions ?? 8} onChange={(e) => setCfgDraft({ ...cfgDraft, max_open_positions: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }} />
           </div>
-          <div>
-            <label htmlFor="sd-mode" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>TRADING MODE</label>
-            <select id="sd-mode" value={executionState?.operatingMode || 'MANUAL'} onChange={(e) => onSetOperatingMode?.(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '12px' }}>
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-mode" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Trading mode</label>
+            <select id="sd-mode" value={executionState?.operatingMode || 'MANUAL'} onChange={(e) => onSetOperatingMode?.(e.target.value)} style={{ width: '100%', padding: '7px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}>
               <option value="MANUAL">Paper Desk (Manual)</option>
               <option value="SHADOW">Shadow Simulation</option>
               <option value="AUTOMATED">Automated Paper</option>
               <option value="ANALYSIS_ONLY">Signals Only (Locked)</option>
             </select>
           </div>
-          <div>
-            <label htmlFor="sd-sizing" style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block', marginBottom: '3px' }}>SIZING / SL / TP</label>
-            <div style={{ display: 'flex', gap: '4px' }}>
-              <select id="sd-sizing" aria-label="Position sizing mode" value={sizingMode} onChange={(e) => setSizingMode(e.target.value)} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+          <div style={{ minWidth: 0 }}>
+            <label htmlFor="sd-sizing" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Sizing / SL / TP</label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px' }}>
+              <select id="sd-sizing" aria-label="Position sizing mode" value={sizingMode} onChange={(e) => setSizingMode(e.target.value)} style={{ width: '100%', minWidth: 0, padding: '7px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '11px' }}>
                 <option value="AUTO">Auto Size</option>
-                <option value="MANUAL">Manual Size</option>
+                <option value="MANUAL">Manual</option>
               </select>
-              <select aria-label="Stop and Target mode" value={slMode} onChange={(e) => { setSlMode(e.target.value); setTpMode(e.target.value); }} style={{ flex: 1, padding: '6px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+              <select aria-label="Stop and Target mode" value={slMode} onChange={(e) => { setSlMode(e.target.value); setTpMode(e.target.value); }} style={{ width: '100%', minWidth: 0, padding: '7px 4px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '11px' }}>
                 <option value="AUTO">Auto SL/TP</option>
-                <option value="MANUAL">Manual SL/TP</option>
+                <option value="MANUAL">Manual</option>
               </select>
             </div>
           </div>
-          <button type="submit" className="btn btn-primary" style={{ padding: '7px 12px', fontSize: '12px' }}>Save Risk Rules</button>
+          <button type="submit" className="btn btn-primary" style={{ minHeight: '34px', padding: '7px 12px', fontSize: '12px' }}>Save Risk Rules</button>
         </form>
 
         {/* Compact 5-Item Risk Summary */}
-        <div className="responsive-5col" style={{ fontSize: '12px', paddingTop: '8px', borderTop: '1px solid var(--border-color)' }}>
-          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RISK LEVEL</span>
-            <strong style={{ color: riskLevelLabel === 'LOW' ? '#20C997' : (riskLevelLabel === 'MODERATE' ? '#D6B46A' : '#F06464') }}>{riskLevelLabel} ({riskPctEstimate}%)</strong>
+        <div className="responsive-5col" style={{ fontSize: '12px', paddingTop: '12px', borderTop: '1px solid var(--border-color)' }}>
+          <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Risk level</span>
+            <strong className="mono" style={{ fontWeight: 600, color: riskLevelLabel === 'LOW' ? 'var(--accent-green)' : (riskLevelLabel === 'MODERATE' ? 'var(--accent-gold)' : 'var(--accent-red)') }}>{riskLevelLabel} ({riskPctEstimate}%)</strong>
           </div>
-          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>POTENTIAL LOSS / TRADE</span>
-            <strong className="mono">${currentMaxLoss.toFixed(2)}</strong>
+          <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Potential loss / trade</span>
+            <strong className="mono" style={{ fontWeight: 600 }}>${currentMaxLoss.toFixed(2)}</strong>
           </div>
-          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVAILABLE BALANCE</span>
-            <strong className="mono">${(portfolio?.cash ?? 25000).toLocaleString()}</strong>
+          <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Available balance</span>
+            <strong className="mono" style={{ fontWeight: 600 }}>${(portfolio?.cash ?? 25000).toLocaleString()}</strong>
           </div>
-          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>CURRENT EXPOSURE</span>
-            <strong className="mono">{exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${exposure?.totalNotionalUsd?.toLocaleString?.() ?? 0})</strong>
+          <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Current exposure</span>
+            <strong className="mono" style={{ fontWeight: 600 }}>{exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${exposure?.totalNotionalUsd?.toLocaleString?.() ?? 0})</strong>
           </div>
-          <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PERMISSION STATUS</span>
-            <strong style={{ color: killActive ? '#F06464' : '#20C997' }}>
+          <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Permission status</span>
+            <strong style={{ fontWeight: 600, color: killActive ? 'var(--accent-red)' : 'var(--accent-green)' }}>
               {killActive ? 'HALTED (KILL SWITCH)' : (executionState?.environment === 'LIVE' ? 'LIVE AUTHORIZED' : 'PAPER READY')}
             </strong>
           </div>
         </div>
+        {nyseSession && (
+          <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+            <span>
+              NYSE Equity Session ({nyseSession.nyDate} {nyseSession.nyHHMM} ET):{' '}
+              <strong style={{ color: nyseSession.inTradingWindow ? 'var(--accent-green)' : 'var(--accent-gold)', fontWeight: 600 }}>
+                {nyseSession.isHoliday ? `HOLIDAY (${nyseSession.holidayName})` : nyseSession.isWeekend ? 'WEEKEND CLOSED' : nyseSession.inTradingWindow ? 'ENTRY WINDOW OPEN' : 'OUTSIDE ENTRY WINDOW'}
+              </strong>
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>
+              Window {nyseSession.effectiveBefore}–{nyseSession.effectiveAfter} ET · Flat by {nyseSession.effectiveFlatBy} ET
+              {nyseSession.isEarlyClose ? ` (1:00 PM Early Close: ${nyseSession.earlyCloseReason})` : ''}
+            </span>
+          </div>
+        )}
       </div>
 
       {killActive && (
-        <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.18)', border: '1px solid #ef4444', borderRadius: '6px', color: '#fca5a5', fontSize: '12px', fontWeight: 700 }}>
-          ⚠ GLOBAL EMERGENCY KILL SWITCH IS ACTIVE — Automated execution paused and all new orders rejected by Risk Firewall.
+        <div role="alert" style={{ padding: '12px 16px', background: 'rgba(240, 100, 100, 0.14)', border: '1px solid var(--accent-red)', borderRadius: '8px', color: 'var(--accent-red)', fontSize: '12px', fontWeight: 600 }}>
+          Global Emergency Kill Switch is active — automated execution paused and all new orders blocked by Risk Firewall.
         </div>
       )}
 
       {/* Collapsible Risk Firewall Rules Editor (PUT /api/risk/config) */}
       {configOpen && riskConfig && (
-        <form onSubmit={handleSaveRiskConfig} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderColor: 'var(--accent-cyan)' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, color: 'var(--accent-cyan)' }}>EDIT RISK FIREWALL CONFIG</h3>
+        <form onSubmit={handleSaveRiskConfig} className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderColor: 'var(--accent-cyan)' }}>
+          <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-cyan)' }}>Risk Firewall Configuration</h3>
           <div className="responsive-5col">
             <div>
-              <label htmlFor="rc-budget" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>BUDGET ($)</label>
-              <input id="rc-budget" type="number" value={cfgDraft.budget ?? 25000} onChange={e => setCfgDraft({ ...cfgDraft, budget: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="rc-budget" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Budget ($)</label>
+              <input id="rc-budget" type="number" value={cfgDraft.budget ?? 25000} onChange={e => setCfgDraft({ ...cfgDraft, budget: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label htmlFor="rc-maxloss" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MAX LOSS/TRADE ($)</label>
-              <input id="rc-maxloss" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={e => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="rc-maxloss" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Max loss / trade ($)</label>
+              <input id="rc-maxloss" type="number" value={cfgDraft.max_loss_per_trade_usd ?? 250} onChange={e => setCfgDraft({ ...cfgDraft, max_loss_per_trade_usd: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label htmlFor="rc-dailyloss" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MAX DAILY LOSS ($)</label>
-              <input id="rc-dailyloss" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={e => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="rc-dailyloss" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Max daily loss ($)</label>
+              <input id="rc-dailyloss" type="number" value={cfgDraft.max_daily_loss_usd ?? 750} onChange={e => setCfgDraft({ ...cfgDraft, max_daily_loss_usd: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label htmlFor="rc-maxtrades" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MAX TRADES / DAY</label>
-              <input id="rc-maxtrades" type="number" value={cfgDraft.max_trades_per_day ?? 6} onChange={e => setCfgDraft({ ...cfgDraft, max_trades_per_day: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="rc-maxtrades" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Max trades / day</label>
+              <input id="rc-maxtrades" type="number" value={cfgDraft.max_trades_per_day ?? 6} onChange={e => setCfgDraft({ ...cfgDraft, max_trades_per_day: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
             <div>
-              <label htmlFor="rc-rrr" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>MIN R:R RATIO</label>
-              <input id="rc-rrr" type="number" step="0.1" value={cfgDraft.min_reward_risk ?? 1.5} onChange={e => setCfgDraft({ ...cfgDraft, min_reward_risk: Number(e.target.value) })} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <label htmlFor="rc-rrr" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Min R:R ratio</label>
+              <input id="rc-rrr" type="number" step="0.1" value={cfgDraft.min_reward_risk ?? 1.5} onChange={e => setCfgDraft({ ...cfgDraft, min_reward_risk: Number(e.target.value) })} className="mono" style={{ width: '100%', padding: '6px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '18px', flexWrap: 'wrap', fontSize: '12px', alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '12px', alignItems: 'center' }}>
             <label><input type="checkbox" checked={Boolean(cfgDraft.require_stop)} onChange={e => setCfgDraft({ ...cfgDraft, require_stop: e.target.checked })} /> Require Stop Loss</label>
             <label><input type="checkbox" checked={Boolean(cfgDraft.allow_short)} onChange={e => setCfgDraft({ ...cfgDraft, allow_short: e.target.checked })} /> Allow Shorting</label>
             <label><input type="checkbox" checked={Boolean(cfgDraft.enforce_equity_window)} onChange={e => setCfgDraft({ ...cfgDraft, enforce_equity_window: e.target.checked })} /> Enforce US RTH Window</label>
@@ -651,28 +671,28 @@ export function PaperDesk({
       {portfolio && (
         <div className="responsive-5col">
           <div className="card">
-            <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ACCOUNT EQUITY</div>
-            <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>${portfolio.equity.toLocaleString()}</div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Account equity</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)' }}>${portfolio.equity.toLocaleString()}</div>
           </div>
           <div className="card">
-            <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>AVAILABLE CASH</div>
-            <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>${portfolio.cash.toLocaleString()}</div>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Available cash</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)' }}>${portfolio.cash.toLocaleString()}</div>
           </div>
           <div className="card">
-            <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OPEN MTM P&amp;L</div>
-            <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: portfolio.unrealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Open MTM P&amp;L</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: portfolio.unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
               {portfolio.unrealizedPnl >= 0 ? `+$${portfolio.unrealizedPnl}` : `-$${Math.abs(portfolio.unrealizedPnl)}`}
             </div>
           </div>
           <div className="card">
-            <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>DAILY REALIZED ({portfolio.tradingDay})</div>
-            <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: portfolio.dailyRealizedPnl >= 0 ? '#10b981' : '#ef4444' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Daily realized ({portfolio.tradingDay})</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: portfolio.dailyRealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
               {portfolio.dailyRealizedPnl >= 0 ? `+$${portfolio.dailyRealizedPnl}` : `-$${Math.abs(portfolio.dailyRealizedPnl)}`}
             </div>
           </div>
           <div className="card">
-            <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TRADES TODAY</div>
-            <div style={{ fontSize: '20px', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+            <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Trades today</div>
+            <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)' }}>
               {portfolio.tradesToday} / {riskConfig?.max_trades_per_day || 6}
             </div>
           </div>
@@ -681,17 +701,17 @@ export function PaperDesk({
 
       {/* Auto-Algo Engine Status & Config Card */}
       {autoTraderStatus && (
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: botEnabled ? '#34d399' : '#fbbf24' }}>
-              🤖 Autonomous Algo Bot Execution Engine — Evaluated: {autoTraderStatus.stats.evaluatedSignals} | Executed: {autoTraderStatus.stats.executedOrders} | Breakeven Locks: {autoTraderStatus.stats.breakevenMoves}
+            <h3 className="mono" style={{ fontSize: '13px', fontWeight: 600, color: botEnabled ? 'var(--accent-green)' : 'var(--accent-gold)' }}>
+              Auto-Algo Engine — Evaluated {autoTraderStatus.stats.evaluatedSignals} · Executed {autoTraderStatus.stats.executedOrders} · BE Locks {autoTraderStatus.stats.breakevenMoves}
             </h3>
             {botDraft && (
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px' }}>
-                <label>Min Score: <input type="number" style={{ width: '52px', padding: '2px 4px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)' }} value={botDraft.minScore} onChange={e => setBotDraft({ ...botDraft, minScore: Number(e.target.value) })} /></label>
-                <label>Max Pos: <input type="number" style={{ width: '44px', padding: '2px 4px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)' }} value={botDraft.maxOpenBotPositions} onChange={e => setBotDraft({ ...botDraft, maxOpenBotPositions: Number(e.target.value) })} /></label>
-                <label>BE @ R: <input type="number" step="0.1" style={{ width: '48px', padding: '2px 4px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)' }} value={botDraft.moveToBreakevenAtR} onChange={e => setBotDraft({ ...botDraft, moveToBreakevenAtR: Number(e.target.value) })} /></label>
-                <button onClick={handleSaveBotConfig} className="btn" style={{ padding: '3px 8px', fontSize: '10px' }}>Save Bot</button>
+                <label>Min Score <input name="bot-min-score" autoComplete="off" type="number" className="mono" style={{ width: '56px', padding: '4px 6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }} value={botDraft.minScore} onChange={e => setBotDraft({ ...botDraft, minScore: Number(e.target.value) })} /></label>
+                <label>Max Pos <input name="bot-max-pos" autoComplete="off" type="number" className="mono" style={{ width: '48px', padding: '4px 6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }} value={botDraft.maxOpenBotPositions} onChange={e => setBotDraft({ ...botDraft, maxOpenBotPositions: Number(e.target.value) })} /></label>
+                <label>BE @ R <input name="bot-be-r" autoComplete="off" type="number" step="0.1" className="mono" style={{ width: '52px', padding: '4px 6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }} value={botDraft.moveToBreakevenAtR} onChange={e => setBotDraft({ ...botDraft, moveToBreakevenAtR: Number(e.target.value) })} /></label>
+                <button type="button" onClick={handleSaveBotConfig} className="btn" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}>Save Bot</button>
               </div>
             )}
           </div>

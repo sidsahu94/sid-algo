@@ -95,7 +95,7 @@ class ProviderRegistry {
       bars = await this.synthetic.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
-    let alignedBars = (bars || []).map(b => (b.symbol !== rawSym ? { ...b, symbol: rawSym } : b));
+    let alignedBars = (bars || []).map(b => (b.symbol !== sym ? { ...b, symbol: sym } : b));
 
     // Align Yahoo futures proxies (GC=F -> XAUUSD, SI=F -> XAGUSD) to real-time Spot Swissquote basis
     if ((sym === 'XAUUSD' || sym === 'XAGUSD') && alignedBars.length > 0 && alignedBars[alignedBars.length - 1].feed === 'yahoo-finance') {
@@ -140,6 +140,7 @@ class ProviderRegistry {
       }
     } else if (action === 'remove') {
       this.bybit.unsubscribeSymbols([sym]);
+      this.binance.unsubscribeSymbols([sym]);
       this.coinbase.unsubscribeSymbols([sym]);
       this.swissquote.unsubscribeSymbols([sym]);
       this.yahoo.unsubscribeSymbols([sym]);

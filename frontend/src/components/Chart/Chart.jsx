@@ -967,16 +967,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       {/* Top OHLCV Bar */}
       <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <h2 style={{ fontSize: '15px', fontWeight: 700, letterSpacing: '0.4px' }}>{symbol}</h2>
-          <span style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{timeframe}</span>
+          <h2 style={{ fontSize: '15px', fontWeight: 600 }}>{symbol}</h2>
+          <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{timeframe}</span>
           {inspectedCandle && (
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
-              <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
-              <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
-              <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
-              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
-              <span>Vol: <strong style={{ color: '#cbd5e1' }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
-              <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '3px', background: inspectedCandle.state === 'FORMING' ? 'rgba(6,182,212,0.16)' : 'rgba(148,163,184,0.14)', color: inspectedCandle.state === 'FORMING' ? '#22d3ee' : 'var(--text-muted)' }}>
+            <div className="mono" style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
+              <span>O: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
+              <span>H: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
+              <span>L: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor, fontWeight: 600 }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
+              <span>Vol: <strong style={{ color: 'var(--accent-silver)', fontWeight: 600 }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
+              <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '4px', background: inspectedCandle.state === 'FORMING' ? 'rgba(32,201,166,0.14)' : 'rgba(132,144,158,0.14)', color: inspectedCandle.state === 'FORMING' ? 'var(--accent-cyan)' : 'var(--text-muted)' }}>
                 {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
               </span>
             </div>
@@ -1015,9 +1015,11 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           {drawTool === 'TEXT' && (
             <input
               aria-label="Chart annotation text"
+              name="chart-annotation"
+              autoComplete="off"
               value={textDraft}
               onChange={(e) => setTextDraft(e.target.value)}
-              placeholder="Annotation..."
+              placeholder="Annotation…"
               style={{ padding: '2px 6px', width: '92px', fontSize: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '4px' }}
             />
           )}
@@ -1040,7 +1042,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             {isFullscreen ? '✕ Exit Full' : '⛶ Full Screen'}
           </button>
           {pendingAnchor && (
-            <span style={{ fontSize: '9px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point...</span>
+            <span style={{ fontSize: '10px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point…</span>
           )}
           {(drawnLines[symbol]?.length || 0) > 0 && (
             <button
