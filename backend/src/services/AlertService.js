@@ -6,10 +6,88 @@
 
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { getSymbolSpec } from '@trading-platform/shared';
 
 const EPHEMERAL_WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
+
+function parseIPv6ToBigInt(rawIp) {
+  const noZone = String(rawIp || '').split('%')[0].toLowerCase();
+  if (!net.isIPv6(noZone)) return null;
+  let expanded = noZone;
+  const ipv4TailMatch = expanded.match(/:(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (ipv4TailMatch) {
+    const octets = ipv4TailMatch[1].split('.').map(Number);
+    if (octets.some(o => o < 0 || o > 255)) return null;
+    const hi = ((octets[0] << 8) | octets[1]).toString(16);
+    const lo = ((octets[2] << 8) | octets[3]).toString(16);
+    expanded = expanded.slice(0, ipv4TailMatch.index) + `:${hi}:${lo}`;
+  }
+  const halves = expanded.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if (missing < 0 || (halves.length === 1 && missing !== 0)) return null;
+  const groups = [...left, ...Array(missing).fill('0'), ...right];
+  let out = 0n;
+  for (const g of groups) {
+    const v = BigInt(parseInt(g || '0', 16));
+    out = (out << 16n) | v;
+  }
+  return out;
+}
+
+function inIPv6Cidr(addrBigInt, prefixHexBigInt, prefixBits) {
+  const shift = 128n - BigInt(prefixBits);
+  return (addrBigInt >> shift) === (prefixHexBigInt >> shift);
+}
+
+function postWebhookPinned(parsedUrl, { headers, body, timeoutMs = 4000, pinnedAddress = null, pinnedFamily = null }) {
+  return new Promise((resolve, reject) => {
+    const isHttps = parsedUrl.protocol === 'https:';
+    const transport = isHttps ? https : http;
+    const port = parsedUrl.port ? Number(parsedUrl.port) : (isHttps ? 443 : 80);
+    const hostname = parsedUrl.hostname.replace(/^\[|\]$/g, '');
+    const req = transport.request(
+      {
+        hostname,
+        port,
+        path: `${parsedUrl.pathname}${parsedUrl.search}`,
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Length': Buffer.byteLength(body)
+        },
+        ...(isHttps ? { servername: hostname } : {}),
+        ...(pinnedAddress
+          ? {
+              lookup: (_host, optsOrCb, maybeCb) => {
+                const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+                const fam = pinnedFamily || (net.isIPv6(pinnedAddress) ? 6 : 4);
+                if (typeof optsOrCb === 'object' && optsOrCb?.all) {
+                  return cb(null, [{ address: pinnedAddress, family: fam }]);
+                }
+                return cb(null, pinnedAddress, fam);
+              }
+            }
+          : {})
+      },
+      (res) => {
+        res.resume();
+        resolve({ status: res.statusCode || 0, ok: res.statusCode >= 200 && res.statusCode < 300 });
+      }
+    );
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error('Webhook request timed out'));
+    });
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
 
 export function isPrivateOrReservedIp(rawIp) {
   let ip = String(rawIp || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
@@ -32,20 +110,33 @@ export function isPrivateOrReservedIp(rawIp) {
 
   if (net.isIPv4(ip)) {
     const parts = ip.split('.').map(Number);
-    const [a, b] = parts;
+    const [a, b, c] = parts;
     if (a === 0 || a === 10 || a === 127) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
     if (a === 192 && b === 168) return true;
     if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+    if (a === 192 && b === 0 && (c === 0 || c === 2)) return true; // 192.0.0.0/24 & TEST-NET-1
+    if (a === 198 && (b === 18 || b === 19)) return true; // Benchmarking 198.18.0.0/15
+    if (a === 198 && b === 51 && c === 100) return true; // TEST-NET-2
+    if (a === 203 && b === 0 && c === 113) return true; // TEST-NET-3
     if (a >= 224) return true; // Multicast / reserved
     return false;
   }
 
   if (net.isIPv6(ip)) {
-    const noZone = ip.split('%')[0];
-    if (noZone === '::' || noZone === '::1') return true;
-    if (noZone.startsWith('fe80:') || noZone.startsWith('fc') || noZone.startsWith('fd')) return true;
+    const v6 = parseIPv6ToBigInt(ip);
+    if (v6 === null) return true;
+    if (v6 === 0n || v6 === 1n) return true; // ::/128, ::1/128
+    if (inIPv6Cidr(v6, 0n, 96)) return true; // IPv4-compatible ::/96 (incl ::127.0.0.1)
+    if (inIPv6Cidr(v6, 0x0000_0000_0000_0000_0000_ffff_0000_0000n, 96)) return true; // ::ffff:0:0/96
+    if (inIPv6Cidr(v6, 0x0064_ff9b_0000_0000_0000_0000_0000_0000n, 96)) return true; // NAT64 64:ff9b::/96
+    if (inIPv6Cidr(v6, 0x0100_0000_0000_0000_0000_0000_0000_0000n, 64)) return true; // Discard 100::/64
+    if (inIPv6Cidr(v6, 0x2001_0000_0000_0000_0000_0000_0000_0000n, 32)) return true; // Teredo 2001::/32
+    if (inIPv6Cidr(v6, 0x2002_0000_0000_0000_0000_0000_0000_0000n, 16)) return true; // 6to4 2002::/16
+    if (inIPv6Cidr(v6, 0xfc00_0000_0000_0000_0000_0000_0000_0000n, 7)) return true;  // ULA fc00::/7
+    if (inIPv6Cidr(v6, 0xfe80_0000_0000_0000_0000_0000_0000_0000n, 10)) return true; // Link-local fe80::/10
+    if (inIPv6Cidr(v6, 0xff00_0000_0000_0000_0000_0000_0000_0000n, 8)) return true;  // Multicast ff00::/8
     return false;
   }
 
@@ -341,15 +432,22 @@ export class AlertService {
           const started = Date.now();
           const parsedUrl = new URL(rule.webhookUrl);
           const host = parsedUrl.hostname.replace(/^\[|\]$/g, '');
-          if (process.env.ALLOW_LOCAL_WEBHOOKS !== 'true' && !net.isIP(host)) {
-            const addrs = await dns.lookup(host, { all: true });
-            if (!addrs.length || addrs.some(a => isPrivateOrReservedIp(a.address))) {
-              throw new Error('DNS SSRF block: resolved private/reserved IP address');
+          let pinned = null;
+          if (process.env.ALLOW_LOCAL_WEBHOOKS !== 'true') {
+            if (net.isIP(host)) {
+              if (isPrivateOrReservedIp(host)) {
+                throw new Error('SSRF block: private/reserved literal IP address');
+              }
+              pinned = { address: host, family: net.isIPv6(host) ? 6 : 4 };
+            } else {
+              const addrs = await dns.lookup(host, { all: true });
+              if (!addrs.length || addrs.some(a => isPrivateOrReservedIp(a.address))) {
+                throw new Error('DNS SSRF block: resolved private/reserved IP address');
+              }
+              pinned = addrs[0];
             }
           }
-          const doPost = () => fetch(rule.webhookUrl, {
-            method: 'POST',
-            redirect: 'manual',
+          const doPost = () => postWebhookPinned(parsedUrl, {
             headers: {
               'Content-Type': 'application/json',
               'Accept-Encoding': 'gzip, deflate',
@@ -357,7 +455,9 @@ export class AlertService {
               'X-Alert-Signature': `sha256=${signature}`
             },
             body: payload,
-            signal: AbortSignal.timeout(4000)
+            timeoutMs: 4000,
+            pinnedAddress: pinned?.address || null,
+            pinnedFamily: pinned?.family || null
           });
           let res = await doPost();
           if (res.status === 429 || res.status === 503) {

@@ -103,9 +103,17 @@ export class IngestionValidator {
     if (Number.isFinite(timestamp) && Number.isFinite(prevTs) && (timestamp - prevTs) > 4 * 3600000) {
       this.recentPrices.delete(streamKey);
     }
-    if (Number.isFinite(timestamp)) this.lastTimestamps.set(streamKey, timestamp);
+    if (Number.isFinite(timestamp)) {
+      if (this.lastTimestamps.size >= 500 && !this.lastTimestamps.has(streamKey)) {
+        this.lastTimestamps.delete(this.lastTimestamps.keys().next().value);
+      }
+      this.lastTimestamps.set(streamKey, timestamp);
+    }
 
     if (!this.recentPrices.has(streamKey)) {
+      if (this.recentPrices.size >= 500) {
+        this.recentPrices.delete(this.recentPrices.keys().next().value);
+      }
       this.recentPrices.set(streamKey, [price]);
       return false;
     }

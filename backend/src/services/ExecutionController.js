@@ -59,11 +59,12 @@ export class ExecutionController {
   }
 
   getBrokerReadiness() {
-    const rawOanda = this.providerRegistry?.oanda?.isConfigured;
-    const oandaConfigured = typeof rawOanda === 'function' ? Boolean(rawOanda.call(this.providerRegistry.oanda)) : Boolean(rawOanda);
+    const oanda = this.providerRegistry?.oanda;
+    const oandaConfigured = Boolean(oanda?.isLiveConfigured);
+    const oandaPracticeConfigured = Boolean(oanda?.isConfigured && !oanda?.isLiveConfigured);
     const binanceConfigured = Boolean(process.env.BINANCE_API_KEY && process.env.BINANCE_API_SECRET);
     const brokers = [
-      { id: 'OANDA', label: 'OANDA v20', configured: oandaConfigured, assetClasses: ['FOREX', 'METALS'] },
+      { id: 'OANDA', label: 'OANDA v20', configured: oandaConfigured, practiceConfigured: oandaPracticeConfigured, assetClasses: ['FOREX', 'METALS'] },
       { id: 'BINANCE', label: 'Binance Spot/Futures', configured: binanceConfigured, assetClasses: ['CRYPTO'] },
       { id: 'INTERACTIVE_BROKERS', label: 'Interactive Brokers TWS/CP', configured: false, assetClasses: ['EQUITIES', 'FUTURES'] },
       { id: 'MT5', label: 'MetaTrader 5 Bridge', configured: false, assetClasses: ['FOREX', 'CFDS'] },

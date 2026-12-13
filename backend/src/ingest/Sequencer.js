@@ -29,6 +29,9 @@ export class Sequencer {
     }
 
     if (tick.timestamp > lastTs) {
+      if (this.latestTimestampPerSymbol.size >= 500 && !this.latestTimestampPerSymbol.has(streamKey)) {
+        this.latestTimestampPerSymbol.delete(this.latestTimestampPerSymbol.keys().next().value);
+      }
       this.latestTimestampPerSymbol.set(streamKey, tick.timestamp);
     }
 
@@ -47,6 +50,9 @@ export class Sequencer {
     const streamKey = `${candle.feed || 'default'}:${candle.symbol}:${candle.timeframe}`;
     const prevTs = this.latestCandleTsPerStream.get(streamKey) || null;
     if (candle.state === 'CLOSED' && candle.timestamp > (prevTs || 0)) {
+      if (this.latestCandleTsPerStream.size >= 1000 && !this.latestCandleTsPerStream.has(streamKey)) {
+        this.latestCandleTsPerStream.delete(this.latestCandleTsPerStream.keys().next().value);
+      }
       this.latestCandleTsPerStream.set(streamKey, candle.timestamp);
     }
     return { accepted: true, prevTimestamp: candle.state === 'CLOSED' ? prevTs : null };

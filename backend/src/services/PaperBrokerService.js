@@ -181,7 +181,8 @@ export class PaperBrokerService {
       orderType: 'MARKET',
       timeInForce: pendingOrder.timeInForce || 'GTC',
       qty: pendingOrder.qty,
-      limitPrice: pendingOrder.triggerPrice,
+      limitPrice: pendingOrder.limitPrice ?? pendingOrder.triggerPrice,
+      triggerPrice: pendingOrder.triggerPrice,
       stopLoss: pendingOrder.stopLoss,
       takeProfit: pendingOrder.takeProfit,
       trailingStop: pendingOrder.trailingStop || null,
@@ -297,8 +298,7 @@ export class PaperBrokerService {
       let shouldRestPending = false;
       const isTriggeredStop = isInternalTrigger && orderRequest._triggerOrderType === 'STOP_MARKET';
       if (isInternalTrigger && !isTriggeredStop) {
-        // A resting limit that triggers should fill at the limit or better,
-        // never worse, using the executable side of the book.
+        // Resting LIMIT or STOP_LIMIT that triggers fills at limitPx or better using executable side of the book
         const limitPx = Number(orderRequest.limitPrice);
         const basePx = Number(liveTick?.price);
         const askPx = (Number.isFinite(liveTick?.ask) && liveTick.ask > 0) ? liveTick.ask : basePx;
@@ -318,7 +318,11 @@ export class PaperBrokerService {
             err.statusCode = 400;
             throw err;
           }
-        } else if (!isTriggeredStop && (liveTick.dataMode === 'CACHED' || (liveTick.timestamp && tickAge > maxTickAgeMs))) {
+        } else if (!isTriggeredStop && (
+          liveTick.dataMode === 'CACHED'
+          || (liveTick.isSynthetic && (process.env.NODE_ENV === 'production' || process.env.ZERO_MOCK_MODE === 'true'))
+          || (liveTick.timestamp && tickAge > maxTickAgeMs)
+        )) {
           const err = new Error(`MARKET order rejected for ${sym}: market tick ${liveTick.dataMode === 'CACHED' ? 'cached' : 'stale'}.`);
           err.code = 'STALE_MARKET_DATA';
           err.statusCode = 400;
@@ -399,13 +403,22 @@ export class PaperBrokerService {
       const acct = this.db.paperAccount;
       if (!Array.isArray(acct.pendingOrders)) acct.pendingOrders = [];
       const oppBefore = acct.positions.find(p => p.symbol === sym && p.side !== side) || null;
-      const isPureReduce = Boolean(oppBefore && qty <= oppBefore.qty);
-      const isOppositeFlip = Boolean(oppBefore && qty > oppBefore.qty);
+      const isPureReduce = Boolean(oppBefore && qty <= oppBefore.qty && !shouldRestPending);
+      const isOppositeFlip = Boolean(oppBefore && qty > oppBefore.qty && !shouldRestPending);
       const netFlipQty = isOppositeFlip ? Number((qty - oppBefore.qty).toFixed(6)) : qty;
 
       const entryPrice = snapPriceToTick(fillPrice, spec) ?? Number(fillPrice.toFixed(spec.pricePrecision));
       const stopLoss = orderRequest.stopLoss ? snapPriceToTick(Number(orderRequest.stopLoss), spec) : null;
       const takeProfit = orderRequest.takeProfit ? snapPriceToTick(Number(orderRequest.takeProfit), spec) : null;
+
+      let flipEffectiveCash = acct.cash;
+      if (isOppositeFlip && oppBefore) {
+        const oppQuote = this._requireQuoteToUsdRate(spec, entryPrice);
+        const oppDiff = oppBefore.side === 'BUY' ? (entryPrice - oppBefore.entryPrice) : (oppBefore.entryPrice - entryPrice);
+        const oppGross = oppDiff * oppBefore.qty * spec.contractSize * oppQuote;
+        const oppComm = this._computeCommission(spec, oppBefore.qty, entryPrice, oppQuote);
+        flipEffectiveCash = acct.cash + oppBefore.marginUsed + oppGross - oppComm;
+      }
 
       if (shouldRestPending && (timeInForce === 'IOC' || timeInForce === 'FOK')) {
         if (idempKey) this.idempotencyMap.delete(idempKey);
@@ -433,14 +446,14 @@ export class PaperBrokerService {
         side,
         orderType,
         timeInForce,
-        qty: (isOppositeFlip && !shouldRestPending) ? netFlipQty : qty,
+        qty: isOppositeFlip ? netFlipQty : qty,
         limitPrice: orderRequest.limitPrice != null ? Number(orderRequest.limitPrice) : null,
         stopLoss,
         takeProfit,
         entryPrice: fillPrice,
         environment: 'PAPER',
         confirmed: true,
-        ...(isOppositeFlip ? { _isOppositeFlip: true, _effectiveCash: acct.cash + oppBefore.marginUsed } : {})
+        ...(isOppositeFlip ? { _isOppositeFlip: true, _effectiveCash: flipEffectiveCash } : {})
       };
 
       const check = isPureReduce
@@ -468,14 +481,20 @@ export class PaperBrokerService {
           }
         : { enabled: false, trailDistance: null, trailDistanceR: 0.75, activateAtR: 1.0 };
 
-      const bracket = orderRequest.bracket && Number(orderRequest.bracket.tp1) > 0
-        ? {
-            tp1: snapPriceToTick(Number(orderRequest.bracket.tp1), spec),
-            tp2: Number(orderRequest.bracket.tp2) > 0 ? snapPriceToTick(Number(orderRequest.bracket.tp2), spec) : takeProfit,
-            tp1ClosePct: Math.min(0.9, Math.max(0.1, Number(orderRequest.bracket.tp1ClosePct) || 0.5)),
-            moveSlToBeOnTp1: orderRequest.bracket.moveSlToBeOnTp1 !== false
-          }
-        : null;
+      let bracket = null;
+      if (orderRequest.bracket && Number(orderRequest.bracket.tp1) > 0) {
+        const tp1Val = snapPriceToTick(Number(orderRequest.bracket.tp1), spec);
+        const tp1Valid = tp1Val != null && (side === 'BUY' ? tp1Val > entryPrice : tp1Val < entryPrice);
+        if (!tp1Valid) {
+          throw new Error(`Bracket tp1 (${tp1Val}) must be in profitable direction for ${side} entry (${entryPrice}).`);
+        }
+        bracket = {
+          tp1: tp1Val,
+          tp2: Number(orderRequest.bracket.tp2) > 0 ? snapPriceToTick(Number(orderRequest.bracket.tp2), spec) : takeProfit,
+          tp1ClosePct: Math.min(0.9, Math.max(0.1, Number(orderRequest.bracket.tp1ClosePct) || 0.5)),
+          moveSlToBeOnTp1: orderRequest.bracket.moveSlToBeOnTp1 !== false
+        };
+      }
 
       if (shouldRestPending) {
         acct.ordersToday += 1;
@@ -544,13 +563,19 @@ export class PaperBrokerService {
           const diff = opp.side === 'BUY' ? (entryPrice - opp.entryPrice) : (opp.entryPrice - entryPrice);
           const usdPerQuote = this._requireQuoteToUsdRate(spec, entryPrice);
           const grossPnl = Number((diff * qty * spec.contractSize * usdPerQuote).toFixed(2));
-          const commission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
-          const realizedPnl = Number((grossPnl - commission).toFixed(2));
+          const exitCommission = this._computeCommission(spec, qty, entryPrice, usdPerQuote);
+          const entryCommShare = Number(((opp.entryCommission || 0) * closedRatio).toFixed(2));
+          const realizedPnl = Number((grossPnl - exitCommission).toFixed(2));
+          const totalNetPnl = Number((grossPnl - exitCommission - entryCommShare).toFixed(2));
           const releasedMargin = Number((opp.marginUsed * closedRatio).toFixed(2));
           opp.qty = Number((opp.qty - qty).toFixed(6));
           opp.marginUsed = Number((opp.marginUsed - releasedMargin).toFixed(2));
+          if (opp.entryCommission != null) {
+            opp.entryCommission = Math.max(0, Number((opp.entryCommission - entryCommShare).toFixed(2)));
+          }
           acct.cash = Number((acct.cash + releasedMargin + realizedPnl).toFixed(2));
           acct.dailyRealizedPnl = Number((acct.dailyRealizedPnl + realizedPnl).toFixed(2));
+          const rRisk = opp.initialStopLoss ? Math.abs(opp.entryPrice - opp.initialStopLoss) : (opp.stopLoss ? Math.abs(opp.entryPrice - opp.stopLoss) : 0);
           const netPartOrder = {
             id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             symbol: sym,
@@ -559,7 +584,7 @@ export class PaperBrokerService {
             timeInForce,
             qty,
             entryPrice,
-            commission,
+            commission: exitCommission,
             strategyId: orderRequest.strategyId || opp.strategyId || null,
             source: orderRequest.source || 'MANUAL_DESK',
             status: 'FILLED_PAPER',
@@ -568,10 +593,29 @@ export class PaperBrokerService {
           };
           acct.orders.push(netPartOrder);
           if (acct.orders.length > 2000) acct.orders.shift();
-          this._rememberIdempotency(idempKey, payloadHash, { netted: true, order: netPartOrder, grossPnl, commission, realizedPnl });
+          this.db.saveTrade({
+            symbol: opp.symbol,
+            side: opp.side,
+            entryPrice: opp.entryPrice,
+            exitPrice: entryPrice,
+            stopLoss: opp.stopLoss,
+            takeProfit: opp.takeProfit,
+            lots: qty,
+            pnl: totalNetPnl,
+            grossPnl,
+            commission: Number((entryCommShare + exitCommission).toFixed(2)),
+            rMultiple: rRisk > 0 ? Number((diff / rRisk).toFixed(2)) : null,
+            strategyId: opp.strategyId || null,
+            source: opp.source || 'PAPER_BROKER',
+            environment: 'PAPER',
+            closeReason: 'OPPOSITE_NET_PARTIAL',
+            openedAt: opp.openedAt,
+            closedAt: Date.now()
+          });
+          this._rememberIdempotency(idempKey, payloadHash, { netted: true, order: netPartOrder, grossPnl, commission: exitCommission, realizedPnl });
           this.db.flushSnapshot?.();
           this.broadcast({ type: 'paper.portfolio', channel: 'status', data: this.getPortfolio() });
-          return { netted: true, order: netPartOrder, grossPnl, commission, realizedPnl, portfolio: this.getPortfolio() };
+          return { netted: true, order: netPartOrder, grossPnl, commission: exitCommission, realizedPnl, portfolio: this.getPortfolio() };
         } else {
           this.closePosition(opp.id, entryPrice, 'OPPOSITE_NET_FLIP', { internalTrigger: true, broadcast: false });
         }
@@ -935,12 +979,12 @@ export class PaperBrokerService {
       if (pos.side === 'BUY' && sl >= currentMark) throw new Error(`BUY stopLoss (${sl}) must stay below current market mark (${currentMark})`);
       if (pos.side === 'SELL' && sl <= currentMark) throw new Error(`SELL stopLoss (${sl}) must stay above current market mark (${currentMark})`);
 
-      // Prevent post-entry stop widening beyond max_loss_per_trade_usd & flag widened stops
-      const isWidening = pos.stopLoss != null && (
-        (pos.side === 'BUY' && sl < pos.stopLoss) ||
-        (pos.side === 'SELL' && sl > pos.stopLoss)
+      // Prevent post-entry stop widening beyond max_loss_per_trade_usd & flag only true risk-increasing widens
+      const isRiskWiden = pos.stopLoss != null && (
+        (pos.side === 'BUY' && sl < pos.stopLoss && sl < pos.entryPrice) ||
+        (pos.side === 'SELL' && sl > pos.stopLoss && sl > pos.entryPrice)
       );
-      if (isWidening) {
+      if (isRiskWiden) {
         const usdPerQuote = this._requireQuoteToUsdRate(spec, pos.entryPrice);
         const projectedRiskUsd = Math.abs(pos.entryPrice - sl) * pos.qty * spec.contractSize * usdPerQuote;
         const maxLossUsd = this.riskFirewall?.getConfig?.()?.max_loss_per_trade_usd ?? 250;

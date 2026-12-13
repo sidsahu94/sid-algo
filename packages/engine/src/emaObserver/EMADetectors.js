@@ -414,6 +414,89 @@ export class MagneticLineMonitor {
   }
 }
 
+export class EMARelationshipAnalyzer {
+  /**
+   * Tracks 10 EMA (Red) vs 200 EMA MAGNETIC LINE (White) stack alignment,
+   * spread distance, convergence/divergence slope, and crossovers.
+   */
+  evaluate({ ema10Series, ema200Series, candles, atrSeries = null, config = {} }) {
+    const n = Array.isArray(candles) ? candles.length : 0;
+    if (n === 0 || !Array.isArray(ema10Series) || !Array.isArray(ema200Series)) {
+      return { available: false, alignment: 'INSUFFICIENT_DATA', events: [] };
+    }
+    const ema10 = ema10Series[n - 1];
+    const ema200 = ema200Series[n - 1];
+    if (!Number.isFinite(ema10) || !Number.isFinite(ema200) || ema200 <= 0) {
+      return { available: false, alignment: 'WARMING_UP', events: [] };
+    }
+
+    const spreadAbs = ema10 - ema200;
+    const absSpread = Math.abs(spreadAbs);
+    const spreadPct = (spreadAbs / ema200) * 100;
+    const absSpreadPct = Math.abs(spreadPct);
+    const latestAtr = Array.isArray(atrSeries) && Number.isFinite(atrSeries[n - 1]) && atrSeries[n - 1] > 0
+      ? atrSeries[n - 1]
+      : null;
+    const spreadAtrMultiple = latestAtr ? Number((absSpread / latestAtr).toFixed(2)) : null;
+
+    const convergeThresholdPct = Number(config.emaRelationshipConvergePct) || 0.15;
+    let alignment = spreadAbs >= 0 ? 'BULLISH_STACK' : 'BEARISH_STACK';
+    if (absSpreadPct <= convergeThresholdPct) {
+      alignment = 'CONVERGING_AT_MAGNETIC';
+    }
+
+    let trendSpreadDirection = 'STEADY';
+    const lookbackIdx = Math.max(0, n - 4);
+    const prev10 = ema10Series[lookbackIdx];
+    const prev200 = ema200Series[lookbackIdx];
+    if (Number.isFinite(prev10) && Number.isFinite(prev200) && prev200 > 0) {
+      const prevAbsPct = (Math.abs(prev10 - prev200) / prev200) * 100;
+      const deltaPct = absSpreadPct - prevAbsPct;
+      if (deltaPct >= 0.03) trendSpreadDirection = 'DIVERGING';
+      else if (deltaPct <= -0.03) trendSpreadDirection = 'CONVERGING';
+    }
+
+    const events = [];
+    const currCandle = candles[n - 1];
+    const ema10Prev = n >= 2 ? ema10Series[n - 2] : null;
+    const ema200Prev = n >= 2 ? ema200Series[n - 2] : null;
+    if (Number.isFinite(ema10Prev) && Number.isFinite(ema200Prev)) {
+      const state = currCandle?.state === 'FORMING' ? 'FORMING' : 'CONFIRMED';
+      if (ema10Prev <= ema200Prev && ema10 > ema200) {
+        events.push({
+          category: 'MAGNETIC_LINE',
+          eventType: 'EMA10_CROSSED_ABOVE_MAGNETIC_LINE',
+          state,
+          details: `10 EMA (${ema10.toFixed(4)}) crossed above MAGNETIC LINE 200 EMA (${ema200.toFixed(4)}), spread +${absSpreadPct.toFixed(3)}%.`
+        });
+      } else if (ema10Prev >= ema200Prev && ema10 < ema200) {
+        events.push({
+          category: 'MAGNETIC_LINE',
+          eventType: 'EMA10_CROSSED_BELOW_MAGNETIC_LINE',
+          state,
+          details: `10 EMA (${ema10.toFixed(4)}) crossed below MAGNETIC LINE 200 EMA (${ema200.toFixed(4)}), spread -${absSpreadPct.toFixed(3)}%.`
+        });
+      }
+    }
+
+    return {
+      available: true,
+      alignment,
+      label: alignment === 'CONVERGING_AT_MAGNETIC'
+        ? '10 EMA Converging at 200 EMA MAGNETIC LINE'
+        : (alignment === 'BULLISH_STACK' ? '10 EMA Above 200 EMA MAGNETIC LINE' : '10 EMA Below 200 EMA MAGNETIC LINE'),
+      ema10: Number(ema10.toFixed(6)),
+      ema200: Number(ema200.toFixed(6)),
+      spreadAbs: Number(spreadAbs.toFixed(6)),
+      spreadPct: Number(spreadPct.toFixed(4)),
+      absSpreadPct: Number(absSpreadPct.toFixed(4)),
+      spreadAtrMultiple,
+      trendSpreadDirection,
+      events
+    };
+  }
+}
+
 export class FollowThroughAnalyzer {
   /**
    * Inspects pending rejection / crossover events on subsequent closed candles to emit

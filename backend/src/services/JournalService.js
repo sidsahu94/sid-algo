@@ -26,9 +26,9 @@ export const MISTAKES_TAXONOMY = [
 ];
 
 function sanitizeCsvCell(val) {
-  const s = val == null ? '' : String(val);
-  const neutralized = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  if (neutralized.includes(',') || neutralized.includes('"') || neutralized.includes('\n')) {
+  const s = val == null ? '' : String(val).replace(/\r/g, '');
+  const neutralized = /^[\t\r ]*[=+\-@]/.test(s) ? `'${s}` : s;
+  if (neutralized.includes(',') || neutralized.includes('"') || neutralized.includes('\n') || neutralized.includes('\t')) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }
   return neutralized;
@@ -295,7 +295,7 @@ export class JournalService {
     return JSON.stringify(trades, null, 2);
   }
 
-  importTradesCsv(csvText) {
+  importTradesCsv(csvText, { ownerUserId = null } = {}) {
     if (!csvText || typeof csvText !== 'string') throw new Error('Empty CSV payload');
     const lines = csvText.trim().split(/\r?\n/).filter(Boolean);
     if (lines.length < 2) throw new Error('CSV must include header row and at least one trade row');
@@ -324,10 +324,10 @@ export class JournalService {
     const imported = [];
     for (let i = 1; i < Math.min(lines.length, 501); i++) {
       const cols = parseCsvRow(lines[i]);
-      const symbol = (cols[symIdx] || '').toUpperCase();
+      const symbol = (cols[symIdx] || '').toUpperCase().replace(/[/_-]/g, '').trim();
       const side = (cols[sideIdx] || 'BUY').toUpperCase();
       const entryPrice = parseBrokerNumber(cols[entryIdx]);
-      if (!symbol || !Number.isFinite(entryPrice) || entryPrice <= 0) continue;
+      if (!/^[A-Z0-9.=^_-]{1,20}$/.test(symbol) || !Number.isFinite(entryPrice) || entryPrice <= 0) continue;
 
       const parsedExit = exitIdx >= 0 ? parseBrokerNumber(cols[exitIdx]) : NaN;
       const parsedSl = slIdx >= 0 ? parseBrokerNumber(cols[slIdx]) : NaN;
@@ -338,6 +338,7 @@ export class JournalService {
       const parsedR = rIdx >= 0 ? parseBrokerNumber(cols[rIdx]) : NaN;
 
       const trade = {
+        ...(ownerUserId ? { ownerUserId } : {}),
         symbol,
         side: side.startsWith('S') ? 'SELL' : 'BUY',
         entryPrice,

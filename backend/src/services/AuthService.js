@@ -65,20 +65,33 @@ export class AuthService {
   }
 
   getSigningSecret() {
-    return process.env.USER_SESSION_SECRET || process.env.API_AUTH_TOKEN || EPHEMERAL_FALLBACK_SECRET;
+    if (process.env.USER_SESSION_SECRET) return process.env.USER_SESSION_SECRET;
+    if (process.env.API_AUTH_TOKEN) {
+      return crypto.createHmac('sha256', process.env.API_AUTH_TOKEN).update('sid-user-session-v1').digest('hex');
+    }
+    return EPHEMERAL_FALLBACK_SECRET;
   }
 
   hashPassword(password) {
+    const raw = String(password || '');
+    if (raw.length > 256) {
+      const err = new Error('Password must not exceed 256 characters.');
+      err.statusCode = 400;
+      err.code = 'PASSWORD_TOO_LONG';
+      throw err;
+    }
     const salt = crypto.randomBytes(16).toString('hex');
-    const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+    const derived = crypto.scryptSync(raw, salt, 64).toString('hex');
     return `${salt}:${derived}`;
   }
 
   verifyPassword(password, stored) {
     if (typeof stored !== 'string' || !stored.includes(':')) return false;
+    const raw = String(password || '');
+    if (raw.length > 256) return false;
     const [salt, hexHash] = stored.split(':');
     if (!salt || !hexHash) return false;
-    const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+    const derived = crypto.scryptSync(raw, salt, 64).toString('hex');
     return safeEqual(derived, hexHash);
   }
 
@@ -170,7 +183,7 @@ export class AuthService {
     }
   }
 
-  register({ email, name, password }) {
+  register({ email, name, password }, { assignAdmin = false } = {}) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanName = String(name || '').trim().slice(0, 60);
     const rawPass = String(password || '');
@@ -187,8 +200,8 @@ export class AuthService {
       err.code = 'INVALID_NAME';
       throw err;
     }
-    if (rawPass.length < 8) {
-      const err = new Error('Password must be at least 8 characters long.');
+    if (rawPass.length < 8 || rawPass.length > 256) {
+      const err = new Error('Password must be between 8 and 256 characters long.');
       err.statusCode = 400;
       err.code = 'WEAK_PASSWORD';
       throw err;
@@ -202,6 +215,7 @@ export class AuthService {
 
     const verifyCode = crypto.randomBytes(4).toString('hex').toUpperCase();
     const isFirstUser = this.db.countUsers() === 0;
+    const grantAdmin = Boolean(assignAdmin && isFirstUser);
     const user = {
       id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
       email: cleanEmail,
@@ -214,10 +228,7 @@ export class AuthService {
       resetExpiresAt: null,
       onboardingComplete: false,
       sessionVersion: 0,
-      // The bootstrap account owns the single-operator terminal. Later
-      // self-registered accounts are plain traders and cannot reach
-      // money/config/vault endpoints.
-      role: isFirstUser ? 'ADMIN' : 'TRADER',
+      role: grantAdmin ? 'ADMIN' : 'TRADER',
       preferences: {
         preferredMarket: 'CRYPTO',
         experienceLevel: 'INTERMEDIATE',
@@ -363,12 +374,35 @@ export class AuthService {
     };
   }
 
+  /**
+   * Operator-only out-of-band password reset token issuance.
+   * Never invoked by public unauthenticated routes.
+   */
+  issueOperatorRecoveryToken(email) {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const user = this.db.findUserByEmail(cleanEmail);
+    if (!user) {
+      const err = new Error('User account not found.');
+      err.statusCode = 404;
+      err.code = 'USER_NOT_FOUND';
+      throw err;
+    }
+    const resetToken = crypto.randomBytes(12).toString('hex').toUpperCase();
+    const expiresAt = Date.now() + 15 * 60 * 1000;
+    this.db.updateUser(user.id, {
+      resetTokenHash: hashToken(resetToken),
+      resetExpiresAt: expiresAt
+    });
+    this.db.recordAudit?.('AuthService', 'OPERATOR_RESET_ISSUED', { userId: user.id });
+    return { email: user.email, resetToken, expiresAt };
+  }
+
   resetPassword({ email, token, newPassword }) {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanToken = String(token || '').trim().toUpperCase();
     const rawPass = String(newPassword || '');
-    if (rawPass.length < 8) {
-      const err = new Error('New password must be at least 8 characters.');
+    if (rawPass.length < 8 || rawPass.length > 256) {
+      const err = new Error('New password must be between 8 and 256 characters.');
       err.statusCode = 400;
       throw err;
     }

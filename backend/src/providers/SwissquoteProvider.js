@@ -167,11 +167,15 @@ export class SwissquoteProvider extends MarketDataProvider {
     }
   }
 
-  subscribe({ symbols = [], pollIntervalMs = 300, onData, onError }) {
+  subscribe({ symbols = [], pollIntervalMs = 500, onData, onError, onHeartbeat = null }) {
     this.subscribers.add(onData);
+    if (typeof onHeartbeat === 'function') {
+      this._heartbeatCallbacks = this._heartbeatCallbacks || new Set();
+      this._heartbeatCallbacks.add(onHeartbeat);
+    }
     this.subscribeSymbols(symbols);
 
-    const cadenceMs = Math.max(200, Math.min(2000, Number(pollIntervalMs) || 300));
+    const cadenceMs = Math.max(200, Math.min(2000, Number(pollIntervalMs) || 500));
     if (!this.pollTimer) {
       this._pollOnce(onError);
       this.pollTimer = setInterval(() => this._pollOnce(onError), cadenceMs);
@@ -180,6 +184,9 @@ export class SwissquoteProvider extends MarketDataProvider {
 
     return () => {
       this.subscribers.delete(onData);
+      if (typeof onHeartbeat === 'function' && this._heartbeatCallbacks) {
+        this._heartbeatCallbacks.delete(onHeartbeat);
+      }
       if (this.subscribers.size === 0 && this.pollTimer) {
         clearInterval(this.pollTimer);
         this.pollTimer = null;
@@ -210,7 +217,14 @@ export class SwissquoteProvider extends MarketDataProvider {
           || prev.ask !== tick.ask
           || prev.timestamp !== tick.timestamp;
 
-        if (!changed) continue;
+        if (!changed) {
+          if (this._heartbeatCallbacks) {
+            for (const hb of this._heartbeatCallbacks) {
+              try { hb(tick.symbol); } catch {}
+            }
+          }
+          continue;
+        }
         this.lastQuoteBySym.set(tick.symbol, {
           bid: tick.bid,
           ask: tick.ask,
@@ -224,11 +238,15 @@ export class SwissquoteProvider extends MarketDataProvider {
       }
 
       if (anySuccess) {
-        this.errorBackoffMs = 300;
+        this.errorBackoffMs = 500;
         this.backoffUntil = 0;
+      } else {
+        this.errorBackoffMs = Math.min(10000, Math.max(500, this.errorBackoffMs) * 2);
+        this.backoffUntil = Date.now() + this.errorBackoffMs;
+        if (onError) onError(new Error('All Swissquote polls returned empty/unavailable'));
       }
     } catch (err) {
-      this.errorBackoffMs = Math.min(10000, this.errorBackoffMs * 2);
+      this.errorBackoffMs = Math.min(10000, Math.max(500, this.errorBackoffMs) * 2);
       this.backoffUntil = Date.now() + this.errorBackoffMs;
       if (onError) onError(err);
     } finally {

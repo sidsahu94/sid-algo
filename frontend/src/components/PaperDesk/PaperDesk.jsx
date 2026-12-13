@@ -106,7 +106,7 @@ export function PaperDesk({
       }
       if (crRes?.ok) {
         const j = await crRes.json();
-        if (j.data?.curve) setEqCurve(j.data.curve);
+        if (j.data?.points || j.data?.curve) setEqCurve(j.data.points || j.data.curve);
       }
     } catch {}
   };
@@ -600,7 +600,7 @@ export function PaperDesk({
           </div>
           <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Current exposure</span>
-            <strong className="mono" style={{ fontWeight: 600 }}>{exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${exposure?.totalNotionalUsd?.toLocaleString?.() ?? 0})</strong>
+            <strong className="mono" style={{ fontWeight: 600 }}>{exposure?.positionCount ?? exposure?.openPositionsCount ?? portfolio?.positions?.length ?? 0} open (${(exposure?.grossNotional ?? exposure?.totalNotionalUsd ?? 0).toLocaleString()})</strong>
           </div>
           <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block' }}>Permission status</span>
@@ -1040,7 +1040,7 @@ export function PaperDesk({
               {exposure && (
                 <div>
                   <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>GROSS / NET EXPOSURE</span>
-                  <strong style={{ fontFamily: 'var(--font-mono)' }}>${(exposure.grossNotional || 0).toLocaleString()} / ${(exposure.netNotional || 0).toLocaleString()}</strong>
+                  <strong style={{ fontFamily: 'var(--font-mono)' }}>${(exposure.grossNotional || 0).toLocaleString()} / ${(exposure.netExposure ?? exposure.netNotional ?? 0).toLocaleString()}</strong>
                 </div>
               )}
               {execQuality && (
@@ -1066,14 +1066,17 @@ export function PaperDesk({
             Strategy Attribution Performance
           </h4>
           <div className="responsive-3col" style={{ fontSize: '11px' }}>
-            {stratPerf.slice(0, 6).map((sp) => (
-              <div key={sp.strategyId || sp.name} style={{ padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
-                <div style={{ fontWeight: 700 }}>{sp.name || sp.strategyId}</div>
-                <div style={{ fontFamily: 'var(--font-mono)', color: (sp.totalPnl || 0) >= 0 ? '#10b981' : '#ef4444' }}>
-                  {sp.trades} trades • Win {sp.winRate}% • ${(sp.totalPnl || 0).toFixed(2)}
+            {stratPerf.slice(0, 6).map((sp) => {
+              const pnlVal = Number(sp.netPnl ?? sp.totalPnl ?? 0);
+              return (
+                <div key={sp.id || sp.strategyId || sp.name} style={{ padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '4px' }}>
+                  <div style={{ fontWeight: 700 }}>{sp.name || sp.id || sp.strategyId}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', color: pnlVal >= 0 ? '#10b981' : '#ef4444' }}>
+                    {sp.trades} trades • Win {sp.winRate}% • ${pnlVal.toFixed(2)}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

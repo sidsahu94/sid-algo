@@ -24,7 +24,7 @@ const SYMBOL_MAP = {
   USDCAD: 'USDCAD=X',
   USDINR: 'USDINR=X',
   SPX500: '^GSPC',
-  NAS100: '^IXIC',
+  NAS100: '^NDX',
   NIFTY50: '^NSEI',
   BANKNIFTY: '^NSEBANK',
   SENSEX: '^BSESN',
@@ -73,6 +73,8 @@ export class YahooProvider extends MarketDataProvider {
   }
 
   toCanonicalSymbol(yahooSym) {
+    if (yahooSym === 'BTC-USD') return 'BTCUSDT';
+    if (yahooSym === 'ETH-USD') return 'ETHUSDT';
     if (REVERSE_MAP[yahooSym]) return REVERSE_MAP[yahooSym];
     if (yahooSym.endsWith('-USD')) return `${yahooSym.slice(0, -4)}USDT`;
     return yahooSym.replace('-', '.');

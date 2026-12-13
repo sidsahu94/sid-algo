@@ -7,7 +7,7 @@
 import { PITView } from '../pit/PITView.js';
 import { calculateMetrics } from './Metrics.js';
 import { evaluateExecutionRules, getNyseSessionState } from '../risk/ExecutionRules.js';
-import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
+import { getSymbolSpec, getCommissionSchedule, TIMEFRAME_MS } from '@trading-platform/shared';
 
 function getQuoteToUsd(spec, price, explicitRate = null) {
   if (Number.isFinite(Number(explicitRate)) && Number(explicitRate) > 0) {
@@ -22,7 +22,7 @@ function getQuoteToUsd(spec, price, explicitRate = null) {
   if (spec.quoteCurrency === 'JPY') {
     throw new Error(`MISSING_QUOTE_TO_USD_RATE: Cross-JPY pair ${spec.symbol} requires explicit quoteToUsdRate for accurate USD PnL.`);
   }
-  return 1.0;
+  throw new Error(`MISSING_QUOTE_TO_USD_RATE: Quote currency ${spec.quoteCurrency} on ${spec.symbol} requires explicit quoteToUsdRate.`);
 }
 
 export class BacktestEngine {
@@ -32,7 +32,7 @@ export class BacktestEngine {
     candles,
     initialCapital = 10000,
     spreadPips = 1.0,
-    commissionPerLot = 5.0,
+    commissionPerLot = null,
     slippagePips = 0.5,
     fundingRateBpsPerDay = 0,
     quoteToUsdRate = null,
@@ -47,7 +47,8 @@ export class BacktestEngine {
     this.candles = [...candles].sort((a, b) => a.timestamp - b.timestamp);
     this.initialCapital = initialCapital;
     this.spread = spreadPips * this.spec.pipSize;
-    this.commissionPerLot = commissionPerLot;
+    this.explicitCommissionPerLot = commissionPerLot != null ? Number(commissionPerLot) : null;
+    this.commissionPerLot = commissionPerLot != null ? Number(commissionPerLot) : 5.0;
     this.slippage = slippagePips * this.spec.pipSize;
     this.fundingRateBpsPerDay = Math.max(0, Number(fundingRateBpsPerDay) || 0);
 
@@ -121,7 +122,7 @@ export class BacktestEngine {
           exitPrice = isLong ? (baseStop - this.slippage) : (baseStop + this.slippage);
         } else if (hitTP) {
           result = 'WIN';
-          exitPrice = tp;
+          exitPrice = isLong ? Math.max(tp, currentBar.open) : Math.min(tp, currentBar.open);
         }
 
         if (result && exitPrice !== null) {
@@ -130,10 +131,19 @@ export class BacktestEngine {
           const quoteToUsd = getQuoteToUsd(this.spec, exitPrice, this.quoteToUsdRate);
           const grossPnl = profitDist * openPosition.lots * this.spec.contractSize * quoteToUsd;
 
-          // Equities use contractSize = 1 (shares), so scale commission realistically ($0.005/share min $1, vs FX/CFD per lot)
-          const commissionCost = this.spec.contractSize <= 1 && this.spec.assetClass === 'EQUITY'
-            ? Math.max(0.5, Number((openPosition.lots * 0.005).toFixed(2)))
-            : Number((openPosition.lots * this.commissionPerLot).toFixed(2));
+          // Use asset-class fee schedule unless caller passed explicit FX/CFD per-lot fee
+          const sched = getCommissionSchedule(this.spec);
+          let commissionCost;
+          if (sched.mode === 'PER_UNIT') {
+            commissionCost = Number(Math.max(sched.minUsd || 0.5, openPosition.lots * (sched.usdPerUnit || 0.005)).toFixed(2));
+          } else if (this.explicitCommissionPerLot !== null) {
+            commissionCost = Number((openPosition.lots * this.explicitCommissionPerLot).toFixed(2));
+          } else if (sched.mode === 'BPS_NOTIONAL') {
+            const exitNotionalUsd = exitPrice * openPosition.lots * this.spec.contractSize * quoteToUsd;
+            commissionCost = Number(Math.max(sched.minUsd || 0, exitNotionalUsd * ((sched.rateBps || 2.5) / 10000)).toFixed(2));
+          } else {
+            commissionCost = Number((openPosition.lots * this.commissionPerLot).toFixed(2));
+          }
 
           const holdingDays = Math.max(0, (currentBar.timestamp - openPosition.entryTime) / 86400000);
           const positionNotionalUsd = openPosition.entryPrice * openPosition.lots * this.spec.contractSize * quoteToUsd;
@@ -170,7 +180,7 @@ export class BacktestEngine {
         }
       }
 
-      if (!openPosition && !pendingOrder) {
+      if (!openPosition && !pendingOrder && balance > 0) {
         const decision = strategyFn(view);
         if (decision && (decision.signal === 'BUY' || decision.signal === 'SELL')) {
           const candidateLots = decision.lots || 0.1;
@@ -222,6 +232,18 @@ export class BacktestEngine {
       }
     }
 
+    const lastClose = this.candles.length > 0 ? this.candles[this.candles.length - 1].close : null;
+    const openPositionAtEnd = openPosition && Number.isFinite(lastClose)
+      ? {
+          symbol: this.symbol,
+          direction: openPosition.direction,
+          entryPrice: openPosition.entryPrice,
+          markPrice: lastClose,
+          lots: openPosition.lots,
+          unrealizedPnl: Number(((openPosition.direction === 'BUY' ? (lastClose - openPosition.entryPrice) : (openPosition.entryPrice - lastClose)) * openPosition.lots * this.spec.contractSize * getQuoteToUsd(this.spec, lastClose, this.quoteToUsdRate)).toFixed(2))
+        }
+      : null;
+
     const metrics = calculateMetrics(this.trades, this.initialCapital);
 
     return {
@@ -232,6 +254,7 @@ export class BacktestEngine {
       ambiguousTradesCount: this.ambiguousTradesCount,
       blockedEntriesCount: this.blockedEntriesCount,
       blockedReasons: this.blockedReasons,
+      openPositionAtEnd,
       trades: this.trades,
       equityCurve: this.equityCurve,
       metrics

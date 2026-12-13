@@ -221,14 +221,14 @@ export function OverviewView({
             <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk &amp; invalidation</span>
             <strong style={{ fontWeight: 600 }}>{decision?.riskLevel || 'MODERATE'} Risk</strong>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {decision?.invalidation || 'No active structural level triggered'}
+              {decision?.invalidation || 'No active setup — price invalidation level appears when setup qualifies'}
             </div>
           </div>
           <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Execution status</span>
-            <strong style={{ fontWeight: 600 }}>{execGate?.status || 'PAPER_SAFE'}</strong>
+            <strong style={{ fontWeight: 600 }}>{execGate?.status ? execGate.status.replaceAll('_', ' ') : 'Safe Paper Practice'}</strong>
             <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Updated {updatedText} · Health {analysis?.dataHealth ?? dataHealth}/100
+              Updated {updatedText} · Feed Quality {analysis?.dataHealth ?? dataHealth}/100
             </div>
           </div>
         </div>

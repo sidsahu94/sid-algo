@@ -51,12 +51,13 @@ class ProviderRegistry {
     if (sym === 'BTCUSD') return 'BTCUSDT';
     if (sym === 'ETHUSD') return 'ETHUSDT';
     if (sym === 'SOLUSD') return 'SOLUSDT';
+    if (sym === 'XRPUSD') return 'XRPUSDT';
     return sym;
   }
 
   isCryptoSymbol(symbol) {
     const sym = this.normalizeSymbol(symbol);
-    return sym.endsWith('USDT') || sym.endsWith('USDC') || sym === 'BTCUSD' || sym === 'ETHUSD';
+    return sym.endsWith('USDT') || sym.endsWith('USDC') || ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSD'].includes(sym);
   }
 
   resolveProvider(symbol) {
@@ -83,6 +84,10 @@ class ProviderRegistry {
 
     if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.binance && process.env.BINANCE_ENABLED !== 'false') {
       bars = await this.binance.getHistoricalCandles({ symbol: sym, timeframe, limit, customRange });
+    }
+
+    if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.coinbase) {
+      bars = await this.coinbase.getHistoricalCandles({ symbol: sym, timeframe, limit });
     }
 
     if ((!bars || bars.length === 0) && this.isCryptoSymbol(sym) && primary !== this.yahoo) {

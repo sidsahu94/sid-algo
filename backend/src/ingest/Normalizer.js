@@ -55,6 +55,8 @@ export function normalizeTick(rawTick, feedId) {
     priceSide: rawTick.priceSide || (hasRealBidAsk ? 'bid_ask' : 'last'),
     dataMode: rawTick.dataMode || (rawTick.isSynthetic ? 'SYNTHETIC' : 'LIVE'),
     isSynthetic: Boolean(rawTick.isSynthetic),
+    latencyEligible: rawTick.latencyEligible !== false,
+    marketState: rawTick.marketState || null,
     precision: prec
   };
 }

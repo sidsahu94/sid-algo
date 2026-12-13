@@ -38,13 +38,19 @@ export const SIDEBAR_SECTIONS = [
   }
 ];
 
-export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, unreadAlerts = 0 }) {
+export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, unreadAlerts = 0, experienceLevel = 'INTERMEDIATE' }) {
+  const [showAllSections, setShowAllSections] = React.useState(false);
+  const isBeginner = experienceLevel === 'BEGINNER' && !showAllSections;
+  const visibleSections = isBeginner
+    ? SIDEBAR_SECTIONS.filter((s) => s.group === 'Home' || s.group === 'System & more')
+    : SIDEBAR_SECTIONS;
+
   return (
     <aside className={`sid-sidebar ${collapsed ? 'collapsed' : ''}`} aria-label="Primary Sidebar Navigation">
       <div style={{ display: 'flex', justifyContent: collapsed ? 'center' : 'space-between', alignItems: 'center', padding: '0 4px 8px', borderBottom: '1px solid var(--border-color)' }}>
         {!collapsed && (
           <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--accent-silver)' }}>
-            Workspaces
+            {isBeginner ? 'Essential Views' : 'Workspaces'}
           </span>
         )}
         <button
@@ -59,7 +65,7 @@ export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, 
         </button>
       </div>
 
-      {SIDEBAR_SECTIONS.map((sec) => (
+      {visibleSections.map((sec) => (
         <div key={sec.group} style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
           <div className="sid-nav-group-label">{sec.group}</div>
           {sec.items.map((item) => {
@@ -90,6 +96,17 @@ export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, 
           })}
         </div>
       ))}
+
+      {experienceLevel === 'BEGINNER' && !collapsed && (
+        <button
+          type="button"
+          className="btn"
+          onClick={() => setShowAllSections((v) => !v)}
+          style={{ marginTop: 'auto', fontSize: '11px', width: '100%' }}
+        >
+          {showAllSections ? 'Hide Pro Tools' : 'Show Pro Workspaces +'}
+        </button>
+      )}
     </aside>
   );
 }

@@ -18,6 +18,7 @@ import {
   EMARejectionDetector,
   EMACrossoverDetector,
   MagneticLineMonitor,
+  EMARelationshipAnalyzer,
   SidewaysMarketDetector,
   MarketRegimeManager,
   HistoricalValidationEngine
@@ -42,6 +43,7 @@ export class EmaMarketObserverService {
     this.rejectionDetector = new EMARejectionDetector();
     this.crossoverDetector = new EMACrossoverDetector();
     this.magneticMonitor = new MagneticLineMonitor();
+    this.relationshipAnalyzer = new EMARelationshipAnalyzer();
     this.sidewaysDetector = new SidewaysMarketDetector();
     this.regimeManager = new MarketRegimeManager();
     this.smartFilter = new SmartAlertFilter();
@@ -312,6 +314,16 @@ export class EmaMarketObserverService {
     if (magnetic.available) {
       detectedRaw.push(...magnetic.events);
     }
+    const emaRelationship = this.relationshipAnalyzer.evaluate({
+      ema10Series: emaRes.ema10.series,
+      ema200Series: emaRes.ema200.series,
+      candles,
+      atrSeries: marketRegime?.atrMetrics?.atrSeries || null,
+      config: cfg
+    });
+    if (emaRelationship.available && emaRelationship.events?.length > 0) {
+      detectedRaw.push(...emaRelationship.events);
+    }
 
     // Also inspect significant standalone candle pattern around EMAs when near either EMA
     const nearAnyEma = (dist10Pct !== null && Math.abs(dist10Pct) <= cfg.proximityPct * 2)
@@ -459,6 +471,7 @@ export class EmaMarketObserverService {
         distance: magnetic.distance
       },
       candleBehaviour,
+      emaRelationship,
       marketRegime,
       interactionState: {
         ema10: this.smartFilter.interactionManager.getState(symbol, timeframe, '10_EMA'),
@@ -473,7 +486,12 @@ export class EmaMarketObserverService {
       updatedAt: Date.now()
     };
 
-    this.snapshots.set(`${symbol}:${timeframe}`, snapshot);
+    const snapKey = `${symbol}:${timeframe}`;
+    this.snapshots.delete(snapKey);
+    if (this.snapshots.size >= 250) {
+      this.snapshots.delete(this.snapshots.keys().next().value);
+    }
+    this.snapshots.set(snapKey, snapshot);
     if (opts.triggerMode !== 'WARMUP') {
       try {
         this.broadcast({

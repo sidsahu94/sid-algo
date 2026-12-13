@@ -72,6 +72,7 @@ const refreshCooldowns = new Map();
 const loginAttempts = new Map();
 const MAX_LOGIN_FAILURES = 5;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
+let operatorSessionGen = 1;
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -83,8 +84,9 @@ function safeEqual(a, b) {
 
 function createSessionToken(secret) {
   const exp = String(Date.now() + SESSION_TTL_MS);
-  const sig = crypto.createHmac('sha256', secret).update(exp).digest('hex');
-  return `${exp}.${sig}`;
+  const payload = `${exp}.${operatorSessionGen}`;
+  const sig = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  return `${payload}.${sig}`;
 }
 
 function readCookie(req, name) {
@@ -103,9 +105,17 @@ function hasValidSessionCookie(req, secret) {
   if (!secret) return false;
   const val = readCookie(req, SESSION_COOKIE_NAME);
   if (!val) return false;
-  const [expStr, sig] = val.split('.');
-  const exp = Number(expStr);
-  if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
+  const parts = val.split('.');
+  const exp = Number(parts[0]);
+  if (!Number.isFinite(exp) || exp < Date.now()) return false;
+  if (parts.length === 3) {
+    const [expStr, genStr, sig] = parts;
+    if (!sig || Number(genStr) !== operatorSessionGen) return false;
+    const expectedSig = crypto.createHmac('sha256', secret).update(`${expStr}.${genStr}`).digest('hex');
+    return safeEqual(sig, expectedSig);
+  }
+  const [expStr, sig] = parts;
+  if (!sig) return false;
   const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
   return safeEqual(sig, expectedSig);
 }
@@ -159,9 +169,7 @@ function getAuthenticatedUser(req) {
 
 function hasStrictOperatorAuth(req) {
   const token = process.env.API_AUTH_TOKEN;
-  const user = getAuthenticatedUser(req);
-  if (user?.role === 'ADMIN') return true;
-  if (!token) return true;
+  if (!token) return process.env.NODE_ENV !== 'production';
   const authHeader = req.headers.authorization || '';
   const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
   const headerKey = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : null;
@@ -173,6 +181,38 @@ function isOperatorAuthenticated(req) {
   if (hasStrictOperatorAuth(req)) return true;
   return Boolean(getAuthenticatedUser(req));
 }
+
+// Same-origin CSRF protection for browser cookie-authenticated mutating calls
+const MUTATING_HTTP_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const ALLOWED_ORIGIN_SET = process.env.ALLOWED_ORIGINS
+  ? new Set(process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean))
+  : null;
+
+apiRouter.use((req, res, next) => {
+  if (!MUTATING_HTTP_METHODS.has(req.method)) return next();
+  const hasBearer = typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ');
+  const hasApiKey = typeof req.headers['x-api-key'] === 'string' && req.headers['x-api-key'].trim().length > 0;
+  if (hasBearer || hasApiKey) return next();
+
+  const hasSessionCookies = Boolean(readCookie(req, SESSION_COOKIE_NAME) || readCookie(req, USER_SESSION_COOKIE));
+  if (!hasSessionCookies) return next();
+
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return res.status(403).json({ error: { code: 'CSRF_BLOCKED', message: 'Cross-site mutation rejected.' } });
+  }
+  const origin = req.headers.origin;
+  if (origin) {
+    const reqHost = req.headers.host;
+    const sameHost = reqHost && (origin === `http://${reqHost}` || origin === `https://${reqHost}`);
+    const renderUrl = process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL;
+    const inAllowList = ALLOWED_ORIGIN_SET ? ALLOWED_ORIGIN_SET.has(origin) : false;
+    if (!sameHost && !renderUrl && !inAllowList) {
+      return res.status(403).json({ error: { code: 'CSRF_ORIGIN_MISMATCH', message: 'Cross-origin request rejected.' } });
+    }
+  }
+  return next();
+});
 
 function asyncHandler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -201,7 +241,7 @@ function requireStrictOperatorAuth(req, res, next) {
   return res.status(403).json({
     error: {
       code: 'OPERATOR_TOKEN_REQUIRED',
-      message: 'Administrator role or operator API_AUTH_TOKEN required.'
+      message: 'Valid operator API_AUTH_TOKEN or operator session required.'
     }
   });
 }
@@ -209,8 +249,7 @@ function requireStrictOperatorAuth(req, res, next) {
 function canAccessTrade(req, trade) {
   if (!trade || trade.deletedAt) return false;
   if (req.isAdminOperator) return true;
-  if (!trade.ownerUserId) return true; // Legacy single-operator record
-  return Boolean(req.authUser && trade.ownerUserId === req.authUser.id);
+  return Boolean(req.authUser && trade.ownerUserId && trade.ownerUserId === req.authUser.id);
 }
 
 async function ensureEmaWarmupBars(sym, timeframe, limit = 300) {
@@ -261,7 +300,9 @@ apiRouter.post('/auth/register', (req, res) => {
         }
       });
     }
-    const out = authService.register(req.body || {});
+    const out = authService.register(req.body || {}, {
+      assignAdmin: bootstrap && (!process.env.API_AUTH_TOKEN || operatorInitiated)
+    });
     setAuthCookieHeader(res, req, USER_SESSION_COOKIE, out.sessionCookie, USER_SESSION_TTL_MS);
     res.status(201).json({
       data: {
@@ -330,6 +371,15 @@ apiRouter.post('/auth/forgot-password', (req, res) => {
   } catch (err) {
     if (err.retryAfterSec) res.setHeader('Retry-After', String(err.retryAfterSec));
     res.status(err.statusCode || 400).json({ error: { code: err.code || 'FORGOT_ERROR', message: err.message } });
+  }
+});
+
+apiRouter.post('/auth/admin/issue-reset', requireStrictOperatorAuth, (req, res) => {
+  try {
+    const out = authService.issueOperatorRecoveryToken(req.body?.email);
+    res.json({ data: out });
+  } catch (err) {
+    res.status(err.statusCode || 400).json({ error: { code: err.code || 'RESET_ISSUE_ERROR', message: err.message } });
   }
 });
 
@@ -432,6 +482,13 @@ apiRouter.post('/auth/login', (req, res) => {
 });
 
 apiRouter.post('/auth/logout', (req, res) => {
+  const user = getAuthenticatedUser(req);
+  if (user) {
+    authService.revokeUserSessions(user.id);
+  }
+  if (process.env.API_AUTH_TOKEN && hasValidSessionCookie(req, process.env.API_AUTH_TOKEN)) {
+    operatorSessionGen += 1;
+  }
   clearAuthCookies(res);
   res.json({ data: { authenticated: false, operatorUnlocked: false, user: null } });
 });
@@ -577,10 +634,16 @@ apiRouter.get('/market/:symbol/liquidity-walls', asyncHandler(async (req, res) =
     }
   }
   obWalls.sort((x, y) => y.size - x.size);
+  const bidWalls = obWalls.filter(w => w.side === 'BID').slice(0, 5).map(w => ({ ...w, notionalUsd: Number((w.price * w.size).toFixed(2)) }));
+  const askWalls = obWalls.filter(w => w.side === 'ASK').slice(0, 5).map(w => ({ ...w, notionalUsd: Number((w.price * w.size).toFixed(2)) }));
 
   res.json({
     data: {
       symbol: sym,
+      available: obWalls.length > 0 || pools.length > 0,
+      source: book?.source || (obWalls.length > 0 ? 'L2_ORDERBOOK' : 'SMC_LIQUIDITY_POOLS'),
+      bidWalls,
+      askWalls,
       orderbookWalls: obWalls.slice(0, 10),
       structuralPools: pools.slice(-8),
       volumeProfile: { poc: vp.poc, vah: vp.vah, val: vp.val },
@@ -871,7 +934,7 @@ apiRouter.get('/ledger/verify', (req, res) => {
 apiRouter.get('/scanner/scan', asyncHandler(async (req, res) => {
   const { assetClass = 'ALL', timeframe = '5m', symbols } = req.query;
   const tf = VALID_TIMEFRAMES.has(String(timeframe)) ? String(timeframe) : '5m';
-  const symbolList = symbols ? String(symbols).split(',').map(validateSymbolParam).filter(Boolean) : null;
+  const symbolList = symbols ? String(symbols).split(',').map(validateSymbolParam).filter(Boolean).slice(0, 25) : null;
   const scanResult = await scannerService.scan({ symbols: symbolList, assetClass, timeframe: tf });
   res.json({ data: scanResult });
 }));
@@ -903,8 +966,20 @@ apiRouter.post('/autotrader/toggle', requireStrictOperatorAuth, (req, res) => {
 });
 
 // 4C2. Two-Mode Execution Controller (ANALYSIS_ONLY | MANUAL | AUTOMATED) & PAPER | LIVE Environment Isolation
-apiRouter.get('/execution/state', requireOperatorAuth, (req, res) => {
-  res.json({ data: executionController.getState() });
+apiRouter.get('/execution/state', (req, res) => {
+  const fullState = executionController.getState();
+  if (isOperatorAuthenticated(req)) {
+    return res.json({ data: fullState });
+  }
+  return res.json({
+    data: {
+      operatingMode: fullState.operatingMode,
+      environment: fullState.environment,
+      paperIsolated: fullState.paperIsolated,
+      liveAuthorized: fullState.liveAuthorized,
+      hasVerifiedLiveBroker: fullState.hasVerifiedLiveBroker
+    }
+  });
 });
 
 apiRouter.put('/execution/mode', requireOperatorAuth, (req, res) => {
@@ -1074,6 +1149,13 @@ apiRouter.post('/paper/orders', requireOperatorAuth, (req, res) => {
   try {
     // Strictly whitelist fields so internal flags like _forceFill or forged entryPrice are impossible
     const sanitized = pickAllowedOrderFields(req.body || {});
+    if (sanitized.symbol) {
+      const normSym = validateSymbolParam(String(sanitized.symbol));
+      if (!normSym) {
+        return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid order symbol format.' } });
+      }
+      sanitized.symbol = normSym;
+    }
     const result = paperBroker.submitOrder(sanitized);
     res.status(201).json({ data: result });
   } catch (err) {
@@ -1417,7 +1499,10 @@ function sanitizeTradeInput(body = {}) {
   for (const k of allowed) {
     if (body[k] !== undefined) out[k] = body[k];
   }
-  if (out.symbol) out.symbol = String(out.symbol).toUpperCase().trim();
+  if (out.symbol !== undefined) {
+    const validSym = validateSymbolParam(String(out.symbol));
+    out.symbol = validSym || '';
+  }
   if (out.side) out.side = String(out.side).toUpperCase().trim();
   if (out.mistakes !== undefined) {
     out.mistakes = Array.isArray(out.mistakes)
@@ -1564,6 +1649,16 @@ apiRouter.delete('/trades/:id', requireOperatorAuth, (req, res) => {
   if (!canAccessTrade(req, existing)) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
   }
+  if (Array.isArray(existing.attachments)) {
+    for (const att of existing.attachments) {
+      if (typeof att?.url === 'string' && att.url.startsWith('/api/trades/attachments/')) {
+        const safeName = path.basename(att.url);
+        if (/^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/i.test(safeName)) {
+          fs.promises.unlink(path.join(attachmentsDir, safeName)).catch(() => {});
+        }
+      }
+    }
+  }
   db.deleteTrade(req.params.id);
   res.json({ success: true, id: req.params.id });
 });
@@ -1600,6 +1695,9 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
   const trade = db.getTrade(req.params.id);
   if (!canAccessTrade(req, trade)) {
     return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+  }
+  if (Array.isArray(trade.attachments) && trade.attachments.length >= 10) {
+    return res.status(400).json({ error: { code: 'ATTACHMENT_LIMIT', message: 'Maximum 10 attachments per trade.' } });
   }
 
   const { filename, url, type } = req.body || {};
@@ -1936,12 +2034,13 @@ apiRouter.post('/research/backtest', requireOperatorAuth, asyncHandler(async (re
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 40 real candles for ${sym} ${tf}` } });
   }
 
+  const spec = getSymbolSpec(sym);
   const bt = new BacktestEngine({
     symbol: sym,
     timeframe: tf,
     candles,
     initialCapital: 25000,
-    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+    quoteToUsdRate: spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db)
   });
   const result = bt.run((view) => {
     const bars = view.getBars();
@@ -1981,12 +2080,13 @@ apiRouter.post('/research/simulate-strategy', requireOperatorAuth, asyncHandler(
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
   }
 
+  const spec = getSymbolSpec(sym);
   const bt = new BacktestEngine({
     symbol: sym,
     timeframe: tf,
     candles,
     initialCapital: 25000,
-    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+    quoteToUsdRate: spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db)
   });
   const result = bt.run((view) => {
     const bars = view.getBars();
@@ -2042,6 +2142,7 @@ apiRouter.post('/backtest/run-rules', requireOperatorAuth, asyncHandler(async (r
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need >= ${Math.max(40, slowPeriod + 5)} closed bars for ${sym} ${tf}` } });
   }
 
+  const spec = getSymbolSpec(sym);
   const bt = new BacktestEngine({
     symbol: sym,
     timeframe: tf,
@@ -2050,7 +2151,7 @@ apiRouter.post('/backtest/run-rules', requireOperatorAuth, asyncHandler(async (r
     spreadPips,
     slippagePips,
     commissionPerLot,
-    quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+    quoteToUsdRate: spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db)
   });
 
   const fastPeriod = Math.min(100, Math.max(2, Number(rules.fastPeriod) || 20));
@@ -2154,7 +2255,8 @@ apiRouter.post('/research/compare-strategies', requireOperatorAuth, asyncHandler
         { name: 'EMA Cross 20/50 (Trend)', fastEma: 20, slowEma: 50, stopAtrMult: 2.0, tpAtrMult: 4.0 }
       ];
 
-  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const spec = getSymbolSpec(sym);
+  const quoteRate = spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db);
   const comparisons = candidates.map(cfg => {
     const fastP = Math.min(50, Math.max(4, Number(cfg.fastEma) || 12));
     const slowP = Math.min(200, Math.max(fastP + 2, Number(cfg.slowEma) || 26));
@@ -2213,7 +2315,8 @@ apiRouter.post('/research/sensitivity', requireOperatorAuth, asyncHandler(async 
     return res.status(400).json({ error: { code: 'INSUFFICIENT_CANDLES', message: `Need at least 65 real candles for sensitivity grid on ${sym} ${tf}` } });
   }
 
-  const quoteRate = getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db);
+  const spec = getSymbolSpec(sym);
+  const quoteRate = spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db);
   const cells = [];
   for (const fastP of fastGrid) {
     for (const slowP of slowGrid) {
@@ -2268,12 +2371,13 @@ apiRouter.post('/research/walk-forward', requireOperatorAuth, asyncHandler(async
   const outSample = candles.slice(splitIdx);
 
   const runEmaStrat = (barsSet) => {
+    const spec = getSymbolSpec(sym);
     const bt = new BacktestEngine({
       symbol: sym,
       timeframe: tf,
       candles: barsSet,
       initialCapital: 25000,
-      quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), barsSet[barsSet.length - 1]?.close, db)
+      quoteToUsdRate: spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, barsSet[0]?.close, db)
     });
     return bt.run((view) => {
       const bars = view.getBars();
@@ -2322,12 +2426,13 @@ apiRouter.get('/research/drift', requireOperatorAuth, (req, res) => {
 
   let backtestReturns = [];
   if (candles.length >= 40) {
+    const spec = getSymbolSpec(sym);
     const bt = new BacktestEngine({
       symbol: sym,
       timeframe: tf,
       candles,
       initialCapital: 25000,
-      quoteToUsdRate: getQuoteToUsdRate(getSymbolSpec(sym), candles[candles.length - 1]?.close, db)
+      quoteToUsdRate: spec.baseCurrency === 'USD' ? null : getQuoteToUsdRate(spec, candles[0]?.close, db)
     });
     const resBt = bt.run((view) => {
       const bars = view.getBars();
@@ -2438,15 +2543,52 @@ apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
     return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'Valid JSON backup payload object is required.' } });
   }
   const safePayload = {};
-  const allowedRestoreKeys = [
-    'watchlists', 'strategies', 'riskConfig', 'paperAccount',
-    'trades', 'alertRules', 'autoTraderConfig', 'shadowTrades', 'executionConfig'
-  ];
-  for (const key of allowedRestoreKeys) {
-    if (backup[key] !== undefined) safePayload[key] = backup[key];
+  const arrayKeyLimits = {
+    watchlists: 200,
+    strategies: 200,
+    trades: 5000,
+    alertRules: 200,
+    shadowTrades: 500
+  };
+  for (const [key, maxLen] of Object.entries(arrayKeyLimits)) {
+    if (backup[key] !== undefined) {
+      if (!Array.isArray(backup[key])) {
+        return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: `Field "${key}" must be an array.` } });
+      }
+      safePayload[key] = backup[key].slice(0, maxLen);
+    }
+  }
+  if (backup.riskConfig !== undefined) {
+    if (!backup.riskConfig || typeof backup.riskConfig !== 'object' || Array.isArray(backup.riskConfig)) {
+      return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'riskConfig must be a plain object.' } });
+    }
+    safePayload.riskConfig = riskFirewall.updateConfig(backup.riskConfig);
+  }
+  if (backup.paperAccount !== undefined) {
+    if (!backup.paperAccount || typeof backup.paperAccount !== 'object' || Array.isArray(backup.paperAccount) || !Number.isFinite(Number(backup.paperAccount.cash)) || Number(backup.paperAccount.cash) < 0) {
+      return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'paperAccount must include non-negative finite cash.' } });
+    }
+    safePayload.paperAccount = backup.paperAccount;
+  }
+  if (backup.autoTraderConfig !== undefined) {
+    if (!backup.autoTraderConfig || typeof backup.autoTraderConfig !== 'object' || Array.isArray(backup.autoTraderConfig)) {
+      return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'autoTraderConfig must be an object.' } });
+    }
+    safePayload.autoTraderConfig = backup.autoTraderConfig;
+  }
+  if (backup.executionConfig !== undefined) {
+    if (!backup.executionConfig || typeof backup.executionConfig !== 'object' || Array.isArray(backup.executionConfig)) {
+      return res.status(400).json({ error: { code: 'INVALID_BACKUP', message: 'executionConfig must be an object.' } });
+    }
+    // Never implicitly restore LIVE environment from backup
+    safePayload.executionConfig = { ...backup.executionConfig, environment: 'PAPER' };
   }
   db._applySnapshotPayload(safePayload);
   executionController.restoreFromDb();
+  paperBroker.restoreFromDb();
+  alertService.restoreFromDb();
+  autoTrader.restoreFromDb();
+  vaultService.restoreFromDb();
   strategyService.getStrategies();
   db.recordAudit?.('operator', 'SYSTEM_BACKUP_RESTORED', { keys: Object.keys(safePayload) });
   db.flushSnapshot?.();
@@ -2454,15 +2596,27 @@ apiRouter.post('/system/restore', requireStrictOperatorAuth, (req, res) => {
 });
 
 // 12. SHUBHAM GADEKAR — 10 EMA REJECTION + 200 EMA MAGNETIC LINE (Market Observation & Alerts Only)
-apiRouter.get('/ema-observer/status', asyncHandler(async (req, res) => {
+apiRouter.get('/ema-observer/status', (req, res) => {
   const cfg = emaObserver.configService.getConfig();
-  for (const sym of cfg.instruments) {
-    for (const tf of cfg.timeframes) {
-      await ensureEmaWarmupBars(sym, tf, 300);
-    }
+  const anyCold = cfg.instruments.some(sym =>
+    cfg.timeframes.some(tf => db.getCandles(sym, tf, 5).length === 0)
+  );
+  if (anyCold) {
+    emaObserver.warmupSubscribed().catch(() => {});
   }
-  res.json({ data: emaObserver.getStatusSummary() });
-}));
+  const summary = emaObserver.getStatusSummary();
+  if (!isOperatorAuthenticated(req)) {
+    res.json({
+      data: {
+        ...summary,
+        recentAlerts: [],
+        notifications: []
+      }
+    });
+    return;
+  }
+  res.json({ data: summary });
+});
 
 apiRouter.get('/ema-observer/config', (req, res) => {
   res.json({ data: emaObserver.configService.getConfig() });

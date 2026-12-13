@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sid-algo-shell-v6';
+const CACHE_NAME = 'sid-algo-shell-v7';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',

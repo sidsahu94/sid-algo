@@ -801,10 +801,12 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText('30', chartWidth + 6, rsiToY(30) + 3);
     }
 
-    // Time Axis Labels (clamped strictly inside chartWidth bounds)
+    // Time Axis Labels (width-aware spacing prevents overlapping timestamps on 375px mobile viewports)
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono, monospace';
-    const timeStep = Math.max(1, Math.floor(visibleCandles.length / 6));
+    const maxLabels = Math.max(3, Math.floor(chartWidth / 64));
+    const timeStep = Math.max(1, Math.floor(visibleCandles.length / maxLabels));
+    let lastDrawnLabelX = -100;
     for (let i = 0; i < visibleCandles.length; i += timeStep) {
       const c = visibleCandles[i];
       if (!Number.isFinite(c.timestamp)) continue;
@@ -814,11 +816,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ? d.toISOString().slice(5, 10)
         : d.toTimeString().slice(0, 5);
       const clampedX = Math.max(4, Math.min(chartWidth - 36, x - 14));
+      if (clampedX - lastDrawnLabelX < 46) continue;
+      lastDrawnLabelX = clampedX;
       ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset, clockTick]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset]);
 
-  // 2. Fast Overlay Crosshair Canvas (runs cleanly inside requestAnimationFrame without re-drawing candles)
+  // 2. Fast Overlay Crosshair + Countdown Pill Canvas (avoids redrawing heavy base candles every 1s)
   useEffect(() => {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
@@ -835,7 +839,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (!geometry || visibleCandles.length === 0 || hoverState.idx === null || !hoverState.pos) return;
+    if (!geometry || visibleCandles.length === 0) return;
 
     const paddingRight = 76;
     const paddingBottom = 26;
@@ -845,6 +849,35 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     const chartHeight = Math.max(120, height - paddingBottom - rsiHeight - rsiGap);
     const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
 
+    const liveCandle = visibleCandles[visibleCandles.length - 1];
+    if (liveCandle && Number.isFinite(liveCandle.close) && geometry.paddedRange > 0) {
+      const yLive = chartHeight - ((liveCandle.close - geometry.paddedMin) / geometry.paddedRange) * chartHeight;
+      if (yLive >= 4 && yLive <= chartHeight - 4) {
+        const tfMs = TIMEFRAME_MS[timeframe] || 300000;
+        const barCloseAt = liveCandle.closeTime || (liveCandle.timestamp + tfMs);
+        const remSec = safeOffset === 0 && Number.isFinite(barCloseAt)
+          ? Math.max(0, Math.floor((barCloseAt - Date.now()) / 1000))
+          : null;
+        if (remSec !== null && remSec < 86400) {
+          const isUp = liveCandle.close >= liveCandle.open;
+          const liveColor = isUp ? '#20c997' : '#f06464';
+          const countdownLabel = remSec >= 3600
+            ? `${String(Math.floor(remSec / 3600)).padStart(2, '0')}:${String(Math.floor((remSec % 3600) / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+            : `${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`;
+          const pillH = 28;
+          const pillTop = Math.max(0, Math.min(chartHeight - pillH, yLive - 11));
+          ctx.fillStyle = liveColor;
+          ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
+          ctx.fillStyle = '#0b1120';
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, pillTop + 12);
+          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.fillText(countdownLabel, chartWidth + 6, pillTop + 23);
+        }
+      }
+    }
+
+    if (hoverState.idx === null || !hoverState.pos) return;
     const x = hoverState.idx * stepX + stepX / 2;
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
     ctx.setLineDash([4, 4]);
@@ -868,7 +901,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 6, hoverState.pos.y + 3);
     }
     ctx.setLineDash([]);
-  }, [hoverState, geometry, visibleCandles.length, showRsi, precision, sizeRev, rightPadSlots]);
+  }, [hoverState, geometry, visibleCandles, showRsi, precision, timeframe, sizeRev, rightPadSlots, safeOffset, clockTick]);
 
   // Pointer & Multi-Touch (Pan + 2-Finger Pinch-to-Zoom) with rAF throttling
   const handleMouseMove = (e) => {
@@ -1093,9 +1126,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       {/* Stacked Dual Canvas Container (Base Chart + Overlay Crosshair) */}
       <div style={{ flex: 1, position: 'relative', width: '100%', minHeight: 0 }}>
         {visibleCandles.length === 0 && (
-          <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', zIndex: 2, color: 'var(--text-muted)', fontSize: '12px' }}>
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', zIndex: 2, color: 'var(--text-muted)', fontSize: '12px', padding: '16px', textAlign: 'center' }}>
             <div className="skeleton" style={{ width: '60%', height: '140px' }} />
-            <span>Loading {symbol} ({timeframe}) market bars...</span>
+            <span>
+              {dataMode === 'OFFLINE' || dataMode === 'STALE'
+                ? `${symbol} (${timeframe}) feed currently unavailable or disconnected.`
+                : `Waiting for verified ${symbol} (${timeframe}) OHLCV bars...`}
+            </span>
           </div>
         )}
         <canvas

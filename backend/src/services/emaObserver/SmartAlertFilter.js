@@ -103,7 +103,8 @@ export class InteractionLifecycleManager {
     const st = this.getState(symbol, timeframe, emaType);
 
     let mappedStage = 'TOUCHED';
-    if (eventType.includes('APPROACH') || eventType.includes('MOVING_TOWARDS')) mappedStage = 'APPROACHING';
+    if (eventType.includes('MOVING_AWAY')) mappedStage = 'MOVED_AWAY';
+    else if (eventType.includes('APPROACH') || eventType.includes('MOVING_TOWARDS')) mappedStage = 'APPROACHING';
     else if (eventType.includes('TOUCH') || eventType.includes('FRESH_RETEST')) mappedStage = 'TOUCHED';
     else if (eventType.includes('REJECTION') && eventState === 'FORMING') mappedStage = 'REJECTION_FORMING';
     else if (eventType.includes('REJECTION') && eventState === 'CONFIRMED') mappedStage = 'REJECTION_CONFIRMED';
@@ -116,13 +117,13 @@ export class InteractionLifecycleManager {
     const currPrio = LIFECYCLE_PRIORITIES[st.lifecycleState] ?? 0;
     const nextPrio = LIFECYCLE_PRIORITIES[mappedStage] ?? 1;
 
-    if (st.primaryAlertEmitted && nextPrio <= currPrio && mappedStage <= 'TOUCHED') {
+    if (st.primaryAlertEmitted && nextPrio <= currPrio && nextPrio <= LIFECYCLE_PRIORITIES.TOUCHED) {
       return { allowed: false, reason: 'SAME_CONTINUOUS_INTERACTION', interactionState: st.lifecycleState };
     }
 
     st.lifecycleState = mappedStage;
     st.hasPreviouslyInteracted = true;
-    if (mappedStage !== 'APPROACHING') {
+    if (mappedStage !== 'APPROACHING' && mappedStage !== 'MOVED_AWAY') {
       st.primaryAlertEmitted = true;
     }
     if (mappedStage === 'FAILED' || mappedStage === 'INVALIDATED') {

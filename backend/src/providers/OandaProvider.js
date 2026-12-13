@@ -34,6 +34,7 @@ export class OandaProvider extends MarketDataProvider {
     this.accountId = process.env.OANDA_ACCOUNT_ID || null;
     this.env = process.env.OANDA_ENVIRONMENT === 'live' ? 'live' : 'practice';
     this.isConfigured = Boolean(this.apiKey && this.accountId);
+    this.isLiveConfigured = Boolean(this.apiKey && this.accountId && this.env === 'live');
     this.baseUrl = this.env === 'live'
       ? 'https://api-fxtrade.oanda.com/v3'
       : 'https://api-fxpractice.oanda.com/v3';

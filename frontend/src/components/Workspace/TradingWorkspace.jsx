@@ -705,11 +705,14 @@ export function TradingWorkspace({
               {drawerTab === 'PERFORMANCE' && (
                 stratPerf.length > 0 ? (
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
-                    {stratPerf.map((s) => (
-                      <div key={s.strategyId || s.name} style={{ padding: '7px 9px', background: 'var(--bg-card)', borderRadius: '4px' }}>
-                        <strong>{s.name}</strong>: {s.trades} trades · Win {s.winRate}% · ${(s.totalPnl || 0).toFixed(2)}
-                      </div>
-                    ))}
+                    {stratPerf.map((s) => {
+                      const pnlVal = Number(s.netPnl ?? s.totalPnl ?? 0);
+                      return (
+                        <div key={s.id || s.strategyId || s.name} style={{ padding: '7px 9px', background: 'var(--bg-card)', borderRadius: '4px' }}>
+                          <strong>{s.name || s.id}</strong>: {s.trades} trades · Win {s.winRate}% · ${pnlVal.toFixed(2)}
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : <div style={{ color: 'var(--text-muted)' }}>No strategy attribution metrics recorded yet.</div>
               )}

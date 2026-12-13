@@ -13,7 +13,7 @@ const KEY_LEN = 32;
 const IV_LEN = 12;
 
 export class VaultService {
-  constructor({ db = null, masterKey = process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN || null, devKeyPath = null } = {}) {
+  constructor({ db = null, masterKey = process.env.VAULT_MASTER_KEY || null, devKeyPath = null } = {}) {
     this.db = db;
     this.masterKey = masterKey;
     this.devKeyPath = devKeyPath || path.resolve(process.cwd(), 'database', '.vault.key');
@@ -22,13 +22,17 @@ export class VaultService {
     this.restoreFromDb();
   }
 
-  _deriveKey() {
-    const secret = this.masterKey || process.env.VAULT_MASTER_KEY || process.env.API_AUTH_TOKEN;
+  _deriveKey(salt = 'sid-algo-vault-salt-v1') {
+    const secret = this.masterKey
+      || process.env.VAULT_MASTER_KEY
+      || (process.env.API_AUTH_TOKEN
+        ? crypto.createHmac('sha256', process.env.API_AUTH_TOKEN).update('sid-vault-domain-v1').digest('hex')
+        : null);
     if (secret && String(secret).trim().length >= 8) {
-      return crypto.scryptSync(String(secret), 'sid-algo-vault-salt-v1', KEY_LEN);
+      return crypto.scryptSync(String(secret), salt, KEY_LEN);
     }
     if (process.env.NODE_ENV === 'production') {
-      throw new Error('VAULT_MASTER_KEY (or API_AUTH_TOKEN) is required in production before encrypting broker credentials.');
+      throw new Error('VAULT_MASTER_KEY is required in production before encrypting broker credentials.');
     }
     if (!this.ephemeralFallbackKey) {
       try {
@@ -73,7 +77,8 @@ export class VaultService {
     if (!credentialsObj || typeof credentialsObj !== 'object' || Array.isArray(credentialsObj)) {
       throw new Error('Credentials payload must be a plain object.');
     }
-    const key = this._deriveKey();
+    const salt = crypto.randomBytes(16).toString('base64');
+    const key = this._deriveKey(salt);
     const iv = crypto.randomBytes(IV_LEN);
     const cipher = crypto.createCipheriv(ALGO, key, iv);
     const plaintext = Buffer.from(JSON.stringify(credentialsObj), 'utf8');
@@ -81,8 +86,9 @@ export class VaultService {
     const authTag = cipher.getAuthTag();
 
     return {
-      v: 1,
+      v: 2,
       alg: ALGO,
+      salt,
       iv: iv.toString('base64'),
       authTag: authTag.toString('base64'),
       ciphertext: ciphertext.toString('base64')
@@ -90,10 +96,13 @@ export class VaultService {
   }
 
   decryptCredentials(encryptedPayload) {
-    if (!encryptedPayload || encryptedPayload.v !== 1 || encryptedPayload.alg !== ALGO) {
+    if (!encryptedPayload || ![1, 2].includes(encryptedPayload.v) || encryptedPayload.alg !== ALGO) {
       throw new Error('Unsupported or malformed encrypted credential envelope.');
     }
-    const key = this._deriveKey();
+    const salt = encryptedPayload.v === 2 && encryptedPayload.salt
+      ? encryptedPayload.salt
+      : 'sid-algo-vault-salt-v1';
+    const key = this._deriveKey(salt);
     const iv = Buffer.from(encryptedPayload.iv, 'base64');
     const authTag = Buffer.from(encryptedPayload.authTag, 'base64');
     const ciphertext = Buffer.from(encryptedPayload.ciphertext, 'base64');

@@ -30,35 +30,76 @@ function regimeBadgeStyle(regime) {
   }
 }
 
+let sharedAudioCtx = null;
+
 function playGentleChime() {
   try {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new Ctx();
+    }
+    if (sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    const osc = sharedAudioCtx.createOscillator();
+    const gain = sharedAudioCtx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(740, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(988, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.05, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.24);
+    osc.frequency.setValueAtTime(740, sharedAudioCtx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(988, sharedAudioCtx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.05, sharedAudioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, sharedAudioCtx.currentTime + 0.24);
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(sharedAudioCtx.destination);
     osc.start();
-    osc.stop(ctx.currentTime + 0.25);
+    osc.stop(sharedAudioCtx.currentTime + 0.25);
   } catch {}
 }
 
+const EMA_SENSITIVITY_PRESETS = {
+  CONSERVATIVE: {
+    label: 'Conservative (Fewer, Stronger Alerts)',
+    proximityPct: 0.15,
+    touchTolerancePct: 0.02,
+    sustainedConfirmBars: 3,
+    rejectionWickRatio: 1.5,
+    minSidewaysRejectionStrength: 65,
+    cooldownSeconds: 60
+  },
+  BALANCED: {
+    label: 'Balanced (Default)',
+    proximityPct: 0.20,
+    touchTolerancePct: 0.03,
+    sustainedConfirmBars: 2,
+    rejectionWickRatio: 1.2,
+    minSidewaysRejectionStrength: 55,
+    cooldownSeconds: 30
+  },
+  SENSITIVE: {
+    label: 'Sensitive (Early Zone Notices)',
+    proximityPct: 0.28,
+    touchTolerancePct: 0.05,
+    sustainedConfirmBars: 2,
+    rejectionWickRatio: 1.0,
+    minSidewaysRejectionStrength: 45,
+    cooldownSeconds: 15
+  }
+};
+
 export function EmaObserverView({
   watchlist = [],
+  userPrefs = {},
   lastEmaAlert = null,
   lastEmaSnapshot = null,
   wsStatus = 'connected',
   authenticated = true,
   onNotice
 }) {
+  const isBeginner = userPrefs?.experienceLevel === 'BEGINNER';
   const [tab, setTab] = useState('DASHBOARD'); // DASHBOARD | CHART | ALERTS | VALIDATION | SETTINGS
   const [statusData, setStatusData] = useState(null);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [statusError, setStatusError] = useState(null);
   const [configDraft, setConfigDraft] = useState(null);
   const [savingConfig, setSavingConfig] = useState(false);
 
@@ -66,6 +107,7 @@ export function EmaObserverView({
   const [chartSymbol, setChartSymbol] = useState('XAUUSD');
   const [chartTf, setChartTf] = useState('5m');
   const [chartBundle, setChartBundle] = useState(null);
+  const [chartError, setChartError] = useState(null);
   const [evaluating, setEvaluating] = useState(false);
 
   // Alert Centre + Detail state
@@ -78,6 +120,8 @@ export function EmaObserverView({
   const [alertTfFilter, setAlertTfFilter] = useState('ALL');
   const [alertDateFilter, setAlertDateFilter] = useState('ALL'); // ALL | TODAY | 24H
   const [alertsList, setAlertsList] = useState([]);
+  const [alertsAuthRequired, setAlertsAuthRequired] = useState(false);
+  const [alertsError, setAlertsError] = useState(null);
   const [unreadCount, setUnreadCount] = useState(0);
   const [selectedEvent, setSelectedEvent] = useState(null);
   const [newInstrumentInput, setNewInstrumentInput] = useState('');
@@ -90,26 +134,37 @@ export function EmaObserverView({
   const lastAlertIdRef = useRef(null);
 
   const loadStatus = useCallback(async () => {
+    setStatusError(null);
     try {
       const res = await fetch('/api/ema-observer/status', { credentials: 'include' });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error?.message || `HTTP ${res.status}`);
       if (json.data) {
         setStatusData(json.data);
         setConfigDraft((prev) => prev || json.data.config);
         setUnreadCount(json.data.notifications?.unreadCount || 0);
       }
-    } catch {}
+    } catch (err) {
+      setStatusError(err?.message || 'Unable to load EMA observer status');
+    } finally {
+      setStatusLoading(false);
+    }
   }, []);
 
   const loadChartBundle = useCallback(async (sym, tf) => {
+    setChartError(null);
     try {
       const res = await fetch(`/api/ema-observer/candles/${encodeURIComponent(sym)}?timeframe=${encodeURIComponent(tf)}&limit=300`, { credentials: 'include' });
-      const json = await res.json();
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error?.message || `HTTP ${res.status}`);
       if (json.data) setChartBundle(json.data);
-    } catch {}
+    } catch (err) {
+      setChartError(err?.message || `Unable to load chart candles for ${sym}`);
+    }
   }, []);
 
   const loadAlerts = useCallback(async () => {
+    setAlertsError(null);
     try {
       const params = new URLSearchParams();
       if (alertSymbolFilter !== 'ALL') params.set('symbol', alertSymbolFilter);
@@ -126,12 +181,21 @@ export function EmaObserverView({
         params.set('dateFrom', String(start.getTime()));
       }
       const res = await fetch(`/api/ema-observer/alerts?${params.toString()}`, { credentials: 'include' });
-      const json = await res.json();
+      if (res.status === 401) {
+        setAlertsAuthRequired(true);
+        setAlertsList([]);
+        return;
+      }
+      setAlertsAuthRequired(false);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json?.error?.message || `HTTP ${res.status}`);
       if (json.data) {
         setAlertsList(json.data.events || []);
         setUnreadCount(json.data.unreadCount || 0);
       }
-    } catch {}
+    } catch (err) {
+      setAlertsError(err?.message || 'Unable to load alert history');
+    }
   }, [alertSymbolFilter, alertTfFilter, alertCategory, alertEmaFilter, alertRegimeFilter, alertDeliveryFilter, alertStateFilter, alertDateFilter]);
 
   useEffect(() => {
@@ -144,9 +208,9 @@ export function EmaObserverView({
 
   useEffect(() => {
     loadAlerts();
-  }, [loadAlerts]);
+  }, [loadAlerts, authenticated]);
 
-  // Apply real-time WS snapshots cleanly without recreating chart DOM
+  // Apply real-time WS snapshots smoothly in-memory without spamming full 300-bar REST refetches
   useEffect(() => {
     if (!lastEmaSnapshot) return;
     setStatusData((prev) => {
@@ -164,7 +228,47 @@ export function EmaObserverView({
     });
 
     if (lastEmaSnapshot.symbol === chartSymbol && lastEmaSnapshot.timeframe === chartTf) {
-      loadChartBundle(chartSymbol, chartTf);
+      let needRolloverFetch = false;
+      setChartBundle((prev) => {
+        if (!prev || !Array.isArray(prev.candles) || prev.candles.length === 0) {
+          needRolloverFetch = true;
+          return prev;
+        }
+        const latestBar = prev.candles[prev.candles.length - 1];
+        const snapPrice = lastEmaSnapshot.livePrice;
+        if (Number.isFinite(snapPrice) && latestBar) {
+          const nextCandles = [...prev.candles];
+          const updatedBar = {
+            ...latestBar,
+            close: snapPrice,
+            high: Math.max(latestBar.high, snapPrice),
+            low: Math.min(latestBar.low, snapPrice)
+          };
+          nextCandles[nextCandles.length - 1] = updatedBar;
+          const nextE10 = Array.isArray(prev.ema10Series) ? [...prev.ema10Series] : [];
+          const nextE200 = Array.isArray(prev.ema200Series) ? [...prev.ema200Series] : [];
+          if (Number.isFinite(lastEmaSnapshot.ema10?.value) && nextE10.length > 0) {
+            nextE10[nextE10.length - 1] = lastEmaSnapshot.ema10.value;
+          }
+          if (Number.isFinite(lastEmaSnapshot.ema200?.value) && nextE200.length > 0) {
+            nextE200[nextE200.length - 1] = lastEmaSnapshot.ema200.value;
+          }
+          if (latestBar.closeTime && Date.now() > latestBar.closeTime + 2000) {
+            needRolloverFetch = true;
+          }
+          return {
+            ...prev,
+            snapshot: lastEmaSnapshot,
+            candles: nextCandles,
+            ema10Series: nextE10,
+            ema200Series: nextE200
+          };
+        }
+        return { ...prev, snapshot: lastEmaSnapshot };
+      });
+      if (needRolloverFetch) {
+        loadChartBundle(chartSymbol, chartTf);
+      }
     }
   }, [lastEmaSnapshot, chartSymbol, chartTf, loadChartBundle]);
 
@@ -323,17 +427,29 @@ export function EmaObserverView({
             { label: 'Candle Behaviour Scanner', active: cfg?.active && cfg.enableCandlePatterns !== false },
             { label: 'Multi-Timeframe Alerts', active: cfg?.active && (cfg?.timeframes?.length || 0) > 0, detail: (cfg?.timeframes || []).join(', ') }
           ].map((mod) => (
-            <div key={mod.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', background: 'rgba(16,19,22,0.7)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+            <div key={mod.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
               <div>
-                <div style={{ fontWeight: 600, color: '#e2e8f0' }}>{mod.label}</div>
+                <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{mod.label}</div>
                 {mod.detail && <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{mod.detail}</div>}
               </div>
-              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: mod.active ? 'rgba(32,201,151,0.16)' : 'rgba(148,163,184,0.15)', color: mod.active ? '#20c997' : '#94a3b8' }}>
+              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: mod.active ? 'rgba(32,201,151,0.16)' : 'rgba(148,163,184,0.15)', color: mod.active ? '#20c997' : 'var(--text-muted)' }}>
                 {mod.active ? 'Active' : 'Paused'}
               </span>
             </div>
           ))}
         </div>
+
+        {/* Plain-English Beginner Orientation Accordion */}
+        <details open={isBeginner} style={{ marginTop: '10px', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '12px' }}>
+          <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--accent-gold)' }}>
+            How This Strategy Works (Beginner Guide — Zero Auto-Trading)
+          </summary>
+          <div style={{ marginTop: '8px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px', fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            <div><strong style={{ color: '#ef4444' }}>1. 10 EMA (Red Line):</strong> Short-term trend pulse. Watches price pulling back, touching, or rejecting cleanly off the fast average.</div>
+            <div><strong style={{ color: 'var(--ema200-text)' }}>2. 200 EMA MAGNETIC LINE:</strong> Long-term major baseline. Tracks price approaching, touching, or extending away from the 200 EMA.</div>
+            <div><strong style={{ color: 'var(--accent-cyan)' }}>3. Smart Sideways Filter:</strong> Automatically mutes choppy, repetitive 10 EMA touches while still showing strong wicks &amp; 200 EMA events.</div>
+          </div>
+        </details>
 
         {/* Navigation Tabs */}
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '12px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
@@ -368,6 +484,17 @@ export function EmaObserverView({
       {/* TAB 1: STRATEGY DASHBOARD */}
       {tab === 'DASHBOARD' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          {statusError && (
+            <div className="panel" style={{ padding: '12px', borderColor: 'var(--accent-red)', color: 'var(--accent-red)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '12px' }}>
+              <span>Failed to load EMA observer feeds: {statusError}</span>
+              <button type="button" className="btn" onClick={loadStatus} style={{ fontSize: '11px' }}>Retry</button>
+            </div>
+          )}
+          {statusLoading && cards.length === 0 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
+              {[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: '190px', borderRadius: '8px' }} />)}
+            </div>
+          ) : null}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
             {cards.map((card) => {
               const snap = card.primary;
@@ -375,6 +502,7 @@ export function EmaObserverView({
               const prec = getSymbolSpec(card.symbol)?.pricePrecision ?? 2;
               const fStyle = feedBadgeStyle(snap.feedHealth?.status);
               const mag = snap.ema200?.distance;
+              const rel = snap.emaRelationship;
 
               return (
                 <div key={card.symbol} className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -407,8 +535,8 @@ export function EmaObserverView({
                       )}
                     </div>
                     <div>
-                      <div style={{ fontSize: '10px', color: '#ffffff', fontWeight: 700 }}>MAGNETIC LINE (200)</div>
-                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#ffffff' }}>
+                      <div style={{ fontSize: '10px', color: 'var(--ema200-text)', fontWeight: 700 }}>MAGNETIC LINE (200)</div>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: 'var(--ema200-text)' }}>
                         {snap.ema200?.available ? snap.ema200.value.toFixed(prec) : `Warm (${snap.ema200?.barsCount || 0}/200)`}
                       </div>
                       {mag ? (
@@ -416,14 +544,26 @@ export function EmaObserverView({
                           {mag.absDistance.toFixed(prec)} ({mag.pctDistance >= 0 ? '+' : ''}{mag.pctDistance}%) · {mag.movementDirection === 'TOWARDS_MAGNETIC_LINE' ? '→ Towards' : (mag.movementDirection === 'AWAY_FROM_MAGNETIC_LINE' ? '← Away' : 'Flat')}
                         </div>
                       ) : (
-                        <div style={{ fontSize: '10px', color: '#fbbf24' }}>Insufficient history</div>
+                        <div style={{ fontSize: '10px', color: 'var(--accent-amber)' }}>Insufficient history</div>
                       )}
                     </div>
                   </div>
 
+                  {/* 10 EMA vs 200 EMA Magnetic Line Relationship */}
+                  {rel?.available && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px', padding: '4px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                      <span style={{ color: rel.alignment === 'BULLISH_STACK' ? 'var(--accent-green)' : (rel.alignment === 'BEARISH_STACK' ? 'var(--accent-red)' : 'var(--accent-gold)'), fontWeight: 600 }}>
+                        {rel.alignment === 'CONVERGING_AT_MAGNETIC' ? '10 & 200 Converging' : (rel.alignment === 'BULLISH_STACK' ? '10 EMA > 200 Magnetic' : '10 EMA < 200 Magnetic')}
+                      </span>
+                      <span className="mono" style={{ color: 'var(--text-muted)' }}>
+                        Spread {rel.spreadPct >= 0 ? '+' : ''}{rel.spreadPct}% ({rel.trendSpreadDirection})
+                      </span>
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', gap: '6px' }}>
                     <span style={{ color: 'var(--text-muted)' }}>
-                      Status: <strong style={{ color: '#e2e8f0' }}>{snap.proximityStatus?.replaceAll('_', ' ')}</strong>
+                      Status: <strong style={{ color: 'var(--text-main)' }}>{snap.proximityStatus?.replaceAll('_', ' ')}</strong>
                     </span>
                     <button
                       type="button"
@@ -464,7 +604,7 @@ export function EmaObserverView({
                       style={{ fontSize: '11px', padding: '6px 8px', borderRadius: '5px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', cursor: 'pointer' }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
-                        <strong style={{ color: '#e2e8f0' }}>{snap.latestEvent.eventType.replaceAll('_', ' ')}</strong>
+                        <strong style={{ color: 'var(--text-main)' }}>{snap.latestEvent.eventType.replaceAll('_', ' ')}</strong>
                         <span style={{ fontSize: '9px', color: stateBadgeStyle(snap.latestEvent.state).color }}>{snap.latestEvent.state}</span>
                       </div>
                       <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>
@@ -480,12 +620,16 @@ export function EmaObserverView({
           {/* Recent Alerts Preview */}
           <div className="panel" style={{ padding: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <strong style={{ fontSize: '13px', color: '#fff' }}>Recent EMA &amp; Magnetic Line Observations</strong>
+              <strong style={{ fontSize: '13px', color: 'var(--text-main)' }}>Recent EMA &amp; Magnetic Line Observations</strong>
               <button type="button" className="btn" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={() => setTab('ALERTS')}>
                 View All Alerts →
               </button>
             </div>
-            {alertsList.length === 0 ? (
+            {alertsAuthRequired ? (
+              <div style={{ fontSize: '12px', color: 'var(--accent-gold)', padding: '12px 0' }}>
+                Guest preview active — Sign in or unlock your session to view live personal alert delivery logs.
+              </div>
+            ) : alertsList.length === 0 ? (
               <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '12px 0' }}>
                 No alerts recorded yet for active instruments/timeframes. Monitoring continuously in real time.
               </div>
@@ -500,7 +644,7 @@ export function EmaObserverView({
                       style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', cursor: 'pointer', fontSize: '11px' }}
                     >
                       <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <strong style={{ color: '#fff' }}>{evt.symbol}</strong>
+                        <strong style={{ color: 'var(--text-main)' }}>{evt.symbol}</strong>
                         <span style={{ color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>{evt.timeframe}</span>
                         <span>{evt.eventType.replaceAll('_', ' ')}</span>
                         <span style={{ color: 'var(--text-muted)' }}>({evt.candleBehaviour?.primaryPattern || evt.candleStatus})</span>
@@ -578,6 +722,11 @@ export function EmaObserverView({
             );
           })()}
 
+          {chartError && (
+            <div className="mb-3 rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-400">
+              {chartError}
+            </div>
+          )}
           <div style={{ height: '500px', minHeight: '420px' }}>
             <EmaObserverChart
               symbol={chartSymbol}
@@ -586,6 +735,7 @@ export function EmaObserverView({
               ema10Series={chartBundle?.ema10Series || []}
               ema200Series={chartBundle?.ema200Series || []}
               markers={chartBundle?.markers || []}
+              snapshot={chartBundle?.snapshot || null}
               ema200WarmingUp={Boolean(chartBundle?.snapshot?.ema200?.warmingUp)}
               barsCount={chartBundle?.candles?.length || 0}
               selectedMarkerId={selectedEvent?.id}
@@ -680,7 +830,15 @@ export function EmaObserverView({
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '540px', overflowY: 'auto' }}>
-              {alertsList.length === 0 ? (
+              {alertsAuthRequired ? (
+                <div style={{ fontSize: '12px', color: 'var(--accent-gold)', padding: '14px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+                  Authentication Required — Sign in or unlock your session to inspect the full Alert Centre history, suppression reasons, and delivery logs.
+                </div>
+              ) : alertsError ? (
+                <div style={{ fontSize: '12px', color: 'var(--accent-red)', padding: '14px 0' }}>
+                  Failed to load observation alerts: {alertsError}
+                </div>
+              ) : alertsList.length === 0 ? (
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '14px 0' }}>
                   No observation events match the selected filters.
                 </div>
@@ -703,10 +861,10 @@ export function EmaObserverView({
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '12px' }}>
-                        <strong style={{ color: '#fff' }}>{evt.symbol}</strong>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '12px', flexWrap: 'wrap' }}>
+                        <strong style={{ color: 'var(--text-main)' }}>{evt.symbol}</strong>
                         <span style={{ color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>{evt.timeframe}</span>
-                        <strong style={{ color: '#e2e8f0' }}>{evt.eventType.replaceAll('_', ' ')}</strong>
+                        <strong style={{ color: 'var(--text-main)' }}>{evt.eventType.replaceAll('_', ' ')}</strong>
                       </div>
                       <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                         <span style={{ fontSize: '9px', padding: '1px 6px', borderRadius: '4px', background: st.bg, color: st.color, border: `1px solid ${st.border}`, fontWeight: 700 }}>
@@ -724,10 +882,10 @@ export function EmaObserverView({
                     <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                       {evt.confirmationDetails}
                     </div>
-                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
+                    <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
                       <span>Price: {evt.currentPrice}</span>
                       <span style={{ color: '#ef4444' }}>10 EMA: {evt.ema10 ?? '--'}</span>
-                      <span style={{ color: '#ffffff' }}>MAGNETIC: {evt.ema200 ?? 'Warming'}</span>
+                      <span style={{ color: 'var(--ema200-text)' }}>MAGNETIC: {evt.ema200 ?? 'Warming'}</span>
                       <span>{new Date(evt.eventTimestamp).toLocaleString()}</span>
                     </div>
                   </div>
@@ -833,9 +991,9 @@ export function EmaObserverView({
         <div className="panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <div>
-              <strong style={{ fontSize: '15px', color: '#fff' }}>Observation &amp; Alert Configuration</strong>
+              <strong style={{ fontSize: '15px', color: 'var(--text-main)' }}>Observation &amp; Alert Configuration</strong>
               <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                Configure instruments, independent timeframes, provisional vs. confirmed rules, and thresholds.
+                Pick a preset or fine-tune instruments, timeframes, and alert rules.
               </div>
             </div>
             <button type="button" className="btn btn-primary" disabled={savingConfig} onClick={handleSaveConfig}>
@@ -843,10 +1001,29 @@ export function EmaObserverView({
             </button>
           </div>
 
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+            <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>Quick Sensitivity Preset:</span>
+            {Object.entries(EMA_SENSITIVITY_PRESETS).map(([presetKey, preset]) => (
+              <button
+                key={presetKey}
+                type="button"
+                className="btn"
+                style={{ fontSize: '11px', padding: '4px 10px' }}
+                onClick={() => {
+                  const { label: _lbl, ...patch } = preset;
+                  setConfigDraft((prev) => ({ ...(prev || cfg), ...patch }));
+                  onNotice?.(`Applied ${presetKey.toLowerCase()} preset (click Save Configuration to persist)`, 'info');
+                }}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
           {/* Instruments & Independent Timeframes */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '12px' }}>
             <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>Monitored Instruments</div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>Monitored Instruments</div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '8px' }}>
                 {instrumentChoices.map((sym) => {
                   const selected = cfg.instruments.includes(sym);
@@ -900,7 +1077,7 @@ export function EmaObserverView({
             </div>
 
             <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#fff', marginBottom: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-main)', marginBottom: '8px' }}>
                 Independent Timeframes (Only Selected TFs Notify)
               </div>
               <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '10px' }}>
@@ -964,7 +1141,7 @@ export function EmaObserverView({
             </div>
 
             <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ fontSize: '12px', fontWeight: 700, color: '#ffffff' }}>200 EMA MAGNETIC LINE Alerts (White)</div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--ema200-text)' }}>200 EMA MAGNETIC LINE Alerts</div>
               {[
                 ['enableMagneticProximity', 'Magnetic Line Proximity'],
                 ['enableMagneticTouch', 'Magnetic Line Touch'],
@@ -1165,8 +1342,8 @@ function AlertDetailCard({ event, onClose }) {
           <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>{event.dist10Abs ?? '--'} ({event.dist10Pct ?? '--'}%)</div>
         </div>
         <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
-          <div style={{ color: '#ffffff', fontSize: '10px' }}>MAGNETIC LINE (200)</div>
-          <strong style={{ color: '#ffffff' }}>{event.ema200 ?? 'Warming up'}</strong>
+          <div style={{ color: 'var(--ema200-text)', fontSize: '10px' }}>MAGNETIC LINE (200)</div>
+          <strong style={{ color: 'var(--ema200-text)' }}>{event.ema200 ?? 'Warming up'}</strong>
           <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>{event.dist200Abs ?? '--'} ({event.dist200Pct ?? '--'}%)</div>
         </div>
         <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
@@ -1178,16 +1355,16 @@ function AlertDetailCard({ event, onClose }) {
 
       {cb && (
         <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
-          <div style={{ fontWeight: 700, color: '#fff', marginBottom: '4px' }}>
+          <div style={{ fontWeight: 700, color: 'var(--text-main)', marginBottom: '4px' }}>
             Candle Structure &amp; Behaviour ({cb.primaryPattern?.replaceAll('_', ' ')})
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: '6px', fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>
-            <span>Dir: <strong style={{ color: '#e2e8f0' }}>{cb.direction}</strong></span>
-            <span>Body/Range: <strong style={{ color: '#e2e8f0' }}>{(cb.bodyToRangeRatio * 100).toFixed(0)}%</strong></span>
-            <span>Wick/Body: <strong style={{ color: '#e2e8f0' }}>{cb.wickToBodyRatio}x</strong></span>
-            <span>Close Pos: <strong style={{ color: '#e2e8f0' }}>{(cb.closingPosition * 100).toFixed(0)}%</strong></span>
+            <span>Dir: <strong style={{ color: 'var(--text-main)' }}>{cb.direction}</strong></span>
+            <span>Body/Range: <strong style={{ color: 'var(--text-main)' }}>{(cb.bodyToRangeRatio * 100).toFixed(0)}%</strong></span>
+            <span>Wick/Body: <strong style={{ color: 'var(--text-main)' }}>{cb.wickToBodyRatio}x</strong></span>
+            <span>Close Pos: <strong style={{ color: 'var(--text-main)' }}>{(cb.closingPosition * 100).toFixed(0)}%</strong></span>
             <span>Rej Strength: <strong style={{ color: 'var(--accent-gold)' }}>{cb.rejectionStrength}/100</strong></span>
-            <span>Patterns: <strong style={{ color: '#e2e8f0' }}>{(cb.patterns || []).join(', ') || 'NONE'}</strong></span>
+            <span>Patterns: <strong style={{ color: 'var(--text-main)' }}>{(cb.patterns || []).join(', ') || 'NONE'}</strong></span>
           </div>
         </div>
       )}
@@ -1196,9 +1373,9 @@ function AlertDetailCard({ event, onClose }) {
         <div style={{ fontSize: '11px' }}>
           <div style={{ fontWeight: 700, color: 'var(--text-muted)', marginBottom: '4px' }}>Lifecycle Transitions</div>
           {event.lifecycleHistory.map((step, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0', borderBottom: '1px solid rgba(255,255,255,0.05)', fontSize: '10px' }}>
-              <span><strong>{step.state}</strong> ({step.candleStatus}): {step.details}</span>
-              <span style={{ color: 'var(--text-muted)' }}>{new Date(step.timestamp).toLocaleTimeString()}</span>
+            <div key={i} style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px', padding: '4px 0', borderBottom: '1px solid var(--border-color)', fontSize: '10px' }}>
+              <span style={{ flex: '1 1 200px', minWidth: 0, wordBreak: 'break-word' }}><strong>{step.state}</strong> ({step.candleStatus}): {step.details}</span>
+              <span style={{ color: 'var(--text-muted)', flexShrink: 0 }}>{new Date(step.timestamp).toLocaleTimeString()}</span>
             </div>
           ))}
         </div>

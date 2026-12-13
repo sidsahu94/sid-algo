@@ -6,6 +6,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 function utcDateKey(ts = Date.now()) {
   return new Date(ts).toISOString().slice(0, 10);
@@ -80,6 +81,8 @@ class MemoryStore {
     this._snapshotPath = null;
     this._localSavedAt = 0;
     this._saveTimer = null;
+    this._localWriteQueue = Promise.resolve();
+    this._lastPgError = null;
     this._nextTradeId = 1;
     this.pgPool = null;
     this.pgReady = false;
@@ -87,35 +90,37 @@ class MemoryStore {
 
   _applySnapshotPayload(raw) {
     if (!raw || typeof raw !== 'object') return;
-    if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists;
+    if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists.slice(0, 200);
     if (Array.isArray(raw.trades)) {
-      this.trades = raw.trades;
+      this.trades = raw.trades.slice(-5000);
       this._nextTradeId = this.trades.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
     }
-    if (raw.paperAccount) {
+    if (raw.paperAccount && typeof raw.paperAccount === 'object') {
       this.paperAccount = { ...this.paperAccount, ...raw.paperAccount };
       if (!Array.isArray(this.paperAccount.idempotencyCache)) this.paperAccount.idempotencyCache = [];
+      if (Array.isArray(this.paperAccount.orders)) this.paperAccount.orders = this.paperAccount.orders.slice(-1000);
+      if (Array.isArray(this.paperAccount.pendingOrders)) this.paperAccount.pendingOrders = this.paperAccount.pendingOrders.slice(-200);
       this.rolloverPaperDayIfNeeded();
     }
-    if (raw.riskConfig) this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
+    if (raw.riskConfig && typeof raw.riskConfig === 'object') this.riskConfig = { ...this.riskConfig, ...raw.riskConfig };
     if (raw.signalCheckpoints && typeof raw.signalCheckpoints === 'object') {
       this.signalCheckpoints = { ...this.signalCheckpoints, ...raw.signalCheckpoints };
     }
     if (Array.isArray(raw.signalEvents)) this.signalEvents = raw.signalEvents.slice(-5000);
     if (Array.isArray(raw.auditLog)) this.auditLog = raw.auditLog.slice(0, 1000);
-    if (Array.isArray(raw.strategies)) this.strategies = raw.strategies;
-    if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules;
+    if (Array.isArray(raw.strategies)) this.strategies = raw.strategies.slice(0, 200);
+    if (Array.isArray(raw.alertRules)) this.alertRules = raw.alertRules.slice(0, 200);
     if (Array.isArray(raw.alertNotifications)) this.alertNotifications = raw.alertNotifications.slice(0, 200);
     if (raw.emaObserverConfig && typeof raw.emaObserverConfig === 'object') this.emaObserverConfig = raw.emaObserverConfig;
     if (Array.isArray(raw.emaObserverEvents)) this.emaObserverEvents = raw.emaObserverEvents.slice(0, 1000);
     if (Array.isArray(raw.emaObserverNotifications)) this.emaObserverNotifications = raw.emaObserverNotifications.slice(0, 400);
-    if (raw.autoTraderConfig) this.autoTraderConfig = raw.autoTraderConfig;
+    if (raw.autoTraderConfig && typeof raw.autoTraderConfig === 'object') this.autoTraderConfig = raw.autoTraderConfig;
     if (Array.isArray(raw.autoTraderDecisions)) this.autoTraderDecisions = raw.autoTraderDecisions.slice(0, 100);
     if (raw.autoTraderStats && typeof raw.autoTraderStats === 'object') this.autoTraderStats = raw.autoTraderStats;
     if (Array.isArray(raw.shadowTrades)) this.shadowTrades = raw.shadowTrades.slice(0, 500);
-    if (raw.executionConfig) this.executionConfig = raw.executionConfig;
-    if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault;
-    if (Array.isArray(raw.users)) this.users = raw.users;
+    if (raw.executionConfig && typeof raw.executionConfig === 'object') this.executionConfig = raw.executionConfig;
+    if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault.slice(0, 50);
+    if (Array.isArray(raw.users)) this.users = raw.users.slice(0, 500);
   }
 
   _buildSnapshotPayload() {
@@ -235,13 +240,74 @@ class MemoryStore {
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
-      this.flushSnapshot();
+      this.flushSnapshotAsync().catch((err) => {
+        console.warn('[DB] Background snapshot save error:', err?.message || err);
+      });
     }, 500);
     this._saveTimer.unref?.();
   }
 
+  _writeSnapshotSync(payload) {
+    if (!this._snapshotPath) return;
+    fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
+    const tmp = `${this._snapshotPath}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload));
+    try {
+      fs.renameSync(tmp, this._snapshotPath);
+    } catch (renErr) {
+      if (renErr?.code === 'EXDEV') {
+        fs.copyFileSync(tmp, this._snapshotPath);
+        fs.unlinkSync(tmp);
+      } else {
+        throw renErr;
+      }
+    }
+  }
+
   flushSnapshot() {
-    this.flushSnapshotAsync().catch(() => {});
+    if (this._snapshotPath && (process.env.NODE_ENV === 'test' || !this._snapshotPath.endsWith('runtime-snapshot.json'))) {
+      try {
+        const payload = this._buildSnapshotPayload();
+        this._localSavedAt = payload.savedAt;
+        this._writeSnapshotSync(payload);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') console.warn('[DB] Snapshot sync save failed:', err.message);
+      }
+      if (this.pgReady && this.pgPool) {
+        this._enqueuePgUpsert(this._buildSnapshotPayload()).catch(() => {});
+      }
+      return;
+    }
+    this.flushSnapshotAsync().catch((err) => {
+      if (err?.code !== 'ENOENT') console.warn('[DB] Snapshot save failed:', err?.message || err);
+    });
+  }
+
+  _enqueuePgUpsert(payload) {
+    if (!this._pgWriteQueue) this._pgWriteQueue = Promise.resolve();
+    if (!this.pgReady || !this.pgPool) return this._pgWriteQueue;
+    const serialized = JSON.stringify(payload);
+    this._pgWriteQueue = this._pgWriteQueue.then(async () => {
+      if (!this.pgReady || !this.pgPool) return;
+      const client = await this.pgPool.connect();
+      try {
+        await client.query('SELECT pg_advisory_lock(940221)');
+        await client.query(
+          `INSERT INTO app_snapshots (id, payload, updated_at)
+           VALUES ('primary', $1::jsonb, NOW())
+           ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+          [serialized]
+        );
+        this._lastPgError = null;
+      } finally {
+        await client.query('SELECT pg_advisory_unlock(940221)').catch(() => {});
+        client.release();
+      }
+    }).catch((err) => {
+      this._lastPgError = err?.message || 'PostgreSQL snapshot upsert failed';
+      console.warn('[DB] PostgreSQL snapshot upsert error:', this._lastPgError);
+    });
+    return this._pgWriteQueue;
   }
 
   async flushSnapshotAsync() {
@@ -249,48 +315,35 @@ class MemoryStore {
     this._localSavedAt = payload.savedAt;
 
     if (this._snapshotPath) {
-      try {
-        fs.mkdirSync(path.dirname(this._snapshotPath), { recursive: true });
-        const tmp = `${this._snapshotPath}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(payload, null, 2));
+      const targetPath = this._snapshotPath;
+      const serialized = JSON.stringify(payload);
+      this._localWriteQueue = (this._localWriteQueue || Promise.resolve()).then(async () => {
         try {
-          fs.renameSync(tmp, this._snapshotPath);
-        } catch (renErr) {
-          if (renErr?.code === 'EXDEV') {
-            fs.copyFileSync(tmp, this._snapshotPath);
-            fs.unlinkSync(tmp);
-          } else {
-            throw renErr;
+          await fs.promises.mkdir(path.dirname(targetPath), { recursive: true });
+          const tmp = `${targetPath}.${crypto.randomUUID()}.tmp`;
+          await fs.promises.writeFile(tmp, serialized);
+          try {
+            await fs.promises.rename(tmp, targetPath);
+          } catch (renErr) {
+            if (renErr?.code === 'EXDEV') {
+              await fs.promises.copyFile(tmp, targetPath);
+              await fs.promises.unlink(tmp).catch(() => {});
+            } else {
+              await fs.promises.unlink(tmp).catch(() => {});
+              throw renErr;
+            }
+          }
+        } catch (err) {
+          if (err?.code !== 'ENOENT') {
+            console.warn('[DB] Snapshot async save failed:', err.message);
           }
         }
-      } catch (err) {
-        console.warn('[DB] Snapshot save failed:', err.message);
-      }
+      });
+      await this._localWriteQueue;
     }
 
-    if (!this._pgWriteQueue) this._pgWriteQueue = Promise.resolve();
     if (this.pgReady && this.pgPool) {
-      this._pgWriteQueue = this._pgWriteQueue.then(async () => {
-        if (!this.pgReady || !this.pgPool) return;
-        const latestPayload = this._buildSnapshotPayload();
-        const client = await this.pgPool.connect().catch(() => null);
-        if (!client) return;
-        try {
-          await client.query('SELECT pg_advisory_lock(940221)');
-          await client.query(
-            `INSERT INTO app_snapshots (id, payload, updated_at)
-             VALUES ('primary', $1::jsonb, NOW())
-             ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-            [JSON.stringify(latestPayload)]
-          );
-        } catch (err) {
-          console.warn('[DB] PostgreSQL snapshot upsert notice:', err.message);
-        } finally {
-          await client.query('SELECT pg_advisory_unlock(940221)').catch(() => {});
-          client.release();
-        }
-      }).catch(() => {});
-      await this._pgWriteQueue;
+      await this._enqueuePgUpsert(payload);
     }
   }
 
@@ -360,7 +413,13 @@ class MemoryStore {
   }
 
   getAnalysis(symbol, timeframe = '1m') {
-    return this.analyses.get(`${symbol}:${timeframe}`) || null;
+    const key = `${symbol}:${timeframe}`;
+    const item = this.analyses.get(key) || null;
+    if (item) {
+      this.analyses.delete(key);
+      this.analyses.set(key, item);
+    }
+    return item;
   }
 
   getAllAnalyses() {
@@ -416,27 +475,33 @@ class MemoryStore {
 
   getCandles(symbol, timeframe, limit = 500) {
     const key = `${symbol}:${timeframe}`;
-    const series = this.candles.get(key) || [];
+    const series = this.candles.get(key);
+    if (!series) return [];
+    this.candles.delete(key);
+    this.candles.set(key, series);
     return series.slice(-limit).map(b => ({ ...b }));
   }
 
   replaceCandles(symbol, timeframe, bars = []) {
     const key = `${symbol}:${timeframe}`;
     const sorted = [...bars].sort((a, b) => a.timestamp - b.timestamp).slice(-2000);
+    if (!this.candles.has(key) && this.candles.size >= 300) {
+      const oldest = this.candles.keys().next().value;
+      this.candles.delete(oldest);
+    } else {
+      this.candles.delete(key);
+    }
     this.candles.set(key, sorted);
     return sorted;
   }
 
   saveTick(tick) {
-    if (!this.ticks.has(tick.symbol)) {
-      if (this.ticks.size > 200) {
-        const oldest = this.ticks.keys().next().value;
-        this.ticks.delete(oldest);
-      }
-      this.ticks.set(tick.symbol, []);
+    const prevTick = this.ticks.get(tick.symbol) || null;
+    this.ticks.delete(tick.symbol);
+    if (this.ticks.size >= 500) {
+      const oldest = this.ticks.keys().next().value;
+      this.ticks.delete(oldest);
     }
-    const list = this.ticks.get(tick.symbol);
-    const prevTick = list.length > 0 ? list[list.length - 1] : null;
     const enriched = { ...tick };
     if (enriched.prevClose == null && prevTick?.prevClose != null) {
       enriched.prevClose = prevTick.prevClose;
@@ -444,13 +509,16 @@ class MemoryStore {
     if (enriched.changePct == null && Number.isFinite(enriched.prevClose) && enriched.prevClose > 0 && Number.isFinite(enriched.price)) {
       enriched.changePct = Number((((enriched.price - enriched.prevClose) / enriched.prevClose) * 100).toFixed(4));
     }
-    list.push(enriched);
-    if (list.length > 1000) list.shift();
+    this.ticks.set(tick.symbol, enriched);
   }
 
   getLatestTick(symbol) {
-    const list = this.ticks.get(symbol);
-    return list && list.length > 0 ? list[list.length - 1] : null;
+    const tick = this.ticks.get(symbol) || null;
+    if (tick) {
+      this.ticks.delete(symbol);
+      this.ticks.set(symbol, tick);
+    }
+    return tick;
   }
 
   recordQuarantine(record) {
@@ -550,8 +618,19 @@ class MemoryStore {
   }
 
   createUser(user) {
+    if (this.users.length >= 500) {
+      // Never evict an ADMIN account; reclaim oldest unverified or oldest TRADER account instead
+      let evictIdx = this.users.findIndex(u => u.role !== 'ADMIN' && !u.emailVerified);
+      if (evictIdx === -1) evictIdx = this.users.findIndex(u => u.role !== 'ADMIN');
+      if (evictIdx === -1) {
+        const err = new Error('User registry capacity limit reached.');
+        err.statusCode = 409;
+        err.code = 'USER_CAPACITY_REACHED';
+        throw err;
+      }
+      this.users.splice(evictIdx, 1);
+    }
     this.users.push(user);
-    if (this.users.length > 500) this.users.shift();
     this.flushSnapshot();
     return user;
   }

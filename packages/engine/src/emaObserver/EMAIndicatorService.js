@@ -36,17 +36,18 @@ export function prepareChronologicalCandles(rawCandles = [], timeframe = '5m') {
     const high = Number(c.high);
     const low = Number(c.low);
     const close = Number(c.close);
-    if (!Number.isFinite(open) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close) || open <= 0 || high <= 0 || low <= 0 || close <= 0 || high < low) {
+    if (
+      !Number.isFinite(open) || !Number.isFinite(high) || !Number.isFinite(low) || !Number.isFinite(close)
+      || open <= 0 || high <= 0 || low <= 0 || close <= 0
+      || high < low || open > high || open < low || close > high || close < low
+    ) {
       invalidCount++;
       continue;
     }
     if (c.timestamp < prevRawTs) outOfOrderCount++;
     prevRawTs = c.timestamp;
 
-    if (byTs.has(c.timestamp)) {
-      duplicateCount++;
-    }
-    byTs.set(c.timestamp, {
+    const normalized = {
       ...c,
       open,
       high,
@@ -55,7 +56,20 @@ export function prepareChronologicalCandles(rawCandles = [], timeframe = '5m') {
       volume: Number.isFinite(Number(c.volume)) ? Number(c.volume) : 0,
       timestamp: Number(c.timestamp),
       state: c.state === 'FORMING' ? 'FORMING' : 'CLOSED'
-    });
+    };
+
+    const existingDup = byTs.get(c.timestamp);
+    if (existingDup) {
+      duplicateCount++;
+      // Preserve an authoritative CLOSED candle over an incoming FORMING bar
+      if (existingDup.state === 'CLOSED' && normalized.state === 'FORMING') {
+        continue;
+      }
+      if (existingDup.state === normalized.state && (existingDup.tickCount || 0) > (normalized.tickCount || 0)) {
+        continue;
+      }
+    }
+    byTs.set(c.timestamp, normalized);
   }
 
   const candles = Array.from(byTs.values()).sort((a, b) => a.timestamp - b.timestamp);

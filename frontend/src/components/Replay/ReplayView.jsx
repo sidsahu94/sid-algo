@@ -13,12 +13,17 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
   const [customTpR, setCustomTpR] = useState(2.0);
   const [savingId, setSavingId] = useState(null);
 
+  // Snapshot historical bars on mount/symbol/tf change so streaming live candle closes never reset active replay
+  const initialCleanRef = React.useRef([]);
+  const [sessionSeedKey, setSessionSeedKey] = useState(`${symbol}:${timeframe}`);
   const engine = useMemo(() => {
     const clean = candles.filter(b => b.state !== 'FORMING');
+    initialCleanRef.current = clean;
     const re = new ReplayEngine(symbol, timeframe, clean, 10000);
     if (clean.length > 35) re.reset(35);
     return re;
-  }, [symbol, timeframe, candles.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, timeframe, sessionSeedKey, candles.length === 0]);
 
   const activeCandles = useMemo(() => {
     void replayVersion;

@@ -5,23 +5,27 @@
  */
 
 import { EMAIndicatorService } from './EMAIndicatorService.js';
+import { CandleBehaviourAnalyzer } from './CandleBehaviourAnalyzer.js';
 import {
   EMAProximityDetector,
   EMATouchDetector,
   EMARejectionDetector,
   EMACrossoverDetector,
-  MagneticLineMonitor
+  MagneticLineMonitor,
+  EMARelationshipAnalyzer
 } from './EMADetectors.js';
 import { SidewaysMarketDetector, MarketRegimeManager } from './SidewaysDetectionEngine.js';
 
 export class HistoricalValidationEngine {
   constructor() {
     this.emaService = new EMAIndicatorService();
+    this.candleAnalyzer = new CandleBehaviourAnalyzer();
     this.prox = new EMAProximityDetector();
     this.touch = new EMATouchDetector();
     this.rejection = new EMARejectionDetector();
     this.crossover = new EMACrossoverDetector();
     this.magnetic = new MagneticLineMonitor();
+    this.relationship = new EMARelationshipAnalyzer();
     this.sidewaysDetector = new SidewaysMarketDetector();
   }
 
@@ -70,13 +74,17 @@ export class HistoricalValidationEngine {
     let magneticEventsRetained = 0;
 
     let interactionLocked10 = false;
+    let rearmCleanBars10 = 0;
     let lastAlertBar10 = -999;
-    let lastAlertBar200 = -999;
+    const lastAlertBar200ByType = new Map();
     let lastInteractionTouch200 = -999;
 
     const splitIdx = Math.floor(candles.length * Math.min(0.9, Math.max(0.5, Number(walkForwardSplitPct) || 0.7)));
     const regimeTimeline = [];
     const sampleEvents = [];
+    const minRejStrength = Number(config.minSidewaysRejectionStrength) || 55;
+    const rearmMinCandles = Math.max(1, Number(config.rearmMinCandles) || 2);
+    const rearmAtrMult = Number(config.rearmAtrMultiple) || 0.45;
 
     for (let i = 15; i < candles.length; i++) {
       // Strict PIT slice [0..i]: NO future bars accessible
@@ -125,11 +133,26 @@ export class HistoricalValidationEngine {
         regimeTimeline.push({ timestamp: bar.timestamp, regime: currRegime, evidenceScore: regimeState.evidenceScore, isOutOfSample: i >= splitIdx });
       }
 
-      // Rearm continuous 10 EMA interaction once price separates cleanly by >= proximityPct * 1.5
-      const distPct10 = Number.isFinite(ema10) && ema10 > 0 ? Math.abs((bar.close - ema10) / ema10) * 100 : 99;
-      if (interactionLocked10 && distPct10 >= ((Number(config.proximityPct) || 0.20) * 1.6)) {
-        interactionLocked10 = false;
+      // Rearm continuous 10 EMA interaction using ATR-normalized or percentage zone + consecutive bars outside
+      const curAtr = regimeState.atrMetrics?.atr || 0;
+      const absDist10 = Number.isFinite(ema10) ? Math.abs(bar.close - ema10) : 0;
+      const distPct10 = Number.isFinite(ema10) && ema10 > 0 ? (absDist10 / ema10) * 100 : 99;
+      const outsideByPct = distPct10 >= ((Number(config.proximityPct) || 0.20) * 1.6);
+      const outsideByAtr = curAtr > 0 && absDist10 >= (curAtr * rearmAtrMult);
+      if (interactionLocked10) {
+        if (outsideByPct || outsideByAtr) {
+          rearmCleanBars10 += 1;
+          if (rearmCleanBars10 >= rearmMinCandles) {
+            interactionLocked10 = false;
+            rearmCleanBars10 = 0;
+          }
+        } else {
+          rearmCleanBars10 = 0;
+        }
       }
+
+      const candleBeh = this.candleAnalyzer.analyze(sliceCandles, i, config);
+      const rejStrength = Number(candleBeh?.rejectionStrength) || 0;
 
       // 1. Collect raw unfiltered detections for bar i
       const rawEvents = [];
@@ -148,17 +171,24 @@ export class HistoricalValidationEngine {
       if (mag.available) {
         rawEvents.push(...mag.events);
       }
+      const rel = this.relationship.evaluate({ ema10Series: sliceEma10, ema200Series: sliceEma200, candles: sliceCandles, config });
+      if (rel.available && rel.events.length > 0) {
+        rawEvents.push(...rel.events);
+      }
 
       for (const evt of rawEvents) {
         alertsBeforeFiltering++;
         const isMagnetic = evt.category === 'MAGNETIC_LINE';
 
         if (isMagnetic) {
-          if (i - lastAlertBar200 < cooldownBars200 || (evt.eventType === 'MAGNETIC_LINE_TOUCH' && i - lastInteractionTouch200 < 2)) {
+          const prevMagBar = lastAlertBar200ByType.get(evt.eventType) ?? -999;
+          const isSignificantMag = (evt.eventType.includes('REJECTION') && evt.classification !== 'WEAK_REJECTION' && rejStrength >= minRejStrength)
+            || evt.eventType.includes('CROSS');
+          if (!isSignificantMag && ((i - prevMagBar < cooldownBars200) || (evt.eventType === 'MAGNETIC_LINE_TOUCH' && i - lastInteractionTouch200 < 2))) {
             duplicatesPrevented++;
             continue;
           }
-          lastAlertBar200 = i;
+          lastAlertBar200ByType.set(evt.eventType, i);
           if (evt.eventType === 'MAGNETIC_LINE_TOUCH') lastInteractionTouch200 = i;
           alertsAfterFiltering++;
           magneticEventsRetained++;
@@ -167,32 +197,38 @@ export class HistoricalValidationEngine {
           continue;
         }
 
-        const isSignificant = evt.eventType.includes('REJECTION') && evt.classification !== 'WEAK_REJECTION'
+        const isStrongRej = evt.eventType.includes('REJECTION') && evt.classification !== 'WEAK_REJECTION' && rejStrength >= minRejStrength;
+        const isSignificant = isStrongRej
           || evt.eventType.includes('SUSTAINED')
           || evt.eventType.includes('FAILED');
 
-        // Duplicate continuous interaction suppression
-        if (!isSignificant && interactionLocked10) {
-          duplicatesPrevented++;
-          continue;
-        }
-
-        // Sideways smart alert filter
+        // Precedence matches live SmartAlertFilter: check SIDEWAYS noise suppression BEFORE duplicate interaction lock
         if (currRegime === 'SIDEWAYS' && !isSignificant) {
           suppressedSidewaysCount++;
           continue;
         }
 
-        // Candle-based cooldown for 10 EMA alerts
+        // Duplicate continuous interaction suppression (APPROACHING stays unlocked so first TOUCH emits)
+        if (!isSignificant && interactionLocked10) {
+          duplicatesPrevented++;
+          continue;
+        }
+
+        // Candle-based cooldown for 10 EMA events
         if (!isSignificant && (i - lastAlertBar10 < cooldownBars10)) {
           duplicatesPrevented++;
+          continue;
+        }
+        if (isSignificant && (i - lastAlertBar10 < 1)) {
+          suppressedStrongEvents++;
           continue;
         }
 
         alertsAfterFiltering++;
         lastAlertBar10 = i;
-        if (evt.eventType === 'TOUCHING_10_EMA' || evt.eventType === 'APPROACHING_10_EMA') {
+        if (evt.eventType === 'TOUCHING_10_EMA' || evt.eventType === 'FRESH_RETEST_10_EMA') {
           interactionLocked10 = true;
+          rearmCleanBars10 = 0;
         }
         if (isSignificant) importantEventsRetained++;
         if (sampleEvents.length < 40) sampleEvents.push({ timestamp: bar.timestamp, regime: currRegime, ...evt, retained: true });

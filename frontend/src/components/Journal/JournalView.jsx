@@ -45,7 +45,7 @@ export function JournalView({ onNotice }) {
       if (tJson.data) setTrades(tJson.data);
       if (aJson.data) setAnalytics(aJson.data);
       if (aJson.mistakesTaxonomy) setTaxonomy(aJson.mistakesTaxonomy);
-      if (eqJson?.data?.curve) setEquityCurve(eqJson.data.curve);
+      if (eqJson?.data?.points || eqJson?.data?.curve) setEquityCurve(eqJson.data.points || eqJson.data.curve);
     } catch (err) {
       onNotice?.(`Failed loading journal: ${err.message}`, 'error');
     }

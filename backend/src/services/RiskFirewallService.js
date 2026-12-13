@@ -273,16 +273,16 @@ export class RiskFirewallService {
 
     // Gate 4 & 5: Normalized USD Notional / Margin / Reserve Buffer / Reserved Pending Margin / Commission
     const orderType = String(order.orderType || order.type || 'MARKET').toUpperCase();
-    if ((orderType === 'LIMIT' || orderType === 'STOP_MARKET') && latestTick?.price > 0 && Number.isFinite(entry) && entry > 0 && !order.allowWideLimit) {
+    if ((orderType === 'LIMIT' || orderType === 'STOP_MARKET' || orderType === 'STOP_LIMIT') && latestTick?.price > 0 && Number.isFinite(entry) && entry > 0 && !order.allowWideLimit) {
       const devPct = Math.abs(entry - latestTick.price) / latestTick.price;
       if (devPct > 0.25) {
         reasons.push(`price_collar: Order price ${entry} deviates ${(devPct * 100).toFixed(1)}% from live mark ${latestTick.price} (>25% limit collar).`);
       }
-      if (orderType === 'STOP_MARKET' && Number.isFinite(takeProfit) && takeProfit > 0) {
+      if ((orderType === 'STOP_MARKET' || orderType === 'STOP_LIMIT') && Number.isFinite(takeProfit) && takeProfit > 0) {
         if (side === 'BUY' && takeProfit <= latestTick.price) {
-          reasons.push(`target: STOP_MARKET BUY target (${takeProfit}) already below live mark (${latestTick.price}).`);
+          reasons.push(`target: ${orderType} BUY target (${takeProfit}) already below live mark (${latestTick.price}).`);
         } else if (side === 'SELL' && takeProfit >= latestTick.price) {
-          reasons.push(`target: STOP_MARKET SELL target (${takeProfit}) already above live mark (${latestTick.price}).`);
+          reasons.push(`target: ${orderType} SELL target (${takeProfit}) already above live mark (${latestTick.price}).`);
         }
       }
     }
@@ -306,6 +306,19 @@ export class RiskFirewallService {
       reasons.push(`size: Capital deployed $${marginNeeded.toFixed(2)} exceeds max_order_usd ($${cfg.max_order_usd}).`);
     }
 
+    let openUnrealizedLossUsd = 0;
+    let openUnrealizedNetUsd = 0;
+    for (const p of acct.positions) {
+      const pSpec = getSymbolSpec(p.symbol);
+      const t = this.db?.getLatestTick?.(p.symbol);
+      const mark = Number.isFinite(t?.price) && t.price > 0 ? t.price : p.entryPrice;
+      const pQuote = getQuoteToUsdRate(pSpec, mark, this.db) || 0;
+      const diff = p.side === 'BUY' ? (mark - p.entryPrice) : (p.entryPrice - mark);
+      const uPnl = diff * (p.qty || 0) * pSpec.contractSize * pQuote;
+      openUnrealizedNetUsd += uPnl;
+      if (uPnl < 0) openUnrealizedLossUsd += Math.abs(uPnl);
+    }
+
     const reservedPendingMargin = (acct.pendingOrders || []).reduce((sum, p) => {
       const pSpec = getSymbolSpec(p.symbol);
       const pQuote = getQuoteToUsdRate(pSpec, p.triggerPrice, this.db) || 0;
@@ -314,8 +327,8 @@ export class RiskFirewallService {
     }, 0);
     const baseCash = Number.isFinite(Number(order._effectiveCash)) ? Number(order._effectiveCash) : acct.cash;
     const cashBuffer = cfg.budget * (cfg.cash_buffer_pct / 100);
-    if ((baseCash - reservedPendingMargin - marginNeeded - estimatedCommission) < cashBuffer) {
-      reasons.push(`cash: Order leaves available cash below ${cfg.cash_buffer_pct}% reserve buffer ($${cashBuffer.toFixed(0)}, incl. pending margin & est. fees).`);
+    if ((baseCash - openUnrealizedLossUsd - reservedPendingMargin - marginNeeded - estimatedCommission) < cashBuffer) {
+      reasons.push(`cash: Order leaves available cash below ${cfg.cash_buffer_pct}% reserve buffer ($${cashBuffer.toFixed(0)}, incl. pending margin, unrealized loss & est. fees).`);
     }
     const maxPosAllowed = cfg.budget * (cfg.max_position_pct / 100);
     if (marginNeeded > maxPosAllowed) {
@@ -364,6 +377,8 @@ export class RiskFirewallService {
     const realizedLossToday = acct.dailyRealizedPnl < 0 ? Math.abs(acct.dailyRealizedPnl) : 0;
     const openPotentialLosses = acct.positions.reduce((acc, p) => {
       if (!p.stopLoss) return acc;
+      const riskSide = p.side === 'BUY' ? (p.stopLoss < p.entryPrice) : (p.stopLoss > p.entryPrice);
+      if (!riskSide) return acc; // Profit-locked or breakeven stop introduces zero entry-loss exposure
       const pSpec = getSymbolSpec(p.symbol);
       const pQuote = getQuoteToUsdRate(pSpec, p.entryPrice, this.db) || 0;
       return acc + (Math.abs(p.entryPrice - p.stopLoss) * p.qty * pSpec.contractSize * pQuote);
@@ -375,7 +390,7 @@ export class RiskFirewallService {
     const trailDdCap = Number(cfg.trailing_daily_drawdown_usd) || 0;
     if (trailDdCap > 0 && Number.isFinite(acct.intradayHighEquity)) {
       const usedM = acct.positions.reduce((s, p) => s + (p.marginUsed || 0), 0);
-      const currentApproxEq = acct.cash + usedM;
+      const currentApproxEq = acct.cash + usedM + openUnrealizedNetUsd;
       const pullback = Math.max(0, acct.intradayHighEquity - currentApproxEq);
       if (pullback >= trailDdCap) {
         reasons.push(`daily_trailing_dd: Intraday equity pullback ($${pullback.toFixed(2)}) reached trailing drawdown lock ($${trailDdCap}).`);

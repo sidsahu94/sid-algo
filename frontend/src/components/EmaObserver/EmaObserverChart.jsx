@@ -26,6 +26,7 @@ export function EmaObserverChart({
   ema10Series = [],
   ema200Series = [],
   markers = [],
+  snapshot = null,
   ema200WarmingUp = false,
   barsCount = 0,
   selectedMarkerId = null,
@@ -298,22 +299,26 @@ export function EmaObserverChart({
       }
     }
 
-    // Time Axis
+    // Time Axis (width-aware minimum pixel spacing so 375px mobile labels never collide)
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono, monospace';
-    const timeStep = Math.max(1, Math.floor(visibleCandles.length / 6));
+    const maxLabels = Math.max(3, Math.floor(chartWidth / 64));
+    const timeStep = Math.max(1, Math.floor(visibleCandles.length / maxLabels));
+    let lastDrawnLabelX = -100;
     for (let i = 0; i < visibleCandles.length; i += timeStep) {
       const c = visibleCandles[i];
       const x = Math.max(4, Math.min(chartWidth - 36, i * stepX + stepX / 2 - 14));
+      if (x - lastDrawnLabelX < 46) continue;
+      lastDrawnLabelX = x;
       const d = new Date(c.timestamp);
       const label = (timeframe === '1D' || timeframe === '4H')
         ? d.toISOString().slice(5, 10)
         : d.toISOString().slice(11, 16);
       ctx.fillText(label, x, height - 6);
     }
-  }, [visibleCandles, visibleEma10, visibleEma200, markerByBarIdx, geometry, precision, timeframe, sizeRev, rightPadSlots, safeOffset, clockTick, selectedMarkerId]);
+  }, [visibleCandles, visibleEma10, visibleEma200, markerByBarIdx, geometry, precision, timeframe, sizeRev, rightPadSlots, safeOffset, selectedMarkerId]);
 
-  // Crosshair Overlay
+  // Crosshair + Live Y-Axis Countdown Pill Overlay (avoids redrawing full base candle canvas every second)
   useEffect(() => {
     const canvas = overlayCanvasRef.current;
     if (!canvas) return;
@@ -330,13 +335,41 @@ export function EmaObserverChart({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    if (!geometry || visibleCandles.length === 0 || hoverState.idx === null || !hoverState.pos) return;
+    if (!geometry || visibleCandles.length === 0) return;
 
     const paddingRight = 78;
     const paddingBottom = 26;
     const chartWidth = width - paddingRight;
     const chartHeight = Math.max(140, height - paddingBottom);
     const stepX = chartWidth / Math.max(1, visibleCandles.length + rightPadSlots);
+
+    const liveCandle = visibleCandles[visibleCandles.length - 1];
+    if (liveCandle && Number.isFinite(liveCandle.close) && geometry.paddedRange > 0) {
+      const yLive = chartHeight - ((liveCandle.close - geometry.paddedMin) / geometry.paddedRange) * chartHeight;
+      if (yLive >= 4 && yLive <= chartHeight - 4) {
+        const tfMs = TIMEFRAME_MS[timeframe] || 300000;
+        const closeAt = liveCandle.closeTime || (liveCandle.timestamp + tfMs);
+        const remSec = safeOffset === 0 ? Math.max(0, Math.floor((closeAt - Date.now()) / 1000)) : null;
+        if (remSec !== null && remSec < 86400) {
+          const isUp = liveCandle.close >= liveCandle.open;
+          const liveCol = isUp ? '#20c997' : '#f06464';
+          const cd = remSec >= 3600
+            ? `${String(Math.floor(remSec / 3600)).padStart(2, '0')}:${String(Math.floor((remSec % 3600) / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`
+            : `${String(Math.floor(remSec / 60)).padStart(2, '0')}:${String(remSec % 60).padStart(2, '0')}`;
+          const pillH = 28;
+          const pillTop = Math.max(0, Math.min(chartHeight - pillH, yLive - 11));
+          ctx.fillStyle = liveCol;
+          ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
+          ctx.fillStyle = '#0b1120';
+          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 5, pillTop + 12);
+          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.fillText(cd, chartWidth + 5, pillTop + 23);
+        }
+      }
+    }
+
+    if (hoverState.idx === null || !hoverState.pos) return;
     const x = hoverState.idx * stepX + stepX / 2;
 
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
@@ -359,7 +392,7 @@ export function EmaObserverChart({
       ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 5, hoverState.pos.y + 3);
     }
     ctx.setLineDash([]);
-  }, [hoverState, geometry, visibleCandles.length, precision, sizeRev, rightPadSlots]);
+  }, [hoverState, geometry, visibleCandles, precision, timeframe, sizeRev, rightPadSlots, safeOffset, clockTick]);
 
   const inspectedIdx = hoverState.idx !== null ? hoverState.idx : Math.max(0, visibleCandles.length - 1);
   const inspectedCandle = visibleCandles[inspectedIdx];
@@ -444,12 +477,12 @@ export function EmaObserverChart({
       {/* Live Readout + EMA Legend Strip */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '7px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
-          <strong style={{ color: '#fff', fontSize: '13px' }}>{symbol} {timeframe}</strong>
+          <strong style={{ color: 'var(--text-main)', fontSize: '13px' }}>{symbol} {timeframe}</strong>
           {inspectedCandle && (
             <>
-              <span>O: <strong style={{ color: '#fff' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
-              <span>H: <strong style={{ color: '#fff' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
-              <span>L: <strong style={{ color: '#fff' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
+              <span>O: <strong style={{ color: 'var(--text-main)' }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
+              <span>H: <strong style={{ color: 'var(--text-main)' }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
+              <span>L: <strong style={{ color: 'var(--text-main)' }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
               <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? '#20c997' : '#f06464' }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
               <span style={{ fontSize: '9px', padding: '1px 5px', borderRadius: '3px', background: inspectedCandle.state === 'FORMING' ? 'rgba(6,182,212,0.16)' : 'rgba(148,163,184,0.14)', color: inspectedCandle.state === 'FORMING' ? '#22d3ee' : 'var(--text-muted)' }}>
                 {inspectedCandle.state}
@@ -460,10 +493,15 @@ export function EmaObserverChart({
             <span style={{ width: '10px', height: '2px', background: '#ef4444', display: 'inline-block' }} />
             10 EMA: {Number.isFinite(inspectedEma10) ? inspectedEma10.toFixed(precision) : 'Warming up'}
           </span>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#ffffff', fontWeight: 700 }}>
-            <span style={{ width: '10px', height: '2px', background: '#ffffff', display: 'inline-block' }} />
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--ema200-text)', fontWeight: 700 }}>
+            <span style={{ width: '10px', height: '2px', background: 'var(--ema200-text)', display: 'inline-block' }} />
             MAGNETIC LINE (200 EMA): {Number.isFinite(inspectedEma200) ? inspectedEma200.toFixed(precision) : `Warming up (${barsCount}/200)`}
           </span>
+          {snapshot?.emaRelationship?.available && (
+            <span style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 600 }}>
+              Stack: {snapshot.emaRelationship.spreadPct >= 0 ? `+${snapshot.emaRelationship.spreadPct}%` : `${snapshot.emaRelationship.spreadPct}%`} ({snapshot.emaRelationship.trendSpreadDirection})
+            </span>
+          )}
         </div>
 
         <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>

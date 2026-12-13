@@ -43,9 +43,9 @@ if (process.env.ZERO_MOCK_MODE === 'true' && process.env.ENABLE_SYNTHETIC_FALLBA
   process.env.ENABLE_SYNTHETIC_FALLBACK = 'false';
 }
 
-// Fail-closed strict auth check when explicitly requested in production
-if (process.env.NODE_ENV === 'production' && process.env.REQUIRE_STRICT_AUTH === 'true' && !process.env.API_AUTH_TOKEN) {
-  console.error('[Security] Fatal: REQUIRE_STRICT_AUTH=true in production requires API_AUTH_TOKEN to be set.');
+// Fail-closed strict auth check in production when API_AUTH_TOKEN is missing
+if (process.env.NODE_ENV === 'production' && !process.env.API_AUTH_TOKEN && process.env.ALLOW_UNAUTHENTICATED_PRODUCTION !== 'true') {
+  console.error('[Security] Fatal: NODE_ENV=production requires API_AUTH_TOKEN to be set.');
   process.exit(1);
 }
 
@@ -59,7 +59,7 @@ vaultService.restoreFromDb();
 
 const app = express();
 app.disable('x-powered-by');
-app.set('trust proxy', (process.env.TRUST_PROXY === 'true' || process.env.RENDER === 'true' || process.env.NODE_ENV === 'production') ? 1 : false);
+app.set('trust proxy', (process.env.TRUST_PROXY === 'true' || process.env.RENDER === 'true') ? 1 : false);
 const PORT = Number(process.env.PORT || 5000);
 const HOST = process.env.HOST || '0.0.0.0';
 
@@ -73,9 +73,12 @@ app.use((req, res, next) => {
   if (process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
+  const extraConnect = process.env.ALLOWED_ORIGINS
+    ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean).join(' ')
+    : '';
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' ws: wss: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:${extraConnect ? ` ${extraConnect}` : ''}; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`
   );
   next();
 });
@@ -88,17 +91,20 @@ app.use(cors({
   origin: (origin, cb) => {
     if (!origin) return cb(null, true); // Same-origin / server-to-server / CLI
     if (allowedOrigins) {
-      return allowedOrigins.includes(origin) ? cb(null, true) : cb(new Error('Origin not allowed by CORS'));
+      if (allowedOrigins.includes(origin)) return cb(null, true);
+      const err = new Error('Origin not allowed by CORS');
+      err.status = 403;
+      return cb(err);
     }
     if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
       return cb(null, true);
     }
-    const allowedRenderOrigin = origin === 'https://sid-algo-terminal.onrender.com' ||
-      (process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL);
-    if (allowedRenderOrigin) {
+    if (process.env.RENDER_EXTERNAL_URL && origin === process.env.RENDER_EXTERNAL_URL) {
       return cb(null, true);
     }
-    return cb(null, false);
+    const err = new Error('Origin not allowed by CORS');
+    err.status = 403;
+    return cb(err);
   },
   credentials: true
 }));
@@ -233,6 +239,9 @@ function routeMarketEvent(event, feedId) {
   const active = activeFeedBySymbol.get(sym);
 
   if (!active || active.feed === feedId || prio <= active.prio || (now - active.lastSeenAt > 4000)) {
+    if (!activeFeedBySymbol.has(sym) && activeFeedBySymbol.size >= 500) {
+      activeFeedBySymbol.delete(activeFeedBySymbol.keys().next().value);
+    }
     activeFeedBySymbol.set(sym, { feed: feedId, prio, lastSeenAt: now });
     pipeline.processRawEvent(event, feedId);
   }
@@ -291,21 +300,43 @@ const allNonCryptoSymbols = [...new Set([...yahooSymbols, ...fxReferenceSymbols]
 const swissquoteSymbols = swissquote
   ? allNonCryptoSymbols.filter(s => swissquote.supportsSymbol(s))
   : [];
+const swissquoteSet = new Set(swissquoteSymbols);
+let lastSwissquoteOkAt = Date.now();
+let swissquotePromotedToYahoo = false;
+
 if (swissquote && swissquoteSymbols.length > 0) {
   swissquote.subscribe({
     symbols: swissquoteSymbols,
-    pollIntervalMs: 300,
-    onData: (event) => routeMarketEvent(event, 'swissquote-bbo'),
+    pollIntervalMs: 500,
+    onData: (event) => {
+      lastSwissquoteOkAt = Date.now();
+      routeMarketEvent(event, 'swissquote-bbo');
+    },
+    onHeartbeat: (sym) => {
+      lastSwissquoteOkAt = Date.now();
+      dataHealthTracker.recordHeartbeat(sym);
+    },
     onError: () => {}
   });
 }
 
+const yahooOnlySymbols = allNonCryptoSymbols.filter(s => !swissquoteSet.has(s));
 if (yahoo && allNonCryptoSymbols.length > 0) {
   yahoo.subscribe({
-    symbols: allNonCryptoSymbols,
+    symbols: yahooOnlySymbols,
     pollIntervalMs: 2500,
     onData: (event) => routeMarketEvent(event, 'yahoo-finance')
   });
+  if (swissquoteSymbols.length > 0) {
+    const sqStallTimer = setInterval(() => {
+      if (!swissquotePromotedToYahoo && Date.now() - lastSwissquoteOkAt > 12000) {
+        swissquotePromotedToYahoo = true;
+        console.warn('[Ingestion] Swissquote stalled 12s; enabling Yahoo fallback for', swissquoteSymbols.join(', '));
+        yahoo.subscribeSymbols(swissquoteSymbols);
+      }
+    }, 5000);
+    sqStallTimer.unref?.();
+  }
 }
 
 const CORE_PRIORITY_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'USDJPY'];
@@ -313,7 +344,7 @@ const CORE_PRIORITY_SYMBOLS = ['BTCUSDT', 'ETHUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD
 async function prefillSymbol(sym) {
   try {
     const [bars5m, bars1h] = await Promise.all([
-      providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 180 }),
+      providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '5m', limit: 240 }),
       providerRegistry.fetchHistoricalWithFailover({ symbol: sym, timeframe: '1H', limit: 80 })
     ]);
     if (bars5m.length > 0 && bars5m[bars5m.length - 1].feed === 'swissquote-spot-aligned') {

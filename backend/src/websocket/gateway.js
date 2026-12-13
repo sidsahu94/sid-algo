@@ -6,11 +6,14 @@
 
 import crypto from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { db } from '../database/db.js';
+import { authService } from '../services/platformContainer.js';
 
-const DEFAULT_CHANNELS = ['ticks', 'candle.forming', 'candle.closed', 'signals', 'status', 'alerts', 'autotrader'];
+const DEFAULT_CHANNELS = ['ticks', 'candle.forming', 'candle.closed', 'signals', 'analysis', 'status', 'alerts', 'autotrader'];
 const MAX_BUFFERED_BYTES = 512 * 1024;
 const RING_BUFFER_SIZE = 250;
 const MAX_WS_CLIENTS = Number(process.env.MAX_WS_CLIENTS || 100);
+const MAX_WS_PER_IP = Number(process.env.MAX_WS_PER_IP || 20);
 
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -29,13 +32,17 @@ export function verifySessionCookieValue(cookieHeader, secret) {
     const name = part.slice(0, idx).trim();
     const val = decodeURIComponent(part.slice(idx + 1).trim());
     if (name === 'sid_op_session' && secret) {
-      const [expStr, sig] = val.split('.');
-      const exp = Number(expStr);
+      const parts = val.split('.');
+      const exp = Number(parts[0]);
+      const sig = parts.length === 3 ? parts[2] : parts[1];
+      const payloadToSign = parts.length === 3 ? `${parts[0]}.${parts[1]}` : parts[0];
       if (!Number.isFinite(exp) || exp < Date.now() || !sig) continue;
-      const expectedSig = crypto.createHmac('sha256', secret).update(expStr).digest('hex');
+      const expectedSig = crypto.createHmac('sha256', secret).update(payloadToSign).digest('hex');
       if (safeEqual(sig, expectedSig)) return true;
     } else if (name === 'sid_user_session') {
-      const userSecret = process.env.USER_SESSION_SECRET || secret;
+      if (authService?.verifyUserSessionCookieValue?.(val)) return true;
+      const userSecret = process.env.USER_SESSION_SECRET
+        || (secret ? crypto.createHmac('sha256', secret).update('sid-user-session-v1').digest('hex') : null);
       if (!userSecret || !val.includes('.')) continue;
       const [payload, sig] = val.split('.');
       if (!payload || !sig) continue;
@@ -43,7 +50,10 @@ export function verifySessionCookieValue(cookieHeader, secret) {
       if (!safeEqual(sig, expectedSig)) continue;
       try {
         const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-        if (parsed?.uid && Number.isFinite(parsed.exp) && parsed.exp >= Date.now()) return true;
+        if (!parsed?.uid || !Number.isFinite(parsed.exp) || parsed.exp < Date.now()) continue;
+        const user = db.findUserById?.(parsed.uid);
+        if (!user || Number(parsed.v || 0) !== Number(user.sessionVersion || 0)) continue;
+        return true;
       } catch {}
     }
   }
@@ -75,9 +85,27 @@ export class WebSocketGateway {
         if (this.clients.size >= MAX_WS_CLIENTS) {
           return done(false, 503, 'WebSocket connection limit reached');
         }
-        if (allowedOrigins && info.origin && !allowedOrigins.includes(info.origin)) {
-          return done(false, 403, 'Origin not allowed');
+        const remoteIp = String(info.req.socket?.remoteAddress || 'local');
+        let ipCount = 0;
+        for (const c of this.clients) {
+          if (c._remoteIp === remoteIp) ipCount += 1;
         }
+        if (ipCount >= MAX_WS_PER_IP) {
+          return done(false, 429, 'Too many WebSocket connections from this IP');
+        }
+        if (info.origin) {
+          const reqHost = info.req.headers.host;
+          const sameOriginHttp = reqHost && (info.origin === `http://${reqHost}` || info.origin === `https://${reqHost}`);
+          const renderOrigin = process.env.RENDER_EXTERNAL_URL && info.origin === process.env.RENDER_EXTERNAL_URL;
+          const devLocalOrigin = process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(info.origin);
+          const inAllowList = allowedOrigins ? allowedOrigins.includes(info.origin) : false;
+          if (allowedOrigins) {
+            if (!inAllowList && !sameOriginHttp) return done(false, 403, 'Origin not allowed');
+          } else if (!sameOriginHttp && !renderOrigin && !devLocalOrigin) {
+            return done(false, 403, 'Origin not allowed');
+          }
+        }
+        info.req._remoteIp = remoteIp;
         const secret = process.env.API_AUTH_TOKEN;
         let isAuthenticated = !secret;
         if (secret) {
@@ -108,6 +136,7 @@ export class WebSocketGateway {
     this.wss.on('connection', (ws, req) => {
       ws.isAlive = true;
       ws.isAuthenticated = Boolean(req._wsAuthenticated);
+      ws._remoteIp = req._remoteIp || String(req.socket?.remoteAddress || 'local');
       ws.droppedFrames = 0;
       ws.subscriptions = new Set(DEFAULT_CHANNELS);
       ws.symbolFilter = null; // null = receive all symbols
@@ -246,16 +275,28 @@ export class WebSocketGateway {
   }
 
   _matchesClient(ws, meta) {
-    // Strip private portfolio/execution/autotrader/alert frames on unauthenticated sockets when auth is active
+    // Strip private portfolio/execution/autotrader/alert/signal frames on unauthenticated sockets when auth is active
     if (process.env.API_AUTH_TOKEN && !ws.isAuthenticated) {
       const privType = meta.type || '';
-      if (privType.startsWith('paper.') || privType.startsWith('execution.') || privType.startsWith('autotrader.') || privType.startsWith('alert.') || privType.startsWith('risk.')) {
+      if (
+        privType.startsWith('paper.')
+        || privType.startsWith('execution.')
+        || privType.startsWith('autotrader.')
+        || privType.startsWith('alert.')
+        || privType.startsWith('risk.')
+        || privType === 'signal.event'
+        || privType === 'ema_observer.alert'
+      ) {
         return false;
       }
     }
     if (meta.channel && !ws.subscriptions.has(meta.channel)) return false;
+    // Enforce timeframe filter when subscribed to specific timeframes on candle/analysis streams
+    if (meta.timeframe && ws.timeframeFilter && (['candle.forming', 'candle.closed', 'analysis'].includes(meta.channel) || meta.type?.startsWith('ema_observer.'))) {
+      if (!ws.timeframeFilter.has(meta.timeframe)) return false;
+    }
     // Always forward portfolio / status / alert / autotrader frames regardless of chart symbol filter
-    if (meta.symbol && ws.symbolFilter && (['ticks', 'candle.forming'].includes(meta.channel) || meta.type === 'analysis.update')) {
+    if (meta.symbol && ws.symbolFilter && (['ticks', 'candle.forming', 'analysis'].includes(meta.channel) || meta.type === 'analysis.update' || meta.type === 'ema_observer.snapshot')) {
       if (!ws.symbolFilter.has(meta.symbol)) return false;
     }
     return true;

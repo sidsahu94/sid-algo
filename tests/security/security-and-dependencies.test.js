@@ -118,13 +118,15 @@ test('Security: WS rejects query-string token, accepts header/subprotocol/HttpOn
       cookieWs.once('error', rej);
     });
 
-    // 5. Webhook secret redaction on GET /api/alerts/rules
+    // 5. Webhook secret redaction on GET /api/alerts/rules (auth required)
     await fetch(`${srv.baseUrl}/api/alerts/rules`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Cookie: cookiePair },
       body: JSON.stringify({ name: 'Discord Hook', symbol: 'BTCUSDT', webhookUrl: 'https://discord.com/api/webhooks/123/secret_xyz' })
     });
-    const rulesJson = await (await fetch(`${srv.baseUrl}/api/alerts/rules`)).json();
+    const unauthRulesRes = await fetch(`${srv.baseUrl}/api/alerts/rules`);
+    assert.equal(unauthRulesRes.status, 401);
+    const rulesJson = await (await fetch(`${srv.baseUrl}/api/alerts/rules`, { headers: { Cookie: cookiePair } })).json();
     const hookRule = rulesJson.data.find(r => r.name === 'Discord Hook');
     assert.equal(hookRule.webhookUrl, undefined, 'Raw webhook secret must never be returned by GET /api/alerts/rules');
     assert.equal(hookRule.webhookConfigured, true);

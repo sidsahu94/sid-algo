@@ -69,7 +69,8 @@ export class IngestionPipeline {
       isSynthetic: tick.isSynthetic,
       dataMode: tick.dataMode,
       transport,
-      latencyEligible: tick.latencyEligible !== false
+      latencyEligible: tick.latencyEligible !== false,
+      marketState: tick.marketState || null
     });
 
     if (seqResult.isLate) {
@@ -157,6 +158,9 @@ export class IngestionPipeline {
     const now = Date.now();
     const last = this.lastFormingBroadcast.get(key) || 0;
     if (now - last < 40) return;
+    if (this.lastFormingBroadcast.size >= 500 && !this.lastFormingBroadcast.has(key)) {
+      this.lastFormingBroadcast.delete(this.lastFormingBroadcast.keys().next().value);
+    }
     this.lastFormingBroadcast.set(key, now);
 
     this.publish({

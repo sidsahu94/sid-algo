@@ -90,7 +90,7 @@ export class LiveAnalystService {
       vetoes.push(`DATA_QUALITY: Waiting for 25 closed bars`);
     } else if (['LIVE', 'DELAYED', 'STALE', 'CLOSED'].includes(dataMode) && diag.known && healthScore < 60) {
       vetoes.push(`DATA_QUALITY: ${diag.dataMode} health ${healthScore}/100 below threshold 60`);
-    } else if (diag.known && ['WS', 'POLL'].includes(freshness.transport) && !freshness.fresh) {
+    } else if (diag.known && ['WS', 'STREAM', 'POLL'].includes(freshness.transport) && !freshness.fresh) {
       vetoes.push(`FEED_DISCONNECTED_OR_STALE: ${freshness.transport} feed ${freshness.status} (${freshness.ageMs}ms)`);
     }
 

@@ -82,7 +82,7 @@ test('Regression REG-05..06: ExecutionController Oanda boolean property & PaperB
   broker.onTick({ symbol: 'ETHUSDT', price: 3501, isSynthetic: false });
   const port = broker.getPortfolio();
   assert.equal(port.positions.length, 1, 'Triggered SELL LIMIT must open position instead of clamping to stale 3180 tick');
-  assert.equal(port.positions[0].entryPrice, 3500);
+  assert.ok(port.positions[0].entryPrice >= 3500, 'SELL LIMIT triggers at limit price or better (3501)');
 });
 
 test('Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL', async () => {
@@ -586,22 +586,35 @@ test('Regression REG-28..30: User Registration/Login/Verification/Reset, Onboard
     });
     assert.equal(liveUnlockDenied.status, 403);
 
-    // REG-30: Password Reset & Re-Login
-    const prevEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'test';
+    // REG-30: Password Reset (public forgot-password never leaks token; operator issues out-of-band reset) & Re-Login
     const fpRes = await fetch(`${srv.baseUrl}/api/auth/forgot-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: 'trader@sidalgo.test' })
     });
     const fpJson = await fpRes.json();
-    process.env.NODE_ENV = prevEnv;
-    assert.ok(fpJson.data.devResetToken);
+    assert.equal('devResetToken' in fpJson.data, false);
+
+    const adminIssueDenied = await fetch(`${srv.baseUrl}/api/auth/admin/issue-reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: regCookie },
+      body: JSON.stringify({ email: 'trader@sidalgo.test' })
+    });
+    assert.equal(adminIssueDenied.status, 403);
+
+    const adminIssueRes = await fetch(`${srv.baseUrl}/api/auth/admin/issue-reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer op-secret-token-for-auth-suite!' },
+      body: JSON.stringify({ email: 'trader@sidalgo.test' })
+    });
+    assert.equal(adminIssueRes.status, 200);
+    const adminIssueJson = await adminIssueRes.json();
+    assert.ok(adminIssueJson.data.resetToken);
 
     const rpRes = await fetch(`${srv.baseUrl}/api/auth/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'trader@sidalgo.test', token: fpJson.data.devResetToken, newPassword: 'NewStrongPassword999!' })
+      body: JSON.stringify({ email: 'trader@sidalgo.test', token: adminIssueJson.data.resetToken, newPassword: 'NewStrongPassword999!' })
     });
     assert.equal(rpRes.status, 200);
 

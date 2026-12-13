@@ -69,6 +69,18 @@ export class AutoTraderService {
   }
 
   updateConfig(updates = {}) {
+    const numericBounds = {
+      minScore: [40, 100],
+      minConfidence: [0.1, 1],
+      minRRR: [0.5, 10],
+      minHealthScore: [20, 100],
+      maxOpenBotPositions: [1, 20],
+      cooldownMinutes: [0, 1440],
+      moveToBreakevenAtR: [0, 10],
+      breakevenBufferR: [0, 1],
+      trailStartAtR: [0.2, 10],
+      trailDistanceR: [0.1, 5]
+    };
     const allowed = [
       'enabled', 'minScore', 'minConfidence', 'minRRR', 'minHealthScore',
       'requireConfirmedState', 'requireLiveData', 'maxOpenBotPositions',
@@ -80,7 +92,12 @@ export class AutoTraderService {
         if (typeof this.config[key] === 'boolean') {
           this.config[key] = Boolean(updates[key]);
         } else if (typeof this.config[key] === 'number' && Number.isFinite(Number(updates[key]))) {
-          this.config[key] = Number(updates[key]);
+          let val = Number(updates[key]);
+          if (numericBounds[key]) {
+            const [lo, hi] = numericBounds[key];
+            val = Math.min(hi, Math.max(lo, val));
+          }
+          this.config[key] = val;
         }
       }
     }
@@ -197,11 +214,11 @@ export class AutoTraderService {
     }
 
     const freshness = dataHealthTracker.getFeedFreshness(symbol);
-    if (freshness.transport === 'WS' && !freshness.fresh) {
+    if (['WS', 'STREAM', 'POLL'].includes(freshness.transport) && !freshness.fresh) {
       this.stats.skippedSignals += 1;
       return this._recordDecision({
         symbol, timeframe, action: 'SKIPPED_STALE_FEED',
-        reason: `WS feed stale/disconnected (${freshness.ageMs}ms > ${freshness.limitMs}ms)`,
+        reason: `${freshness.transport} feed stale/disconnected (${freshness.ageMs}ms > ${freshness.limitMs}ms)`,
         score: signal.score, state: signal.state
       });
     }
@@ -523,6 +540,7 @@ export class AutoTraderService {
     }
 
     if (moved) {
+      this.db?._scheduleSnapshotSave?.();
       this.broadcast({
         type: 'paper.portfolio',
         channel: 'status',

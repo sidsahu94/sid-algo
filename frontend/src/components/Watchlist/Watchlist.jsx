@@ -8,8 +8,8 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
   const filtered = watchlist.filter(item => {
     const ac = item.assetClass || '';
     if (filterClass === 'CRYPTO' && ac !== 'CRYPTO') return false;
-    if (filterClass === 'EQUITY' && ac !== 'EQUITY' && ac !== 'ETF') return false;
-    if (filterClass === 'FX' && ac !== 'FOREX' && ac !== 'COMMODITY_METALS') return false;
+    if (filterClass === 'EQUITY' && !['EQUITY', 'ETF', 'INDEX'].includes(ac)) return false;
+    if (filterClass === 'FX' && !['FOREX', 'COMMODITY_METALS', 'COMMODITY_ENERGY'].includes(ac)) return false;
     if (searchTerm && !item.symbol.toLowerCase().includes(searchTerm.toLowerCase())) return false;
     return true;
   });

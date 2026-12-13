@@ -11,6 +11,10 @@ export class DataHealthTracker {
 
   _ensureStat(symbol, now = Date.now()) {
     if (!this.symbolStats.has(symbol)) {
+      if (this.symbolStats.size >= 500) {
+        const oldest = this.symbolStats.keys().next().value;
+        this.symbolStats.delete(oldest);
+      }
       this.symbolStats.set(symbol, {
         lastSeenIngest: now,
         lastTickTs: now,
@@ -22,6 +26,10 @@ export class DataHealthTracker {
         dataMode: 'UNKNOWN',
         isSynthetic: false
       });
+    } else {
+      const existing = this.symbolStats.get(symbol);
+      this.symbolStats.delete(symbol);
+      this.symbolStats.set(symbol, existing);
     }
     return this.symbolStats.get(symbol);
   }
@@ -52,6 +60,16 @@ export class DataHealthTracker {
         stat.cleanTickStreak = 0;
       }
     }
+  }
+
+  /**
+   * Refreshes ingest heartbeat for polling/BBO streams when an upstream HTTP 200
+   * poll returns an unchanged quote during quiet market seconds.
+   */
+  recordHeartbeat(symbol, ingestTimestamp = Date.now()) {
+    const stat = this.symbolStats.get(symbol);
+    if (!stat || stat.isSynthetic) return;
+    stat.lastSeenIngest = ingestTimestamp;
   }
 
   recordOutlier(symbol) {

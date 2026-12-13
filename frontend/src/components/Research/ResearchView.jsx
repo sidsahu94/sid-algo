@@ -684,8 +684,9 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         </div>
       )}
 
-      {/* Secondary Quant Labs (Compare/Sensitivity & Time Machine/Drift) */}
-      <div style={{ display: studioTab !== 'AI_STUDIO' ? 'flex' : 'none', flexDirection: 'column', gap: '16px' }}>
+      {/* Secondary Quant Labs: Time Machine / Drift */}
+      {studioTab === 'TIME_MACHINE' && (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
 
       {/* HERO SECTION: INTRADAY TIME MACHINE */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
@@ -703,11 +704,11 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         <div className="responsive-6col">
           <div>
             <label htmlFor="tm-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
-            <input id="tm-sym" value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+            <input id="tm-sym" value={tmSymbol} onChange={e => setTmSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
           </div>
           <div>
             <label htmlFor="tm-side" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
-            <select id="tm-side" value={tmSide} onChange={e => setTmSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select id="tm-side" value={tmSide} onChange={e => setTmSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
               <option value="BUY">BUY (Long)</option>
               <option value="SELL">SELL (Short)</option>
             </select>
@@ -923,9 +924,18 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           )}
         </div>
       </div>
+      </div>
+      )}
 
       {/* STRATEGY COMPARISON & PARAMETER SENSITIVITY MATRIX */}
-      {(compareResults || sensitivityGrid) && (
+      {studioTab === 'COMPARE' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          {!(compareResults || sensitivityGrid) && (
+            <div className="card" style={{ padding: '18px', fontSize: '12px', color: 'var(--text-muted)' }}>
+              Click Compare Variants or Sensitivity Grid above to evaluate multiple setups on verified bars.
+            </div>
+          )}
+          {(compareResults || sensitivityGrid) && (
         <div className="responsive-2col">
           {compareResults && (
             <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -981,8 +991,9 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             </div>
           )}
         </div>
+          )}
+        </div>
       )}
-      </div>
     </div>
   );
 }

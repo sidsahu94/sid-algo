@@ -112,6 +112,7 @@ export function App() {
     lastEmaSnapshot,
     dataHealth,
     wsStatus,
+    lastMessageTs,
     overlays,
     toggleOverlay,
     toasts,
@@ -682,6 +683,7 @@ export function App() {
         <Sidebar
           currentPath={pathname}
           collapsed={sidebarCollapsed}
+          experienceLevel={userPrefs?.experienceLevel || 'INTERMEDIATE'}
           onToggleCollapse={() => updateUserPrefs({ sidebarCollapsed: !sidebarCollapsed })}
           onNavigate={(p) => {
             navigate(p);
@@ -817,7 +819,7 @@ export function App() {
               )}
 
               {currentRoute.view === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
-              {currentRoute.view === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={null} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
+              {currentRoute.view === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={lastMessageTs} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
               {currentRoute.view === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
               {currentRoute.view === 'JOURNAL' && <JournalView onNotice={pushToast} />}
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
@@ -826,6 +828,7 @@ export function App() {
               {currentRoute.view === 'EMA_OBSERVER' && (
                 <EmaObserverView
                   watchlist={watchlist}
+                  userPrefs={userPrefs}
                   lastEmaAlert={lastEmaAlert}
                   lastEmaSnapshot={lastEmaSnapshot}
                   wsStatus={wsStatus}

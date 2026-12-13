@@ -43,8 +43,8 @@ export function calculateMetrics(trades, initialCapital = 10000) {
       totalGrossLoss += Math.abs(pnl);
     }
 
-    if (t.rMultiple !== undefined) {
-      rMultiples.push(t.rMultiple);
+    if (t.rMultiple !== null && t.rMultiple !== undefined && Number.isFinite(Number(t.rMultiple))) {
+      rMultiples.push(Number(t.rMultiple));
     }
 
     const currentEquity = initialCapital + netProfit;

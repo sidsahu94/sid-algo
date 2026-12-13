@@ -110,8 +110,43 @@ export class CoinbaseProvider extends MarketDataProvider {
     };
   }
 
-  async getHistoricalCandles() {
-    return [];
+  async getHistoricalCandles({ symbol, timeframe = '5m', limit = 200 } = {}) {
+    const productId = toCoinbaseProductId(symbol);
+    const granMap = { '1m': 60, '5m': 300, '15m': 900, '1H': 3600, '1D': 86400 };
+    const granularity = granMap[timeframe];
+    if (!productId || !granularity) return [];
+    const safeLimit = Math.min(300, Math.max(10, Number(limit) || 200));
+    try {
+      const url = `https://api.exchange.coinbase.com/products/${productId}/candles?granularity=${granularity}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'sid-algo-terminal/2.2', Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000)
+      });
+      if (!res.ok) return [];
+      const rows = await res.json();
+      if (!Array.isArray(rows)) return [];
+      const canonSym = PRODUCT_TO_CANONICAL[productId] || `${productId.split('-')[0]}USDT`;
+      const stepMs = granularity * 1000;
+      return rows
+        .slice(0, safeLimit)
+        .map(([timeSec, low, high, open, close, volume]) => ({
+          symbol: canonSym,
+          timeframe,
+          feed: this.id,
+          timestamp: Number(timeSec) * 1000,
+          closeTime: Number(timeSec) * 1000 + stepMs,
+          open: Number(open),
+          high: Number(high),
+          low: Number(low),
+          close: Number(close),
+          volume: Number(volume) || 0,
+          state: 'CLOSED'
+        }))
+        .filter(b => Number.isFinite(b.timestamp) && Number.isFinite(b.close) && b.close > 0)
+        .sort((a, b) => a.timestamp - b.timestamp);
+    } catch {
+      return [];
+    }
   }
 
   subscribeSymbols(symbols = []) {
