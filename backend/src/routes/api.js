@@ -51,7 +51,8 @@ import {
   strategyService,
   authService,
   helpService,
-  emaObserver
+  emaObserver,
+  kronosService
 } from '../services/platformContainer.js';
 import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
@@ -2515,6 +2516,30 @@ apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
     res.json({ data: result });
   } catch (err) {
     res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });
+  }
+});
+
+// 10b. Kronos Foundation Model K-Line Forecasting (shiyu-coder/Kronos)
+apiRouter.get('/ai/kronos/status', async (req, res) => {
+  try {
+    const status = await kronosService.getStatus();
+    res.json({ data: status });
+  } catch (err) {
+    res.status(503).json({
+      error: { code: 'KRONOS_STATUS_ERROR', message: err.message }
+    });
+  }
+});
+
+apiRouter.post('/ai/kronos/forecast', requireOperatorAuth, async (req, res) => {
+  try {
+    const forecast = await kronosService.forecast(req.body || {});
+    res.json({ data: forecast });
+  } catch (err) {
+    const status = err.status || (err.code === 'KRONOS_WORKER_OFFLINE' ? 503 : 400);
+    res.status(status).json({
+      error: { code: err.code || 'KRONOS_FORECAST_ERROR', message: err.message }
+    });
   }
 });
 

@@ -126,7 +126,8 @@ export function useMarketStore() {
     smc: true,
     orb: true,
     plan: true,
-    sr: true
+    sr: true,
+    kronos: false
   });
 
   const selectedSymbolRef = useRef(selectedSymbol);

@@ -15,7 +15,7 @@ function loadPersistedDrawings() {
   return {};
 }
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false, kronosForecast = null }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
@@ -81,7 +81,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   const visibleCount = Math.min(totalLen, Math.max(20, viewState.count));
   const maxOffset = Math.max(0, totalLen - visibleCount);
   const safeOffset = Math.min(maxOffset, Math.max(0, viewState.offset));
-  const rightPadSlots = safeOffset === 0 ? 1.8 : 0;
+  const activeKronosBars = useMemo(() => (
+    overlays.kronos &&
+    safeOffset === 0 &&
+    kronosForecast?.symbol === symbol &&
+    kronosForecast?.timeframe === timeframe &&
+    Array.isArray(kronosForecast.forecast)
+      ? kronosForecast.forecast.slice(0, 24)
+      : []
+  ), [overlays.kronos, safeOffset, kronosForecast, symbol, timeframe]);
+  const rightPadSlots = safeOffset === 0 ? 1.8 + activeKronosBars.length : 0;
 
   // 1-second candle bar close countdown when viewing live right edge
   useEffect(() => {
@@ -153,11 +162,19 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       }
     }
 
+    if (activeKronosBars.length > 0) {
+      for (let i = 0; i < activeKronosBars.length; i++) {
+        const kb = activeKronosBars[i];
+        if (Number.isFinite(kb.low) && kb.low < minPrice) minPrice = kb.low;
+        if (Number.isFinite(kb.high) && kb.high > maxPrice) maxPrice = kb.high;
+      }
+    }
+
     const priceRange = maxPrice - minPrice || 1;
     const paddedMin = minPrice - priceRange * 0.08;
     const paddedMax = maxPrice + priceRange * 0.08;
     return { paddedMin, paddedMax, paddedRange: paddedMax - paddedMin, maxVol };
-  }, [visibleCandles, scopedAnalysis, overlays.plan, safeOffset]);
+  }, [visibleCandles, scopedAnalysis, overlays.plan, safeOffset, activeKronosBars]);
 
   // 1. Base Canvas Draw (candles, zones, S/R, indicators) — NEVER runs on mousemove
   useEffect(() => {
@@ -801,6 +818,64 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillText('30', chartWidth + 6, rsiToY(30) + 3);
     }
 
+    // Kronos Foundation Model Forecast Bars Overlay (future projection zone right of live candles)
+    if (activeKronosBars.length > 0) {
+      const dividerX = visibleCandles.length * stepX;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(214, 180, 106, 0.55)';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(dividerX, 0);
+      ctx.lineTo(dividerX, chartHeight);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.strokeStyle = 'rgba(214, 180, 106, 0.9)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      const lastLive = visibleCandles[visibleCandles.length - 1];
+      if (lastLive && Number.isFinite(lastLive.close)) {
+        ctx.moveTo((visibleCandles.length - 1) * stepX + stepX / 2, priceToY(lastLive.close));
+      }
+      activeKronosBars.forEach((kb, idx) => {
+        const x = (visibleCandles.length + idx) * stepX + stepX / 2;
+        const yC = priceToY(kb.close);
+        if (idx === 0 && !lastLive) ctx.moveTo(x, yC);
+        else ctx.lineTo(x, yC);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      activeKronosBars.forEach((kb, idx) => {
+        const x = (visibleCandles.length + idx) * stepX + stepX / 2;
+        const isUp = kb.close >= kb.open;
+        const strokeClr = isUp ? 'rgba(32, 201, 166, 0.85)' : 'rgba(240, 100, 100, 0.85)';
+        const fillClr = isUp ? 'rgba(32, 201, 166, 0.24)' : 'rgba(240, 100, 100, 0.24)';
+
+        ctx.strokeStyle = strokeClr;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x, priceToY(kb.high));
+        ctx.lineTo(x, priceToY(kb.low));
+        ctx.stroke();
+
+        const yO = priceToY(kb.open);
+        const yC = priceToY(kb.close);
+        const top = Math.min(yO, yC);
+        const bodyH = Math.max(2, Math.abs(yC - yO));
+        ctx.fillStyle = fillClr;
+        ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
+        ctx.strokeRect(x - candleWidth / 2, top, candleWidth, bodyH);
+      });
+
+      ctx.fillStyle = '#d6b46a';
+      ctx.font = 'bold 10px JetBrains Mono, monospace';
+      ctx.fillText(`KRONOS (${activeKronosBars.length}B)`, Math.min(chartWidth - 92, dividerX + 6), 14);
+      ctx.restore();
+    }
+
     // Time Axis Labels (width-aware spacing prevents overlapping timestamps on 375px mobile viewports)
     ctx.fillStyle = '#64748b';
     ctx.font = '10px JetBrains Mono, monospace';
@@ -820,7 +895,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       lastDrawnLabelX = clampedX;
       ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset, activeKronosBars]);
 
   // 2. Fast Overlay Crosshair + Countdown Pill Canvas (avoids redrawing heavy base candles every 1s)
   useEffect(() => {

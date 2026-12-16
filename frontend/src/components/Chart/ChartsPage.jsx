@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Chart } from './Chart.jsx';
+import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
@@ -22,6 +23,11 @@ export function ChartsPage({
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [menuAlignLeft, setMenuAlignLeft] = useState(false);
   const menuWrapRef = useRef(null);
+  const { forecast: kronosForecast, loading: kronosLoading, error: kronosError, runForecast: runKronosForecast } = useKronosForecast({
+    symbol: selectedSymbol,
+    timeframe: selectedTimeframe,
+    autoFetchStatus: false
+  });
 
   useEffect(() => {
     if (!toolsExpanded) return undefined;
@@ -93,7 +99,26 @@ export function ChartsPage({
           </div>
         </div>
 
-        <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
+        <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            disabled={kronosLoading}
+            onClick={async () => {
+              if (!overlays.kronos) toggleOverlay?.('kronos');
+              await runKronosForecast({ predLen: 16 });
+            }}
+            className="btn"
+            style={{
+              padding: '4px 10px',
+              fontSize: '11px',
+              borderColor: overlays.kronos ? 'var(--accent-gold)' : undefined,
+              color: overlays.kronos ? 'var(--accent-gold)' : undefined
+            }}
+            title="Run Kronos foundation-model K-line continuation overlay"
+          >
+            {kronosLoading ? 'Kronos Forecasting…' : 'Kronos Forecast'}
+          </button>
+
           <button
             type="button"
             onClick={handleToggleTools}
@@ -112,10 +137,21 @@ export function ChartsPage({
                 { key: 'keltner', label: 'Keltner Channels' },
                 { key: 'rsi', label: 'RSI(14) Sub-Pane' },
                 { key: 'smc', label: 'Market Structure / OB / FVG' },
-                { key: 'plan', label: 'Trade Entry / SL / TP' }
+                { key: 'plan', label: 'Trade Entry / SL / TP' },
+                { key: 'kronos', label: 'Kronos K-Line Forecast' }
               ].map((ov) => (
                 <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                  <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay?.(ov.key)} />
+                  <input
+                    type="checkbox"
+                    checked={Boolean(overlays[ov.key])}
+                    onChange={() => {
+                      const nextOn = !overlays[ov.key];
+                      toggleOverlay?.(ov.key);
+                      if (ov.key === 'kronos' && nextOn && !kronosForecast && !kronosLoading) {
+                        runKronosForecast({ predLen: 16 });
+                      }
+                    }}
+                  />
                   {ov.label}
                 </label>
               ))}
@@ -123,6 +159,18 @@ export function ChartsPage({
           )}
         </div>
       </div>
+
+      {(kronosError || (overlays.kronos && kronosForecast)) && (
+        <div style={{ padding: '6px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          {kronosError ? (
+            <span style={{ color: 'var(--accent-red)' }}>Kronos Forecast: {kronosError}</span>
+          ) : (
+            <span style={{ color: 'var(--text-muted)' }}>
+              <strong style={{ color: 'var(--accent-gold)' }}>{kronosForecast.modelName}</strong> ({kronosForecast.device}) · Horizon: <strong>{kronosForecast.predLen} bars</strong> · End Close: <strong className="mono">{kronosForecast.forecastCloseEnd?.toFixed(2)}</strong> ({kronosForecast.expectedReturnPct >= 0 ? '+' : ''}{kronosForecast.expectedReturnPct}%) · {kronosForecast.latencyMs}ms
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Full-Height Dedicated Chart Area */}
       <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
@@ -138,6 +186,7 @@ export function ChartsPage({
           activePositions={paperPortfolio?.positions || []}
           pendingOrders={paperPortfolio?.pendingOrders || []}
           tradeMarkers={tradeMarkers}
+          kronosForecast={kronosForecast}
           compactToolbar={true}
         />
       </div>

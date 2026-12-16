@@ -10,3 +10,7 @@ database/attachments
 !.env.example
 CODEBASE_FULL.md
 *.log
+services/kronos/.venv
+services/kronos/.hf_cache
+**/__pycache__
+*.pyc

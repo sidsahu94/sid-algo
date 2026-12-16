@@ -23,6 +23,7 @@ import { ExecutionController } from './ExecutionController.js';
 import { VaultService } from './VaultService.js';
 import { AuthService } from './AuthService.js';
 import { HelpService } from './HelpService.js';
+import { KronosService } from './KronosService.js';
 
 let broadcastFn = () => {};
 
@@ -122,4 +123,9 @@ export const emaObserver = new EmaMarketObserverService({
   providerRegistry,
   dataHealthTracker,
   broadcast: (evt) => broadcastFn(evt)
+});
+
+export const kronosService = new KronosService({
+  db,
+  dataHealthTracker
 });

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 
 export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null }) {
   const plan = analysis?.signal?.tradePlan;
@@ -20,6 +21,14 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
   const chatMessages = extMsgs || localMsgs;
   const setChatMessages = setExtMsgs || setLocalMsgs;
   const [inputMessage, setInputMessage] = useState('');
+  const [kronosTf, setKronosTf] = useState('5m');
+  const [kronosHorizon, setKronosHorizon] = useState(16);
+  const [kronosModel, setKronosModel] = useState('kronos-mini');
+  const { status: kronosStatus, forecast: kronosForecast, loading: kronosLoading, error: kronosError, runForecast: runKronosForecast } = useKronosForecast({
+    symbol,
+    timeframe: kronosTf,
+    autoFetchStatus: true
+  });
 
   useEffect(() => {
     setSymbol(selectedSymbol);
@@ -227,6 +236,120 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
             <button type="submit" className="btn btn-primary">Ask</button>
           </form>
         </div>
+      </div>
+
+      {/* Kronos Foundation Model K-Line Forecast Panel */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-gold)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+              Kronos Foundation Model K-Line Forecast ({symbol})
+            </h3>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Autoregressive OHLCV transformer powered by shiyu-coder/Kronos using verified historical bars (analytical research only).
+            </span>
+          </div>
+          <span className={`badge ${kronosStatus?.available ? 'badge-health-high' : 'badge-health-med'}`}>
+            {kronosStatus?.available ? `WORKER ${kronosStatus.state || 'READY'} (${kronosStatus.device || 'cpu'})` : (kronosStatus?.state || 'CHECKING WORKER')}
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <label htmlFor="kronos-model" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Model Variant</label>
+            <select id="kronos-model" value={kronosModel} onChange={(e) => setKronosModel(e.target.value)} style={{ padding: '6px 10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}>
+              <option value="kronos-mini">Kronos-mini (4.1M · Fast CPU)</option>
+              <option value="kronos-small">Kronos-small (24.7M)</option>
+              <option value="kronos-base">Kronos-base (102.3M)</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="kronos-tf" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Timeframe</label>
+            <select id="kronos-tf" value={kronosTf} onChange={(e) => setKronosTf(e.target.value)} style={{ padding: '6px 10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}>
+              {['1m', '5m', '15m', '30m', '1H', '4H', '1D'].map((tf) => (
+                <option key={tf} value={tf}>{tf}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="kronos-horizon" style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Forecast Bars</label>
+            <select id="kronos-horizon" value={kronosHorizon} onChange={(e) => setKronosHorizon(Number(e.target.value))} style={{ padding: '6px 10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '12px' }}>
+              {[8, 12, 16, 24, 36].map((n) => (
+                <option key={n} value={n}>{n} candles</option>
+              ))}
+            </select>
+          </div>
+          <button
+            type="button"
+            disabled={kronosLoading}
+            onClick={() => runKronosForecast({ predLen: kronosHorizon, modelKey: kronosModel })}
+            className="btn btn-primary"
+            style={{ minHeight: '34px' }}
+          >
+            {kronosLoading ? 'Running Kronos Inference…' : 'Generate K-Line Forecast'}
+          </button>
+        </div>
+
+        {kronosError && (
+          <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(240, 100, 100, 0.12)', border: '1px solid rgba(240, 100, 100, 0.4)', fontSize: '12px', color: 'var(--accent-red)' }}>
+            {kronosError}
+          </div>
+        )}
+
+        {!kronosStatus?.available && !kronosError && kronosStatus?.error && (
+          <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', fontSize: '12px', color: 'var(--text-muted)' }}>
+            {kronosStatus.error}
+          </div>
+        )}
+
+        {kronosForecast && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
+              <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Anchor Close ({kronosForecast.inputBars} bars)</div>
+                <div className="mono" style={{ fontSize: '13px', fontWeight: 700 }}>{kronosForecast.anchorClose?.toFixed(specPrec)}</div>
+              </div>
+              <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Projected End Close</div>
+                <div className="mono" style={{ fontSize: '13px', fontWeight: 700, color: kronosForecast.expectedReturnPct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                  {kronosForecast.forecastCloseEnd?.toFixed(specPrec)} ({kronosForecast.expectedReturnPct >= 0 ? '+' : ''}{kronosForecast.expectedReturnPct}%)
+                </div>
+              </div>
+              <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Projected High / Low</div>
+                <div className="mono" style={{ fontSize: '12px', fontWeight: 600 }}>
+                  {kronosForecast.projectedHigh?.toFixed(specPrec)} / {kronosForecast.projectedLow?.toFixed(specPrec)}
+                </div>
+              </div>
+              <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+                <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Engine &amp; Latency</div>
+                <div className="mono" style={{ fontSize: '12px', fontWeight: 600 }}>
+                  {kronosForecast.modelName} · {kronosForecast.latencyMs}ms
+                </div>
+              </div>
+            </div>
+
+            <div style={{ overflowX: 'auto', maxHeight: '190px' }}>
+              <table className="data-table">
+                <thead>
+                  <tr><th>Bar</th><th>Time (UTC)</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr>
+                </thead>
+                <tbody>
+                  {(kronosForecast.forecast || []).slice(0, 12).map((bar, idx) => (
+                    <tr key={bar.timestamp || idx}>
+                      <td className="mono">+{idx + 1}</td>
+                      <td className="mono">{new Date(bar.timestamp).toISOString().slice(11, 16)}</td>
+                      <td className="mono">{bar.open.toFixed(specPrec)}</td>
+                      <td className="mono">{bar.high.toFixed(specPrec)}</td>
+                      <td className="mono">{bar.low.toFixed(specPrec)}</td>
+                      <td className="mono" style={{ color: bar.close >= bar.open ? 'var(--accent-green)' : 'var(--accent-red)' }}>{bar.close.toFixed(specPrec)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -33,6 +33,12 @@ pino.log
 
 # Editor files
 .vscode/*
+
+# Python / Kronos ML sidecar venv & caches
+**/.venv/
+**/__pycache__/
+*.pyc
+services/kronos/.hf_cache/
 !.vscode/extensions.json
 .idea
 *.suo

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
+import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
@@ -133,9 +134,14 @@ export function TradingWorkspace({
   const prec = analysis?.precision || 2;
   const isSimpleLayout = userPrefs?.chartLayout === 'SIMPLE';
   const isBeginner = userPrefs?.experienceLevel === 'BEGINNER';
+  const { forecast: kronosForecast, loading: kronosLoading, runForecast: runKronosForecast } = useKronosForecast({
+    symbol: selectedSymbol,
+    timeframe: selectedTimeframe,
+    autoFetchStatus: false
+  });
 
   const effectiveOverlays = isSimpleLayout
-    ? { ema: true, sr: true, plan: true, bollinger: false, rsi: false, smc: false, orb: false }
+    ? { ema: true, sr: true, plan: true, bollinger: false, rsi: false, smc: false, orb: false, kronos: Boolean(overlays.kronos) }
     : overlays;
 
   const sigStateColor = sig?.state === 'CONFIRMED'
@@ -502,10 +508,21 @@ export function TradingWorkspace({
                     { key: 'rsi', label: 'RSI Pane' },
                     { key: 'smc', label: 'SMC / OrderBlocks' },
                     { key: 'orb', label: 'Opening Range (ORB)' },
-                    { key: 'plan', label: 'Entry / SL / TP Plan' }
+                    { key: 'plan', label: 'Entry / SL / TP Plan' },
+                    { key: 'kronos', label: 'Kronos K-Line Forecast' }
                   ].map((ov) => (
                     <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={Boolean(overlays[ov.key])} onChange={() => toggleOverlay(ov.key)} />
+                      <input
+                        type="checkbox"
+                        checked={Boolean(overlays[ov.key])}
+                        onChange={() => {
+                          const nextOn = !overlays[ov.key];
+                          toggleOverlay(ov.key);
+                          if (ov.key === 'kronos' && nextOn && !kronosForecast && !kronosLoading) {
+                            runKronosForecast({ predLen: 16 });
+                          }
+                        }}
+                      />
                       {ov.label}
                     </label>
                   ))}
@@ -540,6 +557,7 @@ export function TradingWorkspace({
             activePositions={paperPortfolio?.positions || []}
             pendingOrders={paperPortfolio?.pendingOrders || []}
             tradeMarkers={tradeMarkers?.closed || []}
+            kronosForecast={kronosForecast}
           />
         </div>
         {splitChartMode && !isSimpleLayout && (

@@ -29,6 +29,7 @@ import {
   macroService,
   calendarService,
   emaObserver,
+  kronosService,
   setBroadcastHandler
 } from './services/platformContainer.js';
 
@@ -524,6 +525,7 @@ async function handleShutdown(signal = 'SIGTERM') {
   if (bybitStallTimer) clearInterval(bybitStallTimer);
   pipeline.close();
   wsGateway.close();
+  kronosService.stopWorker();
 
   const forceTimer = setTimeout(() => {
     console.warn('[Server] Forced exit after 5s shutdown grace timeout.');

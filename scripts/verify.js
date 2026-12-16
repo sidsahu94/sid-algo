@@ -23,7 +23,7 @@ let failed = false;
 // 1. Banned Wording Lint
 console.log('[1/3] Scanning codebase for banned promotional wording...');
 const extensionsToScan = ['.js', '.jsx', '.html', '.md', '.json'];
-const excludeDirs = ['node_modules', '.git', 'dist', 'coverage', '.agents'];
+const excludeDirs = ['node_modules', '.git', 'dist', 'coverage', '.agents', '.venv', '__pycache__', '.hf_cache'];
 
 function scanDirectory(dir) {
   let violations = [];
