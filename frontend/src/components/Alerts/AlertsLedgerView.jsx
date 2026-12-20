@@ -380,7 +380,7 @@ export function AlertsLedgerView({ onNotice }) {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                 {cat.items.map((it, j) => (
                   <span key={j} style={{ fontSize: '10px', padding: '2px 5px', borderRadius: '3px', background: it.ready ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)', color: it.ready ? '#34d399' : '#fbbf24' }}>
-                    {it.ready ? '✓' : '⏳'} {it.label}
+                    {it.ready ? 'Ready' : 'Pending'}: {it.label}
                   </span>
                 ))}
               </div>

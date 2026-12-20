@@ -9,9 +9,9 @@ import { TIMEFRAME_MS } from '@trading-platform/shared';
 
 const DEFAULT_USER_PREFS = {
   preferredMarket: 'ALL',
-  experienceLevel: 'INTERMEDIATE',
+  experienceLevel: 'BEGINNER',
   tradingStyle: 'INTRADAY',
-  chartLayout: 'ADVANCED',
+  chartLayout: 'SIMPLE',
   executionPreference: 'MANUAL_ONLY',
   riskProfile: 'MODERATE',
   signalPreference: 'BOTH',
@@ -127,7 +127,8 @@ export function useMarketStore() {
     orb: true,
     plan: true,
     sr: true,
-    kronos: false
+    kronos: false,
+    footprint: false
   });
 
   const selectedSymbolRef = useRef(selectedSymbol);

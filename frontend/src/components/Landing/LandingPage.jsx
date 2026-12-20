@@ -1,5 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Icon } from '../Shell/Icons.jsx';
+
+const PREVIEW_SYMBOLS = ['BTCUSDT', 'XAUUSD', 'ETHUSDT', 'EURUSD'];
+
+const MARKET_ROWS = [
+  { group: 'Crypto Spot & Perp', symbols: 'BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT', math: '1.0x multiplier, L2 depth, live exchange Bid x Ask footprint' },
+  { group: 'Forex Majors', symbols: 'EURUSD, GBPUSD, USDJPY, AUDUSD', math: 'Quote-to-USD FX conversion with pip and spread sizing' },
+  { group: 'Commodities', symbols: 'XAUUSD, XAGUSD, WTI, BRENT', math: 'Contract multipliers (100 oz/lot) with session status tagging' },
+  { group: 'Indices & Equities', symbols: 'SPX500, NAS100, SPY, QQQ, NVDA, TSLA, AAPL', math: 'NYSE session gating, early close detection, SEC filings lookup' }
+];
 
 const FAQS = [
   {
@@ -12,11 +21,11 @@ const FAQS = [
   },
   {
     q: 'How does the Risk Firewall protect against oversized or stale orders?',
-    a: 'Every manual or automated ticket passes 13 server-side gates—including worst-case fresh-quote sizing, stop-loss geometry, daily loss lockouts, NYSE holiday/early-close windows, and SHA-256 order fingerprinting.'
+    a: 'Every manual or automated ticket passes 13 server-side gates including worst-case fresh-quote sizing, stop-loss geometry, daily loss lockouts, NYSE holiday windows, and SHA-256 order fingerprinting.'
   },
   {
     q: 'Can I install SID ALGO as a standalone app?',
-    a: 'Yes. SID ALGO ships as an installable Progressive Web App with adaptive layouts for 1440px desktop workstations and 375px mobile monitoring.'
+    a: 'Yes. SID ALGO ships as an installable Progressive Web App with adaptive layouts for 1440px desktop workstations and 375px mobile screens.'
   }
 ];
 
@@ -31,6 +40,43 @@ export function LandingPage({
   canInstallPwa
 }) {
   const [openFaq, setOpenFaq] = useState(0);
+  const [previewSymbol, setPreviewSymbol] = useState('BTCUSDT');
+  const [watchlistRows, setWatchlistRows] = useState([]);
+  const [liveAnalysis, setLiveAnalysis] = useState(null);
+  const [previewLoading, setPreviewLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    const loadPreview = async () => {
+      try {
+        const [wlRes, anRes] = await Promise.all([
+          fetch('/api/watchlist').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+          fetch(`/api/analysis/${encodeURIComponent(previewSymbol)}?timeframe=5m`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+        ]);
+        if (!active) return;
+        if (Array.isArray(wlRes?.data)) setWatchlistRows(wlRes.data);
+        if (anRes?.data) setLiveAnalysis(anRes.data);
+      } finally {
+        if (active) setPreviewLoading(false);
+      }
+    };
+    loadPreview();
+    const timer = setInterval(loadPreview, 8000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [previewSymbol]);
+
+  const activeRow = watchlistRows.find((w) => w.symbol === previewSymbol) || null;
+  const prec = activeRow?.pricePrecision ?? (previewSymbol === 'EURUSD' ? 5 : 2);
+  const livePrice = activeRow?.price ?? liveAnalysis?.currentPrice ?? null;
+  const spreadAbs = activeRow?.ask != null && activeRow?.bid != null ? Math.abs(activeRow.ask - activeRow.bid) : null;
+  const regimeLabel = liveAnalysis?.regime?.state || liveAnalysis?.emaObserver?.regime || null;
+  const setupStatus = liveAnalysis?.decisionSummary?.tradeDecision?.status || liveAnalysis?.signal?.state || null;
+  const ema10Val = liveAnalysis?.indicators?.ema10 ?? null;
+  const ema200Val = liveAnalysis?.indicators?.ema200 ?? null;
+  const updatedStr = activeRow?.timestamp ? new Date(activeRow.timestamp).toLocaleTimeString() : null;
 
   return (
     <div className="landing-shell">
@@ -38,7 +84,7 @@ export function LandingPage({
       <header style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: 40 }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '60px', paddingTop: '8px', paddingBottom: '8px', gap: '12px', flexWrap: 'wrap' }}>
           <a href="#top" style={{ display: 'flex', alignItems: 'center', gap: '8px', textDecoration: 'none', color: 'var(--text-main)' }}>
-            <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', objectFit: 'contain', borderRadius: '6px' }} />
+            <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', objectFit: 'contain', borderRadius: '3px' }} />
             <span style={{ fontSize: '14px', fontWeight: 600, letterSpacing: '-0.01em' }}>SID ALGO</span>
           </a>
 
@@ -66,7 +112,7 @@ export function LandingPage({
             )}
             {authenticated && user ? (
               <button type="button" onClick={() => onNavigate('/dashboard')} className="btn btn-primary" style={{ fontSize: '12px' }}>
-                Open Terminal
+                Open Workstation
               </button>
             ) : (
               <>
@@ -90,14 +136,14 @@ export function LandingPage({
       <section id="top" className="landing-container" style={{ paddingTop: '48px', paddingBottom: '48px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '32px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <h1 style={{ fontSize: 'clamp(30px, 4vw, 44px)', lineHeight: 1.12, fontWeight: 600, letterSpacing: '-0.025em' }}>
-            Point-in-time market structure and a 13-gate execution firewall
+            Disciplined market analysis, clear setups, and enforced risk limits
           </h1>
           <p style={{ fontSize: '15px', lineHeight: 1.6, color: 'var(--accent-silver)', maxWidth: '540px' }}>
-            Analyze Crypto, Forex, Metals, and Equities with unified SMC/ORB confluence, zero-lookahead replay, and deterministic pre-trade risk enforcement in a paper-isolated workstation.
+            Start with simple price cards, clean charts, and automated 10 EMA + 200 EMA Magnetic Line observation alerts. Unlock orderflow footprint, Kronos K-line forecasting, backtesting, and risk controls whenever you need them.
           </p>
           <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', paddingTop: '4px' }}>
             <button type="button" onClick={onExplorePlatform} className="btn btn-primary" style={{ minHeight: '40px', padding: '8px 20px', fontSize: '13px' }}>
-              {authenticated && user ? 'Enter Workstation' : 'Explore Live Terminal'}
+              {authenticated && user ? 'Open Workstation' : 'Explore Live Workspace'}
             </button>
             <button type="button" onClick={() => onNavigate(authenticated && user ? '/dashboard' : '/register')} className="btn" style={{ minHeight: '40px', padding: '8px 16px', fontSize: '13px' }}>
               {authenticated && user ? 'Control Centre' : 'Create Account'}
@@ -105,53 +151,76 @@ export function LandingPage({
           </div>
           <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', paddingTop: '12px', borderTop: '1px solid var(--border-color)', fontSize: '12px', color: 'var(--text-muted)' }}>
             <span>Paper sandbox default</span>
-            <span>Explicit NO_TRADE restraint</span>
+            <span>Real-time provider feeds</span>
             <span>SHA-256 signal ledger</span>
           </div>
         </div>
 
-        {/* Product Preview Moment: Live Desk Ticket & Risk Firewall */}
+        {/* Live Product Preview Powered by Real Server Telemetry */}
         <div className="card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-secondary)', borderColor: 'var(--border-strong)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className="mono" style={{ fontSize: '14px', fontWeight: 600 }}>BTCUSDT</span>
-              <span className="mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>5m · PIT Closed</span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+            <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+              {PREVIEW_SYMBOLS.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => setPreviewSymbol(sym)}
+                  className={previewSymbol === sym ? 'btn btn-primary' : 'btn'}
+                  style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}
+                >
+                  {sym}
+                </button>
+              ))}
             </div>
-            <span className="badge badge-live">
-              <span className="pulse-dot" />
-              Firewall Pass
+            <span className={`badge ${activeRow?.dataMode === 'LIVE' ? 'badge-live' : 'badge-synthetic'}`}>
+              {activeRow?.dataMode || (previewLoading ? 'LOADING' : 'SYNCING')}
             </span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
-            <div style={{ padding: '8px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Entry</div>
-              <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 600, marginTop: '2px' }}>47,873.70</div>
+          {previewLoading && livePrice === null ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="skeleton" style={{ height: '42px', width: '100%' }} />
+              <div className="skeleton" style={{ height: '72px', width: '100%' }} />
             </div>
-            <div style={{ padding: '8px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', color: 'var(--accent-red)' }}>Stop loss</div>
-              <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 600, marginTop: '2px' }}>47,703.07</div>
-            </div>
-            <div style={{ padding: '8px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '6px' }}>
-              <div style={{ fontSize: '11px', color: 'var(--accent-green)' }}>Target (2R)</div>
-              <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '14px', fontWeight: 600, marginTop: '2px' }}>48,214.96</div>
-            </div>
-          </div>
+          ) : (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div style={{ padding: '10px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Live feed price ({previewSymbol})</div>
+                  <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '18px', fontWeight: 600, marginTop: '2px' }}>
+                    {livePrice !== null ? Number(livePrice).toFixed(prec) : 'Awaiting tick'}
+                  </div>
+                </div>
+                <div style={{ padding: '10px 12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
+                  <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Bid / Ask spread &amp; time</div>
+                  <div className="mono" style={{ fontFamily: 'var(--font-mono)', fontSize: '13px', fontWeight: 600, marginTop: '4px' }}>
+                    {spreadAbs !== null ? spreadAbs.toFixed(prec) : '--'} · {updatedStr || '--'}
+                  </div>
+                </div>
+              </div>
 
-          <div style={{ padding: '12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '6px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Confluence state</span>
-              <span className="mono" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)', fontWeight: 600 }}>CONFIRMED · 74/100</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Max loss at stop</span>
-              <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>$248.40 / $250.00</span>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ color: 'var(--text-muted)' }}>Quote &amp; window</span>
-              <span className="mono" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-green)' }}>Verified · In session</span>
-            </div>
-          </div>
+              <div style={{ padding: '12px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Setup / observation status</span>
+                  <span className="mono" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-cyan)', fontWeight: 600 }}>
+                    {setupStatus || 'ANALYZING'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>10 EMA / 200 EMA (5m)</span>
+                  <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>
+                    {ema10Val !== null ? Number(ema10Val).toFixed(prec) : '--'} / {ema200Val !== null ? Number(ema200Val).toFixed(prec) : 'Warming'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Market regime &amp; provider</span>
+                  <span className="mono" style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-gold)' }}>
+                    {regimeLabel || 'Evaluating'} · {activeRow?.source || 'Verified Feed'}
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
         </div>
       </section>
 
@@ -159,11 +228,11 @@ export function LandingPage({
       <section id="capabilities" className="landing-container" style={{ paddingTop: '24px', paddingBottom: '40px' }}>
         <div style={{ marginBottom: '20px' }}>
           <div style={{ fontSize: '12px', color: 'var(--accent-gold)', fontWeight: 500 }}>Platform capabilities</div>
-          <h2 style={{ fontSize: '24px', fontWeight: 600, letterSpacing: '-0.015em', marginTop: '4px' }}>Research, risk sizing, and execution in one surface</h2>
+          <h2 style={{ fontSize: '24px', fontWeight: 600, letterSpacing: '-0.015em', marginTop: '4px' }}>Simple on the surface, institutional underneath</h2>
         </div>
         <div className="responsive-2col">
           {[
-            { title: 'Trading Workstation & Chart Canvas', desc: 'Resizable 3-pane layout with multi-timeframe overlays (EMA, VWAP, BOS/CHoCH, OB/FVG, ORB), drawing tools, and live L2 depth.' },
+            { title: 'Interactive Chart & Orderflow Footprint', desc: 'Clean candlestick workspace by default with optional overlays: Live Bid x Ask Footprint clusters, Kronos K-line continuation forecast, SMC/ORB levels, and drawing tools.' },
             { title: '13-Gate Pre-Trade Risk Firewall', desc: 'Server-side USD position sizing, conservative fresh-quote risk checks, daily drawdown lockouts, economic blackout vetoes, and a global kill switch.' },
             { title: 'Point-in-Time Backtesting & Time Machine', desc: 'Strict bar-by-bar replay with next-bar-open fills, spread/slippage modeling, 70/30 walk-forward validation, and CUSUM alpha drift monitoring.' },
             { title: 'Macro, Filings & 10/200 EMA Observer', desc: 'Live FRED real yields, DXY, CFTC positioning, SEC filings, and automated 10 EMA rejection / 200 EMA magnetic line alerts.' }
@@ -180,25 +249,23 @@ export function LandingPage({
       <section id="architecture" className="landing-container" style={{ paddingTop: '16px', paddingBottom: '40px' }}>
         <div className="responsive-2col">
           <div className="card" style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
-            <div style={{ fontSize: '12px', color: 'var(--accent-gold)', fontWeight: 500 }}>Multi-asset math</div>
-            <h3 style={{ fontSize: '18px', fontWeight: 600 }}>Instrument-accurate contract sizing</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '12px' }}>
-              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-                <strong style={{ fontWeight: 600 }}>Crypto</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT + L2 depth</div>
-              </div>
-              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-                <strong style={{ fontWeight: 600 }}>Forex</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>EURUSD, GBPUSD, USDJPY, AUDUSD + quote-to-USD conversion</div>
-              </div>
-              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-                <strong style={{ fontWeight: 600 }}>Commodities</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>XAUUSD, XAGUSD with 100 oz/lot math and proxy labels</div>
-              </div>
-              <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-                <strong style={{ fontWeight: 600 }}>Equities &amp; ETFs</strong>
-                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>SPY, QQQ, NVDA, TSLA, AAPL, MSFT, AMD + SEC filings</div>
-              </div>
+            <div style={{ fontSize: '12px', color: 'var(--accent-gold)', fontWeight: 500 }}>Multi-asset coverage</div>
+            <h3 style={{ fontSize: '18px', fontWeight: 600 }}>Instrument-accurate contract specifications</h3>
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table" style={{ fontSize: '12px' }}>
+                <thead>
+                  <tr><th>Asset Class</th><th>Instruments</th><th>Handling</th></tr>
+                </thead>
+                <tbody>
+                  {MARKET_ROWS.map((row) => (
+                    <tr key={row.group}>
+                      <td><strong style={{ fontWeight: 600 }}>{row.group}</strong></td>
+                      <td className="mono">{row.symbols}</td>
+                      <td style={{ color: 'var(--text-muted)' }}>{row.math}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -207,7 +274,7 @@ export function LandingPage({
             <h3 style={{ fontSize: '18px', fontWeight: 600 }}>Server isolation &amp; tamper-evident ledger</h3>
             <ul style={{ fontSize: '13px', lineHeight: 1.7, color: 'var(--accent-silver)', paddingLeft: '18px' }}>
               <li>Salted <code>scrypt</code> password hashes with constant-time verification and <code>HttpOnly</code> session cookies.</li>
-              <li>Broker API secrets encrypted at rest with AES-256-GCM—never stored in browser storage.</li>
+              <li>Broker API secrets encrypted at rest with AES-256-GCM, never stored in browser storage.</li>
               <li>Server-authoritative bid/ask execution fills reject client-supplied fill prices.</li>
               <li>Cryptographic SHA-256 signal transition ledger and audit logs for full incident replay.</li>
             </ul>
@@ -228,7 +295,7 @@ export function LandingPage({
                 style={{ width: '100%', textAlign: 'left', background: 'none', border: 'none', color: 'var(--text-main)', fontSize: '14px', fontWeight: 600, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center', touchAction: 'manipulation' }}
               >
                 <span>{item.q}</span>
-                <span className="mono" style={{ color: 'var(--accent-cyan)', marginLeft: '12px' }}>{openFaq === idx ? '−' : '+'}</span>
+                <span className="mono" style={{ color: 'var(--accent-cyan)', marginLeft: '12px' }}>{openFaq === idx ? '-' : '+'}</span>
               </button>
               {openFaq === idx && (
                 <p style={{ marginTop: '8px', fontSize: '13px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>{item.a}</p>
@@ -241,10 +308,18 @@ export function LandingPage({
       <footer style={{ borderTop: '1px solid var(--border-color)', padding: '20px 24px', background: 'var(--bg-secondary)' }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <img src="/icon-192.png" width="24" height="24" alt="SID ALGO" style={{ height: '24px', width: '24px', borderRadius: '4px' }} />
-            <span>SID ALGO · Quantitative Research &amp; Risk Workstation</span>
+            <img src="/icon-192.png" width="24" height="24" alt="SID ALGO" style={{ height: '24px', width: '24px', borderRadius: '3px' }} />
+            <span>SID ALGO: Quantitative Research &amp; Risk Workstation</span>
           </div>
-          <span>Paper sandbox by default · Verify live market feeds before trading</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+            <button type="button" onClick={() => onNavigate('/terms')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>
+              Terms of Service
+            </button>
+            <button type="button" onClick={() => onNavigate('/privacy')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>
+              Privacy Policy
+            </button>
+            <span>Paper sandbox by default</span>
+          </div>
         </div>
       </footer>
     </div>

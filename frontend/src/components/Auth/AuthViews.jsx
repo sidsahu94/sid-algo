@@ -92,9 +92,13 @@ export function LoginView({ onLoginUser, onLoginOperator, onNavigate, intendedPa
 
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
           <button type="button" onClick={() => onNavigate('/forgot-password')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>Forgot password?</button>
-          <button type="button" onClick={() => onNavigate('/register')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>Create account →</button>
+          <button type="button" onClick={() => onNavigate('/register')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>Create account</button>
         </div>
-        <button type="button" onClick={() => onNavigate('/')} className="btn" style={{ width: '100%', fontSize: '12px' }}>← Back to Home</button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '11px', color: 'var(--text-muted)' }}>
+          <button type="button" onClick={() => onNavigate('/terms')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Terms of Service</button>
+          <button type="button" onClick={() => onNavigate('/privacy')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Privacy Policy</button>
+        </div>
+        <button type="button" onClick={() => onNavigate('/')} className="btn" style={{ width: '100%', fontSize: '12px' }}>Back to Home</button>
       </div>
     </div>
   );
@@ -171,8 +175,12 @@ export function RegisterView({ onRegisterUser, onNavigate }) {
         </form>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '12px' }}>
-          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>← Back</button>
+          <button type="button" onClick={() => onNavigate('/')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>Back</button>
           <button type="button" onClick={() => onNavigate('/login')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>Already have an account? Login</button>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: '16px', fontSize: '11px', color: 'var(--text-muted)' }}>
+          <button type="button" onClick={() => onNavigate('/terms')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Terms of Service</button>
+          <button type="button" onClick={() => onNavigate('/privacy')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Privacy Policy</button>
         </div>
       </div>
     </div>

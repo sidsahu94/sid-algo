@@ -3,6 +3,7 @@ import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
+import { useFootprint } from '../../hooks/useFootprint.js';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
@@ -139,9 +140,14 @@ export function TradingWorkspace({
     timeframe: selectedTimeframe,
     autoFetchStatus: false
   });
+  const { footprint } = useFootprint({
+    symbol: selectedSymbol,
+    timeframe: selectedTimeframe,
+    enabled: Boolean(overlays.footprint)
+  });
 
   const effectiveOverlays = isSimpleLayout
-    ? { ema: true, sr: true, plan: true, bollinger: false, rsi: false, smc: false, orb: false, kronos: Boolean(overlays.kronos) }
+    ? { ema: true, sr: true, plan: true, bollinger: false, rsi: false, smc: false, orb: false, kronos: Boolean(overlays.kronos), footprint: Boolean(overlays.footprint) }
     : overlays;
 
   const sigStateColor = sig?.state === 'CONFIRMED'
@@ -217,23 +223,23 @@ export function TradingWorkspace({
             AI Intelligence ({selectedSymbol} · {selectedTimeframe})
           </span>
           <div style={{ display: 'flex', gap: '4px' }}>
-            <button type="button" aria-label={userPrefs.favoriteSymbols?.includes(selectedSymbol) ? `Remove ${selectedSymbol} from favorites` : `Add ${selectedSymbol} to favorites`} onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }} title="Toggle favorite">
-              {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? '★' : '☆'}
+            <button type="button" aria-label={userPrefs.favoriteSymbols?.includes(selectedSymbol) ? `Remove ${selectedSymbol} from favorites` : `Add ${selectedSymbol} to favorites`} onClick={() => toggleFavoriteSymbol(selectedSymbol)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px', color: userPrefs.favoriteSymbols?.includes(selectedSymbol) ? 'var(--accent-gold)' : undefined }} title="Toggle favorite">
+              {userPrefs.favoriteSymbols?.includes(selectedSymbol) ? 'Saved' : 'Save'}
             </button>
             <button type="button" aria-label="Copy AI Brief" onClick={onCopyAiBrief} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
-              {copiedBrief ? '✓' : 'Brief'}
+              {copiedBrief ? 'Copied' : 'Brief'}
             </button>
             <button type="button" aria-label="Recalculate analysis" onClick={() => loadAnalysis(selectedSymbol, selectedTimeframe, true)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
-              ↻
+              Refresh
             </button>
             <button type="button" aria-label="Collapse AI Panel" onClick={() => setRightCollapsed(true)} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }} title="Collapse AI Panel">
-              ×
+              Hide
             </button>
           </div>
         </div>
 
         {/* Headline Decision Card + Timestamp/Source */}
-        <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', borderLeft: `4px solid ${sigStateColor}`, marginBottom: '10px' }}>
+        <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '4px', border: `1px solid ${sigStateColor}`, marginBottom: '10px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
             <div style={{ fontSize: '17px', fontWeight: 600, color: sigStateColor }}>
               {sig ? `${sig.state}${sig.direction !== 'neutral' ? ` · ${sig.direction.toUpperCase()}` : ''}` : 'Analyzing…'}
@@ -280,14 +286,14 @@ export function TradingWorkspace({
               <strong>Setup Reasoning ({plan.side})</strong>
               <span style={{ color: 'var(--accent-cyan)' }}>RRR {plan.targetR}R ({userPrefs.riskProfile})</span>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)', marginBottom: '8px' }}>
               <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>ENTRY</span>{plan.entry}</div>
               <div><span style={{ fontSize: '9px', color: 'var(--accent-red)', display: 'block' }}>STOP LOSS</span>{plan.stopLoss}</div>
               <div><span style={{ fontSize: '9px', color: 'var(--accent-green)', display: 'block' }}>TARGET</span>{plan.takeProfit}</div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
               <button onClick={() => onOpenTimeMachineWithPlan(selectedSymbol, plan)} className="btn" style={{ fontSize: '11px', padding: '5px' }}>Backtest / Replay</button>
-              <button onClick={() => onNavigate('/paper')} className="btn btn-primary" style={{ fontSize: '11px', padding: '5px' }}>Size &amp; Review →</button>
+              <button onClick={() => onNavigate('/paper')} className="btn btn-primary" style={{ fontSize: '11px', padding: '5px' }}>Size &amp; Review</button>
             </div>
           </div>
         )}
@@ -367,7 +373,7 @@ export function TradingWorkspace({
               Imbal: {microstructure.imbalancePct}%
             </span>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px', fontFamily: 'var(--font-mono)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap', fontFamily: 'var(--font-mono)' }}>
             <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>BID/ASK</span>{microstructure.bestBid} / {microstructure.bestAsk}</div>
             <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SPREAD</span>{microstructure.spread}</div>
             <div><span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>OI / VOL</span>{microstructure.openInterest != null ? Math.round(microstructure.openInterest).toLocaleString() : (microstructure.spotVolume24h != null ? Math.round(microstructure.spotVolume24h).toLocaleString() : '--')}</div>
@@ -499,7 +505,7 @@ export function TradingWorkspace({
                 {splitChartMode ? '1x1' : '1x2 Split'}
               </button>
               {indicatorMenuOpen && (
-                <div style={{ position: 'absolute', left: typeof window !== 'undefined' && window.innerWidth <= 768 ? 0 : 'auto', right: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'auto' : 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '10px', zIndex: 2000, width: '205px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 8px 20px rgba(0,0,0,0.5)' }}>
+                <div style={{ position: 'absolute', left: typeof window !== 'undefined' && window.innerWidth <= 768 ? 0 : 'auto', right: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'auto' : 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '10px', zIndex: 2000, width: '205px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   {[
                     { key: 'ema', label: 'EMA (20/50)' },
                     { key: 'sr', label: 'Support / Resistance' },
@@ -509,6 +515,7 @@ export function TradingWorkspace({
                     { key: 'smc', label: 'SMC / OrderBlocks' },
                     { key: 'orb', label: 'Opening Range (ORB)' },
                     { key: 'plan', label: 'Entry / SL / TP Plan' },
+                    { key: 'footprint', label: 'Footprint (Bid x Ask)' },
                     { key: 'kronos', label: 'Kronos K-Line Forecast' }
                   ].map((ov) => (
                     <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11px', cursor: 'pointer' }}>
@@ -558,6 +565,7 @@ export function TradingWorkspace({
             pendingOrders={paperPortfolio?.pendingOrders || []}
             tradeMarkers={tradeMarkers?.closed || []}
             kronosForecast={kronosForecast}
+            footprintData={footprint}
           />
         </div>
         {splitChartMode && !isSimpleLayout && (

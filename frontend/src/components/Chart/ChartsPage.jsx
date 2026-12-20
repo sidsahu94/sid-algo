@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Chart } from './Chart.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
+import { useFootprint } from '../../hooks/useFootprint.js';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
 
@@ -27,6 +28,11 @@ export function ChartsPage({
     symbol: selectedSymbol,
     timeframe: selectedTimeframe,
     autoFetchStatus: false
+  });
+  const { footprint, loading: footprintLoading } = useFootprint({
+    symbol: selectedSymbol,
+    timeframe: selectedTimeframe,
+    enabled: Boolean(overlays.footprint)
   });
 
   useEffect(() => {
@@ -129,7 +135,7 @@ export function ChartsPage({
           </button>
 
           {toolsExpanded && (
-            <div style={{ position: 'absolute', ...(menuAlignLeft ? { left: 0, right: 'auto' } : { right: 0, left: 'auto' }), top: '34px', width: '220px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px', boxShadow: '0 10px 26px rgba(0,0,0,0.55)' }}>
+            <div style={{ position: 'absolute', ...(menuAlignLeft ? { left: 0, right: 'auto' } : { right: 0, left: 'auto' }), top: '34px', width: '220px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px' }}>
               {[
                 { key: 'ema', label: 'EMA (20 / 50)' },
                 { key: 'sr', label: 'Support & Resistance' },
@@ -138,6 +144,7 @@ export function ChartsPage({
                 { key: 'rsi', label: 'RSI(14) Sub-Pane' },
                 { key: 'smc', label: 'Market Structure / OB / FVG' },
                 { key: 'plan', label: 'Trade Entry / SL / TP' },
+                { key: 'footprint', label: 'Footprint (Bid x Ask)' },
                 { key: 'kronos', label: 'Kronos K-Line Forecast' }
               ].map((ov) => (
                 <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
@@ -160,13 +167,23 @@ export function ChartsPage({
         </div>
       </div>
 
-      {(kronosError || (overlays.kronos && kronosForecast)) && (
+      {(kronosError || (overlays.kronos && kronosForecast) || overlays.footprint) && (
         <div style={{ padding: '6px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', fontSize: '11px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-          {kronosError ? (
+          {kronosError && (
             <span style={{ color: 'var(--accent-red)' }}>Kronos Forecast: {kronosError}</span>
-          ) : (
+          )}
+          {!kronosError && overlays.kronos && kronosForecast && (
             <span style={{ color: 'var(--text-muted)' }}>
               <strong style={{ color: 'var(--accent-gold)' }}>{kronosForecast.modelName}</strong> ({kronosForecast.device}) · Horizon: <strong>{kronosForecast.predLen} bars</strong> · End Close: <strong className="mono">{kronosForecast.forecastCloseEnd?.toFixed(2)}</strong> ({kronosForecast.expectedReturnPct >= 0 ? '+' : ''}{kronosForecast.expectedReturnPct}%) · {kronosForecast.latencyMs}ms
+            </span>
+          )}
+          {overlays.footprint && (
+            <span style={{ color: 'var(--text-muted)' }}>
+              {footprintLoading && !footprint
+                ? 'Loading live Bid x Ask footprint...'
+                : footprint?.available
+                ? <>Footprint (<strong style={{ color: 'var(--accent-cyan)' }}>{footprint.mode}</strong>) · {footprint.barsCount} bars · CVD: <strong className="mono" style={{ color: footprint.cvd >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>{footprint.cvd >= 0 ? `+${footprint.cvd}` : footprint.cvd}</strong></>
+                : (footprint?.reason || 'Awaiting live execution trades for footprint clusters')}
             </span>
           )}
         </div>
@@ -187,6 +204,7 @@ export function ChartsPage({
           pendingOrders={paperPortfolio?.pendingOrders || []}
           tradeMarkers={tradeMarkers}
           kronosForecast={kronosForecast}
+          footprintData={footprint}
           compactToolbar={true}
         />
       </div>

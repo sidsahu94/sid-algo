@@ -2,11 +2,11 @@ import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI, calculateKeltnerChannels } from '@trading-platform/engine';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
 
-const DRAWINGS_STORAGE_KEY = 'sid_algo_drawings_v1';
+const CHART_LINES_STORE = 'sid_algo_drawings_v1';
 
 function loadPersistedDrawings() {
   try {
-    const raw = localStorage.getItem(DRAWINGS_STORAGE_KEY);
+    const raw = localStorage.getItem(CHART_LINES_STORE);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') return parsed;
@@ -15,7 +15,7 @@ function loadPersistedDrawings() {
   return {};
 }
 
-export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false, kronosForecast = null }) {
+export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false, kronosForecast = null, footprintData = null }) {
   const bullColor = chartPrefs.bullColor || '#10b981';
   const bearColor = chartPrefs.bearColor || '#ef4444';
   const showVolume = chartPrefs.showVolume !== false;
@@ -41,7 +41,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
   useEffect(() => {
     try {
-      localStorage.setItem(DRAWINGS_STORAGE_KEY, JSON.stringify(drawnLines));
+      localStorage.setItem(CHART_LINES_STORE, JSON.stringify(drawnLines));
     } catch {}
   }, [drawnLines]);
 
@@ -176,7 +176,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     return { paddedMin, paddedMax, paddedRange: paddedMax - paddedMin, maxVol };
   }, [visibleCandles, scopedAnalysis, overlays.plan, safeOffset, activeKronosBars]);
 
-  // 1. Base Canvas Draw (candles, zones, S/R, indicators) — NEVER runs on mousemove
+  // 1. Base Canvas Draw (candles, zones, S/R, indicators): never runs on mousemove
   useEffect(() => {
     const canvas = baseCanvasRef.current;
     if (!canvas) return;
@@ -192,7 +192,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#070a10';
+    ctx.fillStyle = '#101316';
     ctx.fillRect(0, 0, width, height);
 
     if (!geometry || visibleCandles.length === 0) return;
@@ -287,7 +287,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       } else if (obj.type === 'TEXT' && Number.isFinite(obj.p1) && obj.label) {
         const xt = Math.max(8, Math.min(chartWidth - 80, timeToX(obj.t1)));
         const yt = Math.max(14, Math.min(chartHeight - 8, priceToY(obj.p1)));
-        ctx.font = 'bold 10px Inter, sans-serif';
+        ctx.font = 'bold 10px IBM Plex Sans, sans-serif';
         const tw = Math.min(180, ctx.measureText(obj.label).width + 10);
         ctx.fillStyle = 'rgba(29, 35, 42, 0.9)';
         ctx.fillRect(xt - 4, yt - 12, tw, 16);
@@ -403,7 +403,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.strokeStyle = isBull ? 'rgba(16, 185, 129, 0.45)' : 'rgba(239, 68, 68, 0.45)';
         ctx.strokeRect(0, yTop, chartWidth, Math.max(3, yBot - yTop));
         ctx.fillStyle = isBull ? '#34d399' : '#f87171';
-        ctx.font = '9px Inter, sans-serif';
+        ctx.font = '9px IBM Plex Sans, sans-serif';
         const ly = reserveLeftY(yTop + 11);
         ctx.fillText(`${isBull ? 'Bull OB' : 'Bear OB'} [${ob.state}]`, 8, ly);
       }
@@ -415,7 +415,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         const yTop = Math.max(0, Math.min(chartHeight, priceToY(fTop)));
         const yBot = Math.max(0, Math.min(chartHeight, priceToY(fBot)));
         const isBull = fvg.direction === 'bull';
-        ctx.fillStyle = isBull ? 'rgba(6, 182, 212, 0.10)' : 'rgba(139, 92, 246, 0.10)';
+        ctx.fillStyle = isBull ? 'rgba(32, 201, 166, 0.10)' : 'rgba(90, 130, 158, 0.12)';
         ctx.fillRect(chartWidth * 0.35, yTop, chartWidth * 0.65, Math.max(2, yBot - yTop));
       }
 
@@ -684,7 +684,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     }
 
     if (overlays.bollinger) {
-      ctx.strokeStyle = 'rgba(139, 92, 246, 0.65)';
+      ctx.strokeStyle = 'rgba(90, 130, 158, 0.72)';
       ctx.lineWidth = 1.2;
       ctx.setLineDash([4, 4]);
       ['upper', 'lower'].forEach((bandKey) => {
@@ -778,23 +778,69 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       }
     }
 
+    // Live Footprint Orderflow Clusters (Bid x Ask per price level, POC & bar delta)
+    if (overlays.footprint && footprintData?.available && footprintData?.symbol === symbol && footprintData?.timeframe === timeframe && Array.isArray(footprintData.bars)) {
+      const fpByTs = new Map(footprintData.bars.map((b) => [b.timestamp, b]));
+      visibleCandles.forEach((c, i) => {
+        const fb = fpByTs.get(c.timestamp);
+        if (!fb || !Array.isArray(fb.levels) || fb.levels.length === 0) return;
+        const barCenterX = i * stepX + stepX / 2;
+        const barW = Math.max(4, stepX - 2);
+        const leftX = barCenterX - barW / 2;
+        const nextRowPx = fb.bucketStep > 0 ? Math.max(4, Math.abs(priceToY(c.high) - priceToY(c.high - fb.bucketStep))) : 8;
+        const rowH = Math.min(14, Math.max(3, nextRowPx - 1));
+
+        for (const lvl of fb.levels) {
+          const y = priceToY(lvl.price);
+          if (y < 2 || y > chartHeight - 2) continue;
+          const intensity = fb.maxLevelVol > 0 ? Math.min(0.65, 0.15 + (lvl.totalVol / fb.maxLevelVol) * 0.5) : 0.2;
+          const isDomAsk = lvl.askVol >= lvl.bidVol;
+          ctx.fillStyle = isDomAsk
+            ? `rgba(34, 168, 126, ${intensity.toFixed(2)})`
+            : `rgba(217, 91, 91, ${intensity.toFixed(2)})`;
+          ctx.fillRect(leftX, y - rowH / 2, barW, rowH);
+
+          if (Math.abs(lvl.price - fb.pocPrice) < (fb.bucketStep * 0.45)) {
+            ctx.strokeStyle = '#D6B46A';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(leftX, y - rowH / 2, barW, rowH);
+          }
+
+          if (stepX >= 42 && rowH >= 8) {
+            ctx.font = '600 8px IBM Plex Mono, monospace';
+            const fmtV = (v) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : (v >= 10 ? Math.round(v) : v.toFixed(1)));
+            const txt = `${fmtV(lvl.bidVol)}x${fmtV(lvl.askVol)}`;
+            ctx.fillStyle = (lvl.buyImbalance || lvl.sellImbalance) ? '#D6B46A' : '#F3F5F7';
+            ctx.fillText(txt, leftX + 2, y + 2.5, Math.max(10, barW - 4));
+          }
+        }
+
+        if (stepX >= 28) {
+          const dVal = fb.delta >= 0 ? `+${fb.delta >= 10 ? Math.round(fb.delta) : fb.delta.toFixed(1)}` : `${fb.delta <= -10 ? Math.round(fb.delta) : fb.delta.toFixed(1)}`;
+          ctx.font = 'bold 8px IBM Plex Mono, monospace';
+          ctx.fillStyle = fb.delta >= 0 ? '#22A87E' : '#D95B5B';
+          ctx.fillText(dVal, leftX + 1, Math.min(chartHeight - 4, priceToY(c.low) + 11), barW);
+        }
+      });
+    }
+
     // RSI Sub-Panel
     if (showRsi) {
       const rsiTop = chartHeight + rsiGap;
-      ctx.fillStyle = '#0a0e17';
+      ctx.fillStyle = '#14181D';
       ctx.fillRect(0, rsiTop, chartWidth, rsiHeight);
-      ctx.strokeStyle = '#1f293d';
+      ctx.strokeStyle = '#252C35';
       ctx.strokeRect(0, rsiTop, chartWidth, rsiHeight);
 
       const rsiToY = (r) => rsiTop + rsiHeight - (r / 100) * rsiHeight;
       ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.strokeStyle = 'rgba(217, 91, 91, 0.35)';
       ctx.beginPath(); ctx.moveTo(0, rsiToY(70)); ctx.lineTo(chartWidth, rsiToY(70)); ctx.stroke();
-      ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+      ctx.strokeStyle = 'rgba(34, 168, 126, 0.35)';
       ctx.beginPath(); ctx.moveTo(0, rsiToY(30)); ctx.lineTo(chartWidth, rsiToY(30)); ctx.stroke();
       ctx.setLineDash([]);
 
-      ctx.strokeStyle = '#a78bfa';
+      ctx.strokeStyle = '#5A829E';
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       let rsiStarted = false;
@@ -810,8 +856,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.stroke();
 
       const latestRsi = indicatorsMemo.rsi[indicatorsMemo.rsi.length - 1];
-      ctx.fillStyle = '#a78bfa';
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.fillStyle = '#5A829E';
+      ctx.font = '10px IBM Plex Mono, monospace';
       ctx.fillText(`RSI(14): ${latestRsi ? latestRsi.toFixed(1) : '--'}`, 8, rsiTop + 13);
       ctx.fillStyle = '#64748b';
       ctx.fillText('70', chartWidth + 6, rsiToY(70) + 3);
@@ -895,7 +941,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       lastDrawnLabelX = clampedX;
       ctx.fillText(label, clampedX, height - 6);
     }
-  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset, activeKronosBars]);
+  }, [visibleCandles, indicatorsMemo, scopedAnalysis, overlays, showRsi, geometry, precision, startIndex, timeframe, sizeRev, chartType, drawnLines, symbol, activePositions, pendingOrders, rightPadSlots, safeOffset, activeKronosBars, footprintData]);
 
   // 2. Fast Overlay Crosshair + Countdown Pill Canvas (avoids redrawing heavy base candles every 1s)
   useEffect(() => {
@@ -1068,7 +1114,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     <div
       ref={containerRef}
       style={isFullscreen
-        ? { position: 'fixed', inset: 0, zIndex: 8500, background: '#070a10', display: 'flex', flexDirection: 'column' }
+        ? { position: 'fixed', inset: 0, zIndex: 8500, background: '#101316', display: 'flex', flexDirection: 'column' }
         : { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }
       }
     >
@@ -1111,7 +1157,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             style={{ padding: '2px 6px', fontSize: '10px', background: drawTool !== 'NONE' ? 'rgba(32,201,166,0.16)' : 'var(--bg-card)', color: drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--text-main)', border: `1px solid ${drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '4px' }}
             title="Click on chart to place H-Line, Trendline, Fibonacci or Rectangle (persisted per symbol)"
           >
-            <option value="NONE">✎ Draw Tool</option>
+            <option value="NONE">Draw Tool</option>
             <option value="HLINE">+ H-Line</option>
             <option value="VLINE">+ V-Line</option>
             <option value="TRENDLINE">+ Trendline (2 clicks)</option>
@@ -1128,7 +1174,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
               value={textDraft}
               onChange={(e) => setTextDraft(e.target.value)}
               placeholder="Annotation…"
-              style={{ padding: '2px 6px', width: '92px', fontSize: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '4px' }}
+              style={{ padding: '2px 6px', width: '92px', fontSize: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '3px' }}
             />
           )}
           <button
@@ -1147,7 +1193,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             }}
             title="Expand chart to full screen"
           >
-            {isFullscreen ? '✕ Exit Full' : '⛶ Full Screen'}
+            {isFullscreen ? 'Exit Full' : 'Full Screen'}
           </button>
           {pendingAnchor && (
             <span style={{ fontSize: '10px', color: 'var(--accent-gold)', fontFamily: 'var(--font-mono)' }}>Click 2nd point…</span>

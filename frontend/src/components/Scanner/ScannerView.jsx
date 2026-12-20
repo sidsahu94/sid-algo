@@ -88,15 +88,15 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
 
       {scanData && (
         <div className="responsive-4col">
-          <div className="card" style={{ borderLeft: '3px solid var(--accent-green)' }}>
+          <div className="card">
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Confirmed triggers</div>
             <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-green)', marginTop: '2px' }}>{counts.confirmed}</div>
           </div>
-          <div className="card" style={{ borderLeft: '3px solid var(--accent-cyan)' }}>
+          <div className="card">
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Potential setups</div>
             <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-cyan)', marginTop: '2px' }}>{counts.potential}</div>
           </div>
-          <div className="card" style={{ borderLeft: '3px solid var(--accent-gold)' }}>
+          <div className="card">
             <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Watchlist alerts</div>
             <div className="mono" style={{ fontSize: '20px', fontWeight: 600, color: 'var(--accent-gold)', marginTop: '2px' }}>{counts.watch}</div>
           </div>
@@ -170,7 +170,7 @@ export function ScannerView({ onSelectSymbol, onOpenTimeMachine, onSendToPaperDe
                   <td style={{ padding: '10px 12px' }}>
                     <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                       {(row.setups || []).slice(0, 3).map((s, idx) => (
-                        <span key={idx} className="badge" style={{ fontSize: '10px', background: 'rgba(124, 140, 255, 0.12)', color: 'var(--accent-violet)', border: '1px solid rgba(124, 140, 255, 0.25)' }}>
+                        <span key={idx} className="badge" style={{ fontSize: '10px', background: 'rgba(90, 130, 158, 0.14)', color: 'var(--accent-violet)', border: '1px solid rgba(90, 130, 158, 0.28)' }}>
                           {s.label}
                         </span>
                       ))}

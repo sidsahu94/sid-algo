@@ -272,7 +272,7 @@ export function SettingsView({
               </div>
               <div style={{ color: 'var(--text-muted)' }}>
                 Environment: <strong>{executionState.environment === 'LIVE' ? 'LIVE BROKER AUTHORIZED' : 'PAPER SIMULATION (LIVE LOCKED)'}</strong>
-                {!executionState.hasVerifiedLiveBroker && ' — Configure OANDA_API_KEY or BINANCE_API_KEY on server to unlock external live routing.'}
+                {!executionState.hasVerifiedLiveBroker && ': Configure OANDA_API_KEY or BINANCE_API_KEY on server to unlock external live routing.'}
               </div>
               {onSwitchEnvironment && (
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '4px' }}>

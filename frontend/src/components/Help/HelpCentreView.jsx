@@ -148,8 +148,8 @@ export function HelpCentreView({ onNavigate, initialTopicId = null, onReplayOnbo
             style={{
               padding: '14px',
               background: 'var(--bg-secondary)',
-              borderRadius: '6px',
-              borderLeft: `4px solid ${qaResult.found ? 'var(--accent-cyan)' : 'var(--accent-red)'}`,
+              borderRadius: '3px',
+              border: `1px solid ${qaResult.found ? 'var(--accent-cyan)' : 'var(--accent-red)'}`,
               display: 'grid',
               gridTemplateColumns: qaResult.imageUrl ? 'minmax(260px, 1.15fr) minmax(240px, 1fr)' : '1fr',
               gap: '16px',

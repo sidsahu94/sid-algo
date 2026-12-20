@@ -116,7 +116,7 @@ export function MacroView({ onNotice }) {
         </div>
       )}
 
-      <div className="card" style={{ borderLeft: '3px solid var(--accent-gold)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <span style={{ fontSize: '12px', color: 'var(--accent-gold)', fontWeight: 600 }}>Gold macro regime</span>
           <span className="badge badge-health-high">Tailwind {tailwindScore}/100</span>

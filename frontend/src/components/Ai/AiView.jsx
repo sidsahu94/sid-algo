@@ -216,7 +216,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
               >
                 {msg.text}
                 {msg.verified && (
-                  <div style={{ fontSize: '10px', color: 'var(--accent-green)', marginTop: '4px', fontWeight: 500 }}>✓ Numerically verified</div>
+                  <div style={{ fontSize: '10px', color: 'var(--accent-green)', marginTop: '4px', fontWeight: 500 }}>Numerically verified</div>
                 )}
               </div>
             ))}

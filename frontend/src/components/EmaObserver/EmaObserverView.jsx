@@ -103,7 +103,8 @@ export function EmaObserverView({
   const [configDraft, setConfigDraft] = useState(null);
   const [savingConfig, setSavingConfig] = useState(false);
 
-  // Chart state
+  // Chart & Dashboard TF state
+  const [dashboardTf, setDashboardTf] = useState(null);
   const [chartSymbol, setChartSymbol] = useState('XAUUSD');
   const [chartTf, setChartTf] = useState('5m');
   const [chartBundle, setChartBundle] = useState(null);
@@ -432,7 +433,7 @@ export function EmaObserverView({
                 <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{mod.label}</div>
                 {mod.detail && <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{mod.detail}</div>}
               </div>
-              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '999px', background: mod.active ? 'rgba(32,201,151,0.16)' : 'rgba(148,163,184,0.15)', color: mod.active ? '#20c997' : 'var(--text-muted)' }}>
+              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '3px', background: mod.active ? 'rgba(32,201,151,0.16)' : 'rgba(148,163,184,0.15)', color: mod.active ? 'var(--accent-green)' : 'var(--text-muted)' }}>
                 {mod.active ? 'Active' : 'Paused'}
               </span>
             </div>
@@ -442,7 +443,7 @@ export function EmaObserverView({
         {/* Plain-English Beginner Orientation Accordion */}
         <details open={isBeginner} style={{ marginTop: '10px', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '12px' }}>
           <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--accent-gold)' }}>
-            How This Strategy Works (Beginner Guide — Zero Auto-Trading)
+            How This Strategy Works (Beginner Guide: Zero Auto-Trading)
           </summary>
           <div style={{ marginTop: '8px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px', fontSize: '11px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
             <div><strong style={{ color: '#ef4444' }}>1. 10 EMA (Red Line):</strong> Short-term trend pulse. Watches price pulling back, touching, or rejecting cleanly off the fast average.</div>
@@ -492,12 +493,45 @@ export function EmaObserverView({
           )}
           {statusLoading && cards.length === 0 ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
-              {[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: '190px', borderRadius: '8px' }} />)}
+              {[1, 2, 3].map((i) => <div key={i} className="skeleton" style={{ height: '190px', borderRadius: '4px' }} />)}
             </div>
           ) : null}
+          {cards.length > 0 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-muted)' }}>
+                Dashboard Timeframe View (Independent per TF):
+              </span>
+              <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                {(cfg?.timeframes || ALL_TIMEFRAMES).map((tf) => {
+                  const activeTf = (dashboardTf && cfg?.timeframes?.includes(dashboardTf)) ? dashboardTf : (cfg?.timeframes?.[0] || '5m');
+                  const isSel = tf === activeTf;
+                  return (
+                    <button
+                      key={tf}
+                      type="button"
+                      onClick={() => setDashboardTf(tf)}
+                      style={{
+                        padding: '3px 9px',
+                        borderRadius: '3px',
+                        border: `1px solid ${isSel ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                        background: isSel ? 'rgba(32, 201, 166, 0.16)' : 'var(--bg-card)',
+                        color: isSel ? 'var(--accent-cyan)' : 'var(--text-muted)',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {tf}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
             {cards.map((card) => {
-              const snap = card.primary;
+              const activeDashTf = (dashboardTf && cfg?.timeframes?.includes(dashboardTf)) ? dashboardTf : card.primaryTimeframe;
+              const snap = card.byTimeframe?.[activeDashTf] || card.primary;
               if (!snap) return null;
               const prec = getSymbolSpec(card.symbol)?.pricePrecision ?? 2;
               const fStyle = feedBadgeStyle(snap.feedHealth?.status);
@@ -508,7 +542,7 @@ export function EmaObserverView({
                 <div key={card.symbol} className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <div>
-                      <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-main)' }}>{card.symbol}</div>
+                      <div style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text-main)' }}>{card.symbol} <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>({activeDashTf})</span></div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Monitoring: {(cfg?.timeframes || []).join(' · ')}</div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
@@ -541,7 +575,7 @@ export function EmaObserverView({
                       </div>
                       {mag ? (
                         <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                          {mag.absDistance.toFixed(prec)} ({mag.pctDistance >= 0 ? '+' : ''}{mag.pctDistance}%) · {mag.movementDirection === 'TOWARDS_MAGNETIC_LINE' ? '→ Towards' : (mag.movementDirection === 'AWAY_FROM_MAGNETIC_LINE' ? '← Away' : 'Flat')}
+                          {mag.absDistance.toFixed(prec)} ({mag.pctDistance >= 0 ? '+' : ''}{mag.pctDistance}%) · {mag.movementDirection === 'TOWARDS_MAGNETIC_LINE' ? 'Towards' : (mag.movementDirection === 'AWAY_FROM_MAGNETIC_LINE' ? 'Away' : 'Flat')}
                         </div>
                       ) : (
                         <div style={{ fontSize: '10px', color: 'var(--accent-amber)' }}>Insufficient history</div>
@@ -569,9 +603,9 @@ export function EmaObserverView({
                       type="button"
                       className="btn"
                       style={{ padding: '3px 9px', fontSize: '11px' }}
-                      onClick={() => { setChartSymbol(card.symbol); setChartTf(card.primaryTimeframe); setTab('CHART'); }}
+                      onClick={() => { setChartSymbol(card.symbol); setChartTf(activeDashTf); setTab('CHART'); }}
                     >
-                      Open Chart →
+                      Open Chart
                     </button>
                   </div>
 
@@ -601,7 +635,7 @@ export function EmaObserverView({
                   {snap.latestEvent && (
                     <div
                       onClick={() => { handleSelectAlertDetail(snap.latestEvent); setTab('ALERTS'); }}
-                      style={{ fontSize: '11px', padding: '6px 8px', borderRadius: '5px', background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border-color)', cursor: 'pointer' }}
+                      style={{ fontSize: '11px', padding: '6px 8px', borderRadius: '4px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', cursor: 'pointer' }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: '6px' }}>
                         <strong style={{ color: 'var(--text-main)' }}>{snap.latestEvent.eventType.replaceAll('_', ' ')}</strong>
@@ -622,12 +656,12 @@ export function EmaObserverView({
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <strong style={{ fontSize: '13px', color: 'var(--text-main)' }}>Recent EMA &amp; Magnetic Line Observations</strong>
               <button type="button" className="btn" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={() => setTab('ALERTS')}>
-                View All Alerts →
+                View All Alerts
               </button>
             </div>
             {alertsAuthRequired ? (
               <div style={{ fontSize: '12px', color: 'var(--accent-gold)', padding: '12px 0' }}>
-                Guest preview active — Sign in or unlock your session to view live personal alert delivery logs.
+                Guest preview active: Sign in or unlock your session to view live personal alert delivery logs.
               </div>
             ) : alertsList.length === 0 ? (
               <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '12px 0' }}>
@@ -671,7 +705,7 @@ export function EmaObserverView({
                 aria-label="Observer chart instrument"
                 value={chartSymbol}
                 onChange={(e) => setChartSymbol(e.target.value)}
-                style={{ padding: '5px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '5px' }}
+                style={{ padding: '5px 10px', fontSize: '12px', fontWeight: 700, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
               >
                 {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
@@ -712,7 +746,7 @@ export function EmaObserverView({
                   <span style={{ fontWeight: 800, padding: '2px 8px', borderRadius: '4px', background: rs.bg, color: rs.color, border: `1px solid ${rs.border}` }}>
                     MARKET REGIME: {rName}
                   </span>
-                  <span style={{ color: '#cbd5e1' }}>Rule Evidence: <strong>{r.evidenceScore}/100</strong></span>
+                  <span style={{ color: 'var(--text-muted)' }}>Rule Evidence: <strong style={{ color: 'var(--text-main)' }}>{r.evidenceScore}/100</strong></span>
                   <span style={{ color: 'var(--text-muted)' }}>10 EMA Interaction: <strong>{chartBundle.snapshot.interactionState?.ema10?.lifecycleState || 'REARMED'}</strong></span>
                 </div>
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
@@ -754,7 +788,7 @@ export function EmaObserverView({
         <div style={{ display: 'grid', gridTemplateColumns: selectedEvent ? 'repeat(auto-fit, minmax(320px, 1fr))' : '1fr', gap: '12px' }}>
           <div className="panel" style={{ padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-              <strong style={{ fontSize: '14px', color: '#fff' }}>Observation Alert Centre</strong>
+              <strong style={{ fontSize: '14px', color: 'var(--text-main)' }}>Observation Alert Centre</strong>
               <button type="button" className="btn" style={{ padding: '4px 10px', fontSize: '11px' }} onClick={handleMarkAllRead}>
                 Mark All Read ({unreadCount})
               </button>
@@ -796,33 +830,33 @@ export function EmaObserverView({
 
             {/* Secondary filters: Delivery Status, EMA Type, Regime, Instrument, Timeframe, Date */}
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-              <select value={alertDeliveryFilter} onChange={(e) => setAlertDeliveryFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertDeliveryFilter} onChange={(e) => setAlertDeliveryFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">All Delivery States</option>
                 <option value="DELIVERED">Delivered Alerts</option>
                 <option value="SUPPRESSED">Suppressed (Filtered)</option>
                 <option value="DUPLICATE">Duplicate Prevented</option>
                 <option value="EXPIRED">Expired</option>
               </select>
-              <select value={alertEmaFilter} onChange={(e) => setAlertEmaFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertEmaFilter} onChange={(e) => setAlertEmaFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">Both EMAs</option>
                 <option value="10EMA">10 EMA Only</option>
                 <option value="MAGNETIC_LINE">200 MAGNETIC LINE</option>
               </select>
-              <select value={alertRegimeFilter} onChange={(e) => setAlertRegimeFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertRegimeFilter} onChange={(e) => setAlertRegimeFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">All Regimes</option>
                 <option value="SIDEWAYS">SIDEWAYS</option>
                 <option value="TRANSITIONING">TRANSITIONING</option>
                 <option value="DIRECTIONAL">DIRECTIONAL</option>
               </select>
-              <select value={alertSymbolFilter} onChange={(e) => setAlertSymbolFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertSymbolFilter} onChange={(e) => setAlertSymbolFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">All Instruments</option>
                 {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
-              <select value={alertTfFilter} onChange={(e) => setAlertTfFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertTfFilter} onChange={(e) => setAlertTfFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">All Timeframes</option>
                 {ALL_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
               </select>
-              <select value={alertDateFilter} onChange={(e) => setAlertDateFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={alertDateFilter} onChange={(e) => setAlertDateFilter(e.target.value)} style={{ padding: '4px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL">All Dates</option>
                 <option value="TODAY">Today (UTC)</option>
                 <option value="24H">Last 24 Hours</option>
@@ -832,7 +866,7 @@ export function EmaObserverView({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '540px', overflowY: 'auto' }}>
               {alertsAuthRequired ? (
                 <div style={{ fontSize: '12px', color: 'var(--accent-gold)', padding: '14px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-                  Authentication Required — Sign in or unlock your session to inspect the full Alert Centre history, suppression reasons, and delivery logs.
+                  Authentication Required: Sign in or unlock your session to inspect the full Alert Centre history, suppression reasons, and delivery logs.
                 </div>
               ) : alertsError ? (
                 <div style={{ fontSize: '12px', color: 'var(--accent-red)', padding: '14px 0' }}>
@@ -905,16 +939,16 @@ export function EmaObserverView({
         <div className="panel" style={{ padding: '14px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <div>
-              <strong style={{ fontSize: '15px', color: '#fff' }}>Historical Regime &amp; Smart Filter Validation (Walk-Forward)</strong>
+              <strong style={{ fontSize: '15px', color: 'var(--text-main)' }}>Historical Regime &amp; Smart Filter Validation (Walk-Forward)</strong>
               <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
                 Zero look-ahead bar-by-bar replay comparing unfiltered detections vs. filtered alerts and sideways stability. No win-rate or profit claims are generated.
               </div>
             </div>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-              <select value={valSymbol} onChange={(e) => setValSymbol(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={valSymbol} onChange={(e) => setValSymbol(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 {instrumentChoices.map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
-              <select value={valTf} onChange={(e) => setValTf(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={valTf} onChange={(e) => setValTf(e.target.value)} style={{ padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 {ALL_TIMEFRAMES.map((tf) => <option key={tf} value={tf}>{tf}</option>)}
               </select>
               <button
@@ -945,7 +979,7 @@ export function EmaObserverView({
                   }
                 }}
               >
-                {valRunning ? 'Replaying...' : '▶ Run Walk-Forward Replay'}
+                {valRunning ? 'Replaying...' : 'Run Walk-Forward Replay'}
               </button>
             </div>
           </div>
@@ -969,7 +1003,7 @@ export function EmaObserverView({
                 ].map(([label, value]) => (
                   <div key={label} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
                     <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{label}</div>
-                    <strong style={{ fontSize: '13px', color: '#fff' }}>{value}</strong>
+                    <strong style={{ fontSize: '13px', color: 'var(--text-main)' }}>{value}</strong>
                   </div>
                 ))}
               </div>
@@ -1056,7 +1090,7 @@ export function EmaObserverView({
                   value={newInstrumentInput}
                   onChange={(e) => setNewInstrumentInput(e.target.value.toUpperCase())}
                   placeholder="Add symbol (e.g. SOLUSDT)"
-                  style={{ flex: 1, padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}
+                  style={{ flex: 1, padding: '5px 8px', fontSize: '11px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}
                 />
                 <button
                   type="button"
@@ -1188,13 +1222,13 @@ export function EmaObserverView({
               ['cooldownSeconds', 'Alert Cooldown (Seconds)', 'Minimum seconds before repeating same event state', '5']
             ].map(([k, lbl, hint, step]) => (
               <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
-                <span style={{ fontWeight: 700, color: '#e2e8f0' }}>{lbl}</span>
+                <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{lbl}</span>
                 <input
                   type="number"
                   step={step}
                   value={cfg[k]}
                   onChange={(e) => setConfigDraft({ ...cfg, [k]: Number(e.target.value) })}
-                  style={{ padding: '5px 8px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
+                  style={{ padding: '5px 8px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
                 />
                 <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{hint}</span>
               </label>
@@ -1225,13 +1259,13 @@ export function EmaObserverView({
                 ['cooldownCandlesMagnetic', 'Magnetic Line Cooldown (Bars)', 'Independent candle cooldown for 200 EMA line', '1']
               ].map(([k, lbl, hint, step]) => (
                 <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: '3px', fontSize: '11px' }}>
-                  <span style={{ fontWeight: 700, color: '#e2e8f0' }}>{lbl}</span>
+                  <span style={{ fontWeight: 700, color: 'var(--text-main)' }}>{lbl}</span>
                   <input
                     type="number"
                     step={step}
                     value={cfg[k] ?? ''}
                     onChange={(e) => setConfigDraft({ ...cfg, [k]: Number(e.target.value) })}
-                    style={{ padding: '5px 8px', background: 'var(--bg-card)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
+                    style={{ padding: '5px 8px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }}
                   />
                   <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{hint}</span>
                 </label>
@@ -1265,7 +1299,7 @@ export function EmaObserverView({
                 Audio Alert Chime
               </label>
               <button type="button" className="btn" style={{ padding: '3px 9px', fontSize: '11px' }} onClick={requestBrowserNotify}>
-                {cfg.channels?.browser ? '✓ Browser Push Enabled' : 'Enable Browser Notifications'}
+                {cfg.channels?.browser ? 'Browser Push Enabled' : 'Enable Browser Notifications'}
               </button>
             </div>
 
@@ -1300,12 +1334,12 @@ function AlertDetailCard({ event, onClose }) {
           <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 700 }}>
             ALERT DETAIL · SHUBHAM GADEKAR
           </div>
-          <strong style={{ fontSize: '15px', color: '#fff' }}>
+          <strong style={{ fontSize: '15px', color: 'var(--text-main)' }}>
             {event.symbol} ({event.timeframe}) · {event.eventType.replaceAll('_', ' ')}
           </strong>
         </div>
         {onClose && (
-          <button type="button" className="btn" style={{ padding: '3px 8px', fontSize: '11px' }} onClick={onClose}>✕</button>
+          <button type="button" className="btn" style={{ padding: '3px 8px', fontSize: '11px' }} onClick={onClose}>Close</button>
         )}
       </div>
 
@@ -1327,14 +1361,14 @@ function AlertDetailCard({ event, onClose }) {
         </div>
       )}
 
-      <div style={{ fontSize: '12px', color: '#e2e8f0', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
+      <div style={{ fontSize: '12px', color: 'var(--text-main)', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
         {event.confirmationDetails}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
         <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
           <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>Market Price</div>
-          <strong style={{ color: '#fff' }}>{event.currentPrice}</strong>
+          <strong style={{ color: 'var(--text-main)' }}>{event.currentPrice}</strong>
         </div>
         <div style={{ padding: '7px', background: 'var(--bg-secondary)', borderRadius: '5px' }}>
           <div style={{ color: '#ef4444', fontSize: '10px' }}>10 EMA &amp; Dist</div>

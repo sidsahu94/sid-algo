@@ -183,9 +183,12 @@ export class EmaMarketObserverService {
       case 'MAGNETIC_LINE_BULLISH_REJECTION': return cfg.enableMagneticBullishRejection;
       case 'MAGNETIC_LINE_BEARISH_REJECTION': return cfg.enableMagneticBearishRejection;
       case 'MAGNETIC_LINE_CROSS_ABOVE':
-      case 'MAGNETIC_LINE_CROSS_BELOW': return cfg.enableMagneticCrossover;
+      case 'MAGNETIC_LINE_CROSS_BELOW':
+      case 'EMA10_CROSSED_ABOVE_MAGNETIC_LINE':
+      case 'EMA10_CROSSED_BELOW_MAGNETIC_LINE': return cfg.enableMagneticCrossover;
       case 'MAGNETIC_LINE_MOVING_TOWARDS': return cfg.enableMagneticMovingTowards;
       case 'MAGNETIC_LINE_MOVING_AWAY': return cfg.enableMagneticMovingAway;
+      case 'REGIME_CHANGED': return cfg.enableRegimeChangeAlerts !== false;
       case 'CANDLE_PATTERN_DETECTED': return cfg.enableCandlePatterns;
       case 'FOLLOW_THROUGH_CONFIRMED': return cfg.enableFollowThrough;
       case 'FAILED_REJECTION':

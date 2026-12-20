@@ -84,9 +84,9 @@ export const ROUTE_TABLE = {
   '/workspace': {
     path: '/workspace',
     view: 'TERMINAL',
-    title: 'Trading Workspace',
+    title: 'Pro Workspace',
     section: 'Markets',
-    description: '3-panel watchlist, chart, decision panel & live execution drawer',
+    description: '3-panel watchlist, chart, orderflow footprint & live execution drawer',
     parentPath: '/dashboard',
     protected: true,
     helpTopicId: 'trading-workspace'
@@ -220,6 +220,26 @@ export const ROUTE_TABLE = {
     parentPath: '/dashboard',
     protected: false,
     helpTopicId: 'navigation-command'
+  },
+  '/terms': {
+    path: '/terms',
+    view: 'LEGAL_TERMS',
+    title: 'Terms of Service',
+    section: 'Legal',
+    description: 'Platform terms of use, risk disclosures, and analytical scope',
+    parentPath: '/',
+    protected: false,
+    helpTopicId: 'navigation-command'
+  },
+  '/privacy': {
+    path: '/privacy',
+    view: 'LEGAL_PRIVACY',
+    title: 'Privacy Policy',
+    section: 'Legal',
+    description: 'Session cookie handling, encrypted vault storage, and upstream data feeds',
+    parentPath: '/',
+    protected: false,
+    helpTopicId: 'onboarding-account-security'
   }
 };
 

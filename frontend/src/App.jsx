@@ -31,6 +31,7 @@ const AlertsLedgerView = lazy(() => import('./components/Alerts/AlertsLedgerView
 const AiView = lazy(() => import('./components/Ai/AiView.jsx').then(m => ({ default: m.AiView })));
 const SettingsView = lazy(() => import('./components/Settings/SettingsView.jsx').then(m => ({ default: m.SettingsView })));
 const HelpCentreView = lazy(() => import('./components/Help/HelpCentreView.jsx').then(m => ({ default: m.HelpCentreView })));
+const LegalView = lazy(() => import('./components/Legal/LegalView.jsx').then(m => ({ default: m.LegalView })));
 
 const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
 
@@ -145,7 +146,7 @@ export function App() {
     };
     const onOffline = () => {
       setIsOnline(false);
-      pushToast('Network offline — live execution disabled cleanly', 'error');
+      pushToast('Network offline: live execution paused cleanly', 'error');
     };
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onAppInstalled);
@@ -372,6 +373,19 @@ export function App() {
     );
   }
 
+  if (currentRoute.view === 'LEGAL_TERMS' || currentRoute.view === 'LEGAL_PRIVACY') {
+    return (
+      <Suspense fallback={<div className="auth-shell"><div className="skeleton" style={{ width: '320px', height: '140px' }} /></div>}>
+        <LegalView
+          doc={currentRoute.view === 'LEGAL_PRIVACY' ? 'privacy' : 'terms'}
+          onNavigate={navigate}
+          canGoBack={canGoBack}
+          onGoBack={goBack}
+        />
+      </Suspense>
+    );
+  }
+
   if (currentRoute.view === 'AUTH_LOGIN') {
     return (
       <Suspense fallback={<div className="auth-shell" />}>
@@ -490,10 +504,10 @@ export function App() {
             style={{ background: 'none', border: 'none', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', padding: 0, touchAction: 'manipulation' }}
             title="SID ALGO Control Centre"
           >
-            <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', borderRadius: '6px', objectFit: 'contain' }} />
+            <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', borderRadius: '3px', objectFit: 'contain' }} />
             <div style={{ textAlign: 'left', lineHeight: 1.15 }}>
               <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-main)' }}>SID ALGO</div>
-              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 500 }}>Quant Terminal</div>
+              <div style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 500 }}>Quant Workstation</div>
             </div>
           </button>
           <button
@@ -589,13 +603,13 @@ export function App() {
 
         {/* Notifications Popover */}
         {notifMenuOpen && (
-          <div style={{ position: 'absolute', right: '96px', top: '100%', width: '300px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 12px 28px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+          <div style={{ position: 'absolute', right: '96px', top: '100%', width: '300px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '4px', padding: '12px', zIndex: 5000, display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <strong style={{ fontWeight: 600 }}>Recent Notifications</strong>
-              <button type="button" onClick={() => { setNotifMenuOpen(false); navigate('/alerts'); }} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '11px' }}>Open Alerts →</button>
+              <button type="button" onClick={() => { setNotifMenuOpen(false); navigate('/alerts'); }} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '11px' }}>Open Alerts</button>
             </div>
             {recentNotifications.length > 0 ? recentNotifications.slice(0, 5).map((n) => (
-              <div key={n.id} style={{ padding: '8px', background: 'var(--bg-card)', borderRadius: '6px' }}>
+              <div key={n.id} style={{ padding: '8px', background: 'var(--bg-card)', borderRadius: '3px' }}>
                 <div style={{ fontWeight: 500 }}>{n.message}</div>
                 <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()}</div>
               </div>
@@ -605,7 +619,7 @@ export function App() {
 
         {/* User Profile & System Popover */}
         {profileMenuOpen && (
-          <div style={{ position: 'absolute', right: '16px', top: '100%', width: '272px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '8px', padding: '12px', zIndex: 5000, boxShadow: '0 12px 28px rgba(0,0,0,0.5)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
+          <div style={{ position: 'absolute', right: '16px', top: '100%', width: '272px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '4px', padding: '12px', zIndex: 5000, display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
             <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: '8px' }}>
               <div style={{ fontWeight: 600 }}>{authState.user ? authState.user.name : (authState.operatorUnlocked ? 'Operator Session' : 'Guest Explorer')}</div>
               <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
@@ -637,7 +651,7 @@ export function App() {
 
       {/* Mobile Drawer */}
       {mobileNavOpen && (
-        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', zIndex: 42 }}>
+        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px', zIndex: 42 }}>
           {SIDEBAR_SECTIONS.flatMap((s) => s.items).map((item) => (
             <button
               key={item.path}
@@ -683,7 +697,7 @@ export function App() {
         <Sidebar
           currentPath={pathname}
           collapsed={sidebarCollapsed}
-          experienceLevel={userPrefs?.experienceLevel || 'INTERMEDIATE'}
+          experienceLevel={userPrefs?.experienceLevel || 'BEGINNER'}
           onToggleCollapse={() => updateUserPrefs({ sidebarCollapsed: !sidebarCollapsed })}
           onNavigate={(p) => {
             navigate(p);

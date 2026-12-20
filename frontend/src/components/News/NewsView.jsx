@@ -158,9 +158,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             Breaking headlines ({filteredHeadlines.length})
           </h3>
           {filteredHeadlines.map((h) => (
-            <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', borderLeft: '3px solid var(--accent-cyan)' }}>
+            <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                <span className="badge" style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', fontSize: '10px' }}>{h.ticker}</span>
+                <span className="badge" style={{ background: 'rgba(31, 168, 139, 0.14)', color: 'var(--accent-cyan)', fontSize: '10px' }}>{h.ticker}</span>
                 <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
                   {new Date(h.timestamp).toLocaleString()}
                 </span>

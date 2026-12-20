@@ -24,6 +24,7 @@ import { VaultService } from './VaultService.js';
 import { AuthService } from './AuthService.js';
 import { HelpService } from './HelpService.js';
 import { KronosService } from './KronosService.js';
+import { FootprintService } from './FootprintService.js';
 
 let broadcastFn = () => {};
 
@@ -129,3 +130,5 @@ export const kronosService = new KronosService({
   db,
   dataHealthTracker
 });
+
+export const footprintService = new FootprintService();

@@ -119,19 +119,19 @@ export function ReplayView({ candles = [], symbol = 'BTCUSDT', timeframe = '5m',
             onClick={() => { engine.stepBackward(); setReplayVersion(v => v + 1); }}
             className="btn"
           >
-            ◀ Back
+            Step Back
           </button>
           <button
             onClick={() => setIsPlaying(!isPlaying)}
             className="btn btn-primary"
           >
-            {isPlaying ? '❚❚ Pause' : '▶ Play'}
+            {isPlaying ? 'Pause' : 'Play'}
           </button>
           <button
             onClick={() => { engine.stepForward(); setReplayVersion(v => v + 1); }}
             className="btn"
           >
-            Forward ▶
+            Step Forward
           </button>
         </div>
 

@@ -23,6 +23,7 @@ export const SIDEBAR_SECTIONS = [
   {
     group: 'Research & journal',
     items: [
+      { path: '/ai', label: 'AI & Kronos', icon: 'radar' },
       { path: '/backtesting', label: 'AI Backtesting', icon: 'clock' },
       { path: '/replay', label: 'Market Replay', icon: 'play' },
       { path: '/journal', label: 'Trade Journal', icon: 'journal' }
@@ -104,8 +105,14 @@ export function Sidebar({ currentPath, collapsed, onToggleCollapse, onNavigate, 
           onClick={() => setShowAllSections((v) => !v)}
           style={{ marginTop: 'auto', fontSize: '11px', width: '100%' }}
         >
-          {showAllSections ? 'Hide Pro Tools' : 'Show Pro Workspaces +'}
+          {showAllSections ? 'Show Simple Menu' : 'Show Pro Workspaces'}
         </button>
+      )}
+      {!collapsed && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 6px 2px', fontSize: '11px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)' }}>
+          <button type="button" onClick={() => onNavigate('/terms')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Terms</button>
+          <button type="button" onClick={() => onNavigate('/privacy')} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: '11px' }}>Privacy</button>
+        </div>
       )}
     </aside>
   );

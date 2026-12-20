@@ -12,7 +12,7 @@ function markerColor(evt) {
 
 function markerGlyph(evt) {
   if (!evt) return '•';
-  if (evt.state === 'FAILED' || evt.state === 'INVALIDATED') return '✕';
+  if (evt.state === 'FAILED' || evt.state === 'INVALIDATED') return 'X';
   if (evt.eventType?.includes('REJECTION')) return evt.rejectionDirection === 'BEARISH' ? '▼' : '▲';
   if (evt.eventType?.includes('CROSS')) return '◆';
   if (evt.eventType?.includes('TOUCH')) return '◎';
@@ -150,7 +150,7 @@ export function EmaObserverChart({
       canvas.height = Math.round(height * dpr);
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#070a10';
+    ctx.fillStyle = '#101316';
     ctx.fillRect(0, 0, width, height);
 
     if (!geometry || visibleCandles.length === 0) return;
@@ -201,7 +201,7 @@ export function EmaObserverChart({
       ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
     }
 
-    // 200 EMA — White Official MAGNETIC LINE
+    // 200 EMA: White Official MAGNETIC LINE
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -215,7 +215,7 @@ export function EmaObserverChart({
     }
     ctx.stroke();
 
-    // 10 EMA — Red Official 10 EMA
+    // 10 EMA: Red Official 10 EMA
     ctx.strokeStyle = '#ef4444';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -249,7 +249,7 @@ export function EmaObserverChart({
         ctx.fill();
         ctx.stroke();
         ctx.fillStyle = '#0b1120';
-        ctx.font = 'bold 8px Inter, sans-serif';
+        ctx.font = 'bold 8px IBM Plex Sans, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(markerGlyph(evt), x, clampedY + 0.5);
@@ -473,7 +473,7 @@ export function EmaObserverChart({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#070a10', borderRadius: '8px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#101316', borderRadius: '4px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
       {/* Live Readout + EMA Legend Strip */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '7px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>

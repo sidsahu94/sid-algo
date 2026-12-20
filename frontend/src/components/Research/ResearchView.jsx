@@ -492,16 +492,16 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         </div>
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           <button onClick={handleRunBacktest} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
-            {btLoading ? 'Running...' : `▶ Run Real EMA Backtest (${symbol})`}
+            {btLoading ? 'Running...' : `Run Real EMA Backtest (${symbol})`}
           </button>
           <button onClick={handleRunWalkForward} disabled={btLoading} className="btn" style={{ fontSize: '11px' }}>
-            🔀 Walk-Forward 70/30
+            Walk-Forward 70/30
           </button>
           <button onClick={handleRunCompare} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
-            ⚖ Compare Variants
+            Compare Variants
           </button>
           <button onClick={handleRunSensitivity} disabled={quantLoading} className="btn" style={{ fontSize: '11px' }}>
-            ⊞ Sensitivity Grid
+            Sensitivity Grid
           </button>
         </div>
       </div>
@@ -513,7 +513,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
             <div>
               <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)', textTransform: 'uppercase' }}>
-                Step 1 — Describe Your Strategy in Plain English
+                Step 1: Describe Your Strategy in Plain English
               </span>
               <textarea
                 aria-label="Describe strategy rules"
@@ -521,11 +521,11 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
                 value={nlDesc}
                 onChange={(e) => setNlDesc(e.target.value)}
                 placeholder="e.g., Buy when 20 EMA crosses above 50 EMA and RSI is above 55. Exit on reverse crossover."
-                style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '6px', fontSize: '12px' }}
+                style={{ width: '100%', marginTop: '6px', padding: '10px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px' }}
               />
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', gap: '8px', flexWrap: 'wrap' }}>
                 <button type="button" onClick={handleParseStrategy} disabled={aiBusy} className="btn btn-primary" style={{ fontSize: '12px' }}>
-                  {aiBusy ? 'Analyzing Rules...' : '✦ Extract Rules with AI'}
+                  {aiBusy ? 'Analyzing Rules...' : 'Extract Rules with AI'}
                 </button>
                 <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
                   AI extracts explicit rules only; ambiguous prompts request clarification.
@@ -544,7 +544,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
 
             {parsedRules && (
               <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid rgba(32,201,166,0.35)', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '12px' }}>
-                <strong style={{ color: 'var(--accent-cyan)' }}>Step 2 &amp; 3 — Review &amp; Confirm Extracted Rules</strong>
+                <strong style={{ color: 'var(--accent-cyan)' }}>Step 2 &amp; 3: Review &amp; Confirm Extracted Rules</strong>
                 <div><strong>Indicators:</strong> {parsedRules.indicators?.join(', ') || '--'}</div>
                 <div><strong>Entry:</strong> {parsedRules.entryRules?.join(' AND ')}</div>
                 <div><strong>Exit:</strong> {parsedRules.exitRules?.join(' | ')}</div>
@@ -608,7 +608,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
 
             {!aiResult ? (
               <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-                Extract rules on the left, confirm parameters, and run the historical engine to inspect real trade statistics here. AI explains rules — BacktestEngine computes every metric from real candles.
+                Extract rules on the left, confirm parameters, and run the historical engine to inspect real trade statistics here. AI explains rules; BacktestEngine computes every metric from real candles.
               </div>
             ) : (
               <>
@@ -715,46 +715,42 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
           </div>
           <div>
             <label htmlFor="tm-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY</label>
-            <input id="tm-entry" type="number" step="any" value={tmEntry} onChange={e => setTmEntry(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <input id="tm-entry" type="number" step="any" value={tmEntry} onChange={e => setTmEntry(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
             <label htmlFor="tm-stop" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
-            <input id="tm-stop" type="number" step="any" value={tmStop} onChange={e => setTmStop(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <input id="tm-stop" type="number" step="any" value={tmStop} onChange={e => setTmStop(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
             <label htmlFor="tm-target" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TARGET</label>
-            <input id="tm-target" type="number" step="any" value={tmTarget} onChange={e => setTmTarget(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <input id="tm-target" type="number" step="any" value={tmTarget} onChange={e => setTmTarget(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }} />
           </div>
           <div>
             <label htmlFor="tm-rep" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>REPLAYS</label>
-            <input id="tm-rep" type="number" value={tmReplays} onChange={e => setTmReplays(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+            <input id="tm-rep" type="number" value={tmReplays} onChange={e => setTmReplays(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)' }} />
           </div>
         </div>
 
-        {tmError && <div style={{ padding: '10px', background: 'rgba(239,68,68,0.15)', borderRadius: '4px', color: '#fca5a5', fontSize: '12px' }}>{tmError}</div>}
+        {tmError && <div style={{ padding: '10px', background: 'rgba(217, 91, 91, 0.15)', borderRadius: '3px', color: 'var(--accent-red)', fontSize: '12px' }}>{tmError}</div>}
 
         {tmResult && (
           <div className="responsive-2col">
-            <div style={{ height: '240px', border: '1px solid var(--border-color)', borderRadius: '6px', overflow: 'hidden' }}>
+            <div style={{ height: '240px', border: '1px solid var(--border-color)', borderRadius: '3px', overflow: 'hidden' }}>
               <canvas ref={fanCanvasRef} style={{ width: '100%', height: '100%', display: 'block' }} />
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '12px' }}>
-              <div style={{ padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', borderLeft: `4px solid ${tmResult.verdict.gapPctPoints >= 5 ? '#10b981' : '#f59e0b'}` }}>
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '3px', border: `1px solid ${tmResult.verdict.gapPctPoints >= 5 ? 'var(--accent-green)' : 'var(--accent-gold)'}` }}>
                 <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>VERDICT (vs Break-Even {(tmResult.verdict.breakEvenShare * 100).toFixed(1)}%)</div>
                 <div style={{ fontSize: '14px', fontWeight: 700, marginTop: '2px' }}>{tmResult.verdict.headline}</div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
-                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '3px' }}>
                   <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>TARGET FIRST</span>
-                  <strong style={{ color: '#10b981', fontSize: '16px' }}>{(tmResult.probabilities.targetFirst * 100).toFixed(1)}%</strong>
+                  <strong style={{ color: 'var(--accent-green)', fontSize: '16px' }}>{(tmResult.probabilities.targetFirst * 100).toFixed(1)}%</strong>
                 </div>
-                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>STOP FIRST</span>
-                  <strong style={{ color: '#ef4444', fontSize: '16px' }}>{(tmResult.probabilities.stopFirst * 100).toFixed(1)}%</strong>
-                </div>
-                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px' }}>
-                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVG R</span>
-                  <strong style={{ color: tmResult.outcomes.avgR >= 0 ? '#10b981' : '#ef4444', fontSize: '16px' }}>{tmResult.outcomes.avgR}R</strong>
+                <div style={{ background: 'var(--bg-secondary)', padding: '8px', borderRadius: '3px' }}>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>STOP FIRST · AVG R</span>
+                  <strong style={{ color: tmResult.outcomes.avgR >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontSize: '14px' }}>{(tmResult.probabilities.stopFirst * 100).toFixed(1)}% ({tmResult.outcomes.avgR}R)</strong>
                 </div>
               </div>
             </div>
@@ -822,11 +818,11 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Click "Run Real EMA Backtest" above to evaluate real historical bars with spread, slippage &amp; commission.</div>
           )}
           {wfResult && (
-            <div style={{ marginTop: '8px', padding: '10px', background: 'rgba(0,0,0,0.32)', borderRadius: '6px', fontSize: '11px', borderLeft: `3px solid ${wfResult.overfitWarning ? '#ef4444' : '#10b981'}` }}>
+            <div style={{ marginTop: '8px', padding: '10px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '11px', border: `1px solid ${wfResult.overfitWarning ? 'var(--accent-red)' : 'var(--accent-green)'}` }}>
               <div style={{ fontWeight: 700, marginBottom: '4px' }}>
-                Walk-Forward OOS Split ({wfResult.inSampleBars} IS / {wfResult.outSampleBars} OOS bars) • Parity: {wfResult.robustnessPct}%
+                Walk-Forward OOS Split ({wfResult.inSampleBars} IS / {wfResult.outSampleBars} OOS bars) · Parity: {wfResult.robustnessPct}%
               </div>
-              <div>IS Win: {wfResult.inSample?.winRate}% (PF {wfResult.inSample?.profitFactor}) → OOS Win: {wfResult.outOfSample?.winRate}% (PF {wfResult.outOfSample?.profitFactor})</div>
+              <div>IS Win: {wfResult.inSample?.winRate}% (PF {wfResult.inSample?.profitFactor}) vs OOS Win: {wfResult.outOfSample?.winRate}% (PF {wfResult.outOfSample?.profitFactor})</div>
             </div>
           )}
           <form onSubmit={handleSimulateStrategy} style={{ marginTop: '6px', paddingTop: '8px', borderTop: '1px solid var(--border-color)', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr) auto', gap: '6px', alignItems: 'end', fontSize: '10px' }}>
@@ -863,13 +859,13 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             Concept Edge Lab (Statistical Event Studies)
           </h3>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-            <select aria-label="Concept type" value={selectedConcept} onChange={(e) => setSelectedConcept(e.target.value)} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select aria-label="Concept type" value={selectedConcept} onChange={(e) => setSelectedConcept(e.target.value)} style={{ padding: '8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
               <option value="BREAK_OF_STRUCTURE">Break of Structure (BOS)</option>
               <option value="ORDER_BLOCK">Order Block (OB)</option>
               <option value="FAIR_VALUE_GAP">Fair Value Gap (FVG)</option>
               <option value="LIQUIDITY_SWEEP">Liquidity Sweep</option>
             </select>
-            <select aria-label="Forward horizon" value={horizonBars} onChange={(e) => setHorizonBars(Number(e.target.value))} style={{ padding: '8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+            <select aria-label="Forward horizon" value={horizonBars} onChange={(e) => setHorizonBars(Number(e.target.value))} style={{ padding: '8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
               <option value={1}>1 Bar Horizon</option>
               <option value={3}>3 Bars Horizon</option>
               <option value={5}>5 Bars Horizon</option>
@@ -907,10 +903,10 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
         </div>
 
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-purple)' }}>
+          <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-gold)' }}>
             Monte Carlo Sequence Risk (Real Journal Trades)
           </h3>
-          <button onClick={handleRunMonteCarlo} className="btn" style={{ background: 'var(--accent-purple)', color: '#fff', border: 'none' }}>
+          <button onClick={handleRunMonteCarlo} className="btn btn-primary">
             Run Sequence Drawdown Simulation
           </button>
           {mcSource && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Source: {mcSource}</div>}

@@ -52,7 +52,8 @@ import {
   authService,
   helpService,
   emaObserver,
-  kronosService
+  kronosService,
+  footprintService
 } from '../services/platformContainer.js';
 import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
@@ -607,6 +608,15 @@ apiRouter.get('/market/:symbol/microstructure', asyncHandler(async (req, res) =>
     ? await bybit.getDerivativesTelemetry(sym)
     : { available: false, symbol: sym, reason: 'Orderbook provider unavailable' };
   res.json({ data: telemetry });
+}));
+
+apiRouter.get('/market/:symbol/footprint', asyncHandler(async (req, res) => {
+  const sym = validateSymbolParam(req.params.symbol);
+  if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
+  const timeframe = String(req.query.timeframe || '5m');
+  const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 24));
+  const data = await footprintService.getFootprint(sym, timeframe, limit);
+  res.json({ data });
 }));
 
 apiRouter.get('/market/:symbol/liquidity-walls', asyncHandler(async (req, res) => {

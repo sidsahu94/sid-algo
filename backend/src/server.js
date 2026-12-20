@@ -30,6 +30,7 @@ import {
   calendarService,
   emaObserver,
   kronosService,
+  footprintService,
   setBroadcastHandler
 } from './services/platformContainer.js';
 
@@ -200,6 +201,7 @@ const pipeline = new IngestionPipeline(
       paperBroker.onTick(tick);
       autoTrader.onTick(tick);
       emaObserver.onTick(tick);
+      footprintService.onTick(tick);
     },
     onCandle: (candle) => {
       liveAnalyst.onMarketEvent({ ...candle, type: 'candle' });

@@ -137,7 +137,7 @@ export function OverviewView({
                   className={active ? 'btn btn-primary' : 'btn'}
                   style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}
                 >
-                  {active ? `✓ ${sym}` : `+ ${sym}`}
+                  {active ? `Selected: ${sym}` : `Add ${sym}`}
                 </button>
               );
             })}
@@ -204,7 +204,7 @@ export function OverviewView({
           </div>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <button type="button" onClick={() => onNavigate('/charts')} className="btn btn-primary" style={{ fontSize: '12px' }}>
-              Open Chart →
+              Open Chart
             </button>
             <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '12px' }}>
               Configure Risk
@@ -212,23 +212,16 @@ export function OverviewView({
           </div>
         </div>
 
-        <div className="responsive-3col" style={{ fontSize: '12px' }}>
-          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+        <div className="responsive-2col" style={{ fontSize: '12px' }}>
+          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
             <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Rationale</span>
             <strong style={{ fontWeight: 500 }}>{decision?.reason || market?.summary || 'Evaluating multi-timeframe bars…'}</strong>
           </div>
-          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk &amp; invalidation</span>
-            <strong style={{ fontWeight: 600 }}>{decision?.riskLevel || 'MODERATE'} Risk</strong>
+          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk &amp; execution posture</span>
+            <strong style={{ fontWeight: 600 }}>{decision?.riskLevel || 'MODERATE'} Risk · {execGate?.status ? execGate.status.replaceAll('_', ' ') : 'Safe Paper Practice'}</strong>
             <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {decision?.invalidation || 'No active setup — price invalidation level appears when setup qualifies'}
-            </div>
-          </div>
-          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Execution status</span>
-            <strong style={{ fontWeight: 600 }}>{execGate?.status ? execGate.status.replaceAll('_', ' ') : 'Safe Paper Practice'}</strong>
-            <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              Updated {updatedText} · Feed Quality {analysis?.dataHealth ?? dataHealth}/100
+              {decision?.invalidation || 'No active setup: invalidation level appears when setup qualifies.'} · Updated {updatedText} · Feed {analysis?.dataHealth ?? dataHealth}/100
             </div>
           </div>
         </div>
@@ -253,12 +246,12 @@ export function OverviewView({
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-gold)' }}>Active alerts</span>
-            <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '12px', cursor: 'pointer' }}>Manage Alerts →</button>
+            <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '12px', cursor: 'pointer' }}>Manage Alerts</button>
           </div>
           {recentAlerts.length > 0 ? (
             recentAlerts.map((al, idx) => (
-              <div key={al.id || idx} style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                <span><strong style={{ fontWeight: 600 }}>{al.symbol}</strong> — {al.message || al.condition}</span>
+              <div key={al.id || idx} style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                <span><strong style={{ fontWeight: 600 }}>{al.symbol}</strong>: {al.message || al.condition}</span>
                 <span className="mono" style={{ color: 'var(--text-muted)' }}>{al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}</span>
               </div>
             ))

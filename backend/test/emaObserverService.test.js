@@ -321,4 +321,66 @@ test('SmartAlertFilter, InteractionLifecycleManager, AlertCooldownManager & Magn
     config: { cooldownCandles10Ema: 1 }
   });
   assert.equal(freshRetest.action, 'DELIVER');
+
+  // 5. MAGNETIC_LINE_MOVING_AWAY delivers once after TOUCH and suppresses duplicate consecutive MOVED_AWAY
+  const magTouch = filter.evaluate({
+    symbol: 'ETHUSDT',
+    timeframe: '1H',
+    rawEvent: { category: 'MAGNETIC_LINE', eventType: 'MAGNETIC_LINE_TOUCH', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 3000,
+    ema10: 3010,
+    ema200: 3000,
+    atr: 25,
+    candleTimestamp: 20000,
+    barIndex: 80,
+    isClosedCandle: true,
+    config: { cooldownCandlesMagneticLine: 1 }
+  });
+  assert.equal(magTouch.action, 'DELIVER');
+
+  const magAwayFirst = filter.evaluate({
+    symbol: 'ETHUSDT',
+    timeframe: '1H',
+    rawEvent: { category: 'MAGNETIC_LINE', eventType: 'MAGNETIC_LINE_MOVING_AWAY', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 3045,
+    ema10: 3020,
+    ema200: 3000,
+    atr: 25,
+    candleTimestamp: 23600,
+    barIndex: 82,
+    isClosedCandle: true,
+    config: { cooldownCandlesMagneticLine: 1 }
+  });
+  assert.equal(magAwayFirst.action, 'DELIVER');
+
+  const magAwayDup = filter.evaluate({
+    symbol: 'ETHUSDT',
+    timeframe: '1H',
+    rawEvent: { category: 'MAGNETIC_LINE', eventType: 'MAGNETIC_LINE_MOVING_AWAY', state: 'CONFIRMED' },
+    regime: 'DIRECTIONAL',
+    price: 3060,
+    ema10: 3030,
+    ema200: 3000,
+    atr: 25,
+    candleTimestamp: 27200,
+    barIndex: 84,
+    isClosedCandle: true,
+    config: { cooldownCandlesMagneticLine: 1 }
+  });
+  assert.notEqual(magAwayDup.action, 'DELIVER');
+
+  // 6. _isEventTypeEnabled honors enableMagneticCrossover and enableRegimeChangeAlerts
+  const { EmaMarketObserverService: Svc } = await import('../src/services/emaObserver/EmaMarketObserverService.js');
+  const toggleSvc = new Svc({ db: null, providerRegistry: null, dataHealthTracker: null });
+  toggleSvc.configService.updateConfig({ enableMagneticCrossover: false, enableRegimeChangeAlerts: false });
+  let cfgOff = toggleSvc.configService.getConfig();
+  assert.equal(toggleSvc._isEventTypeEnabled('EMA10_CROSSED_ABOVE_MAGNETIC_LINE', cfgOff), false);
+  assert.equal(toggleSvc._isEventTypeEnabled('EMA10_CROSSED_BELOW_MAGNETIC_LINE', cfgOff), false);
+  assert.equal(toggleSvc._isEventTypeEnabled('REGIME_CHANGED', cfgOff), false);
+  toggleSvc.configService.updateConfig({ enableMagneticCrossover: true, enableRegimeChangeAlerts: true });
+  let cfgOn = toggleSvc.configService.getConfig();
+  assert.equal(toggleSvc._isEventTypeEnabled('EMA10_CROSSED_ABOVE_MAGNETIC_LINE', cfgOn), true);
+  assert.equal(toggleSvc._isEventTypeEnabled('REGIME_CHANGED', cfgOn), true);
 });

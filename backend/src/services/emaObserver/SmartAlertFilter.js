@@ -11,6 +11,7 @@ const LIFECYCLE_PRIORITIES = {
   REARMED: 0,
   EXITED_ZONE: 0,
   APPROACHING: 1,
+  MOVED_AWAY: 1,
   TOUCHED: 2,
   REJECTION_FORMING: 3,
   REJECTION_CONFIRMED: 4,
@@ -36,6 +37,7 @@ export class InteractionLifecycleManager {
         hasPreviouslyInteracted: false,
         eligibleForFreshRetest: false,
         exitedCandleCount: 0,
+        moveAwayEmittedSinceTouch: false,
         lastUpdatedCandleTs: 0,
         interactionOpenedAt: null
       });
@@ -113,16 +115,24 @@ export class InteractionLifecycleManager {
     else if (eventType.includes('SUSTAINED') || eventType.includes('CROSS') || eventType.includes('FOLLOW_THROUGH')) mappedStage = 'REJECTION_CONFIRMED';
 
     // Allow structural state upgrades within the active interaction (e.g. FORMING -> CONFIRMED, FAILED, INVALIDATED),
-    // but block repetitive same-level noise once primary interaction alert was already emitted.
+    // and allow one-shot MOVED_AWAY departure telemetry per zone exit,
+    // while blocking repetitive same-level noise once primary interaction alert was already emitted.
     const currPrio = LIFECYCLE_PRIORITIES[st.lifecycleState] ?? 0;
     const nextPrio = LIFECYCLE_PRIORITIES[mappedStage] ?? 1;
+    const isDuplicateMoveAway = mappedStage === 'MOVED_AWAY' && (st.moveAwayEmittedSinceTouch || st.lifecycleState === 'MOVED_AWAY');
+    const allowMoveAway = mappedStage === 'MOVED_AWAY' && !st.moveAwayEmittedSinceTouch;
 
-    if (st.primaryAlertEmitted && nextPrio <= currPrio && nextPrio <= LIFECYCLE_PRIORITIES.TOUCHED) {
+    if (isDuplicateMoveAway || (!allowMoveAway && st.primaryAlertEmitted && nextPrio <= currPrio && nextPrio <= LIFECYCLE_PRIORITIES.TOUCHED)) {
       return { allowed: false, reason: 'SAME_CONTINUOUS_INTERACTION', interactionState: st.lifecycleState };
     }
 
     st.lifecycleState = mappedStage;
     st.hasPreviouslyInteracted = true;
+    if (mappedStage === 'MOVED_AWAY') {
+      st.moveAwayEmittedSinceTouch = true;
+    } else {
+      st.moveAwayEmittedSinceTouch = false;
+    }
     if (mappedStage !== 'APPROACHING' && mappedStage !== 'MOVED_AWAY') {
       st.primaryAlertEmitted = true;
     }

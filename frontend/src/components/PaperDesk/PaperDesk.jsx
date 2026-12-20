@@ -392,7 +392,7 @@ export function PaperDesk({
         throw new Error('Operator authentication required');
       }
       if (!res.ok) throw new Error('Kill switch call failed');
-      onNotice?.(active ? 'Kill switch released — risk firewall re-armed' : 'EMERGENCY KILL SWITCH ACTIVATED — Bot paused & positions flattened', active ? 'info' : 'error');
+      onNotice?.(active ? 'Kill switch released: risk firewall re-armed' : 'EMERGENCY KILL SWITCH ACTIVATED: Bot paused & positions flattened', active ? 'info' : 'error');
       await loadConfig();
       onRefreshPortfolio?.();
     } catch (err) {
@@ -627,7 +627,7 @@ export function PaperDesk({
 
       {killActive && (
         <div role="alert" style={{ padding: '12px 16px', background: 'rgba(240, 100, 100, 0.14)', border: '1px solid var(--accent-red)', borderRadius: '8px', color: 'var(--accent-red)', fontSize: '12px', fontWeight: 600 }}>
-          Global Emergency Kill Switch is active — automated execution paused and all new orders blocked by Risk Firewall.
+          Global Emergency Kill Switch is active: automated execution paused and all new orders blocked by Risk Firewall.
         </div>
       )}
 
@@ -704,7 +704,7 @@ export function PaperDesk({
         <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
             <h3 className="mono" style={{ fontSize: '13px', fontWeight: 600, color: botEnabled ? 'var(--accent-green)' : 'var(--accent-gold)' }}>
-              Auto-Algo Engine — Evaluated {autoTraderStatus.stats.evaluatedSignals} · Executed {autoTraderStatus.stats.executedOrders} · BE Locks {autoTraderStatus.stats.breakevenMoves}
+              Auto-Algo Engine: Evaluated {autoTraderStatus.stats.evaluatedSignals} · Executed {autoTraderStatus.stats.executedOrders} · BE Locks {autoTraderStatus.stats.breakevenMoves}
             </h3>
             {botDraft && (
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px' }}>
@@ -718,7 +718,7 @@ export function PaperDesk({
           {(autoTraderStatus.recentDecisions || []).length > 0 && (
             <div style={{ display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}>
               {autoTraderStatus.recentDecisions.slice(0, 6).map(d => (
-                <div key={d.id} style={{ minWidth: '210px', padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px', borderLeft: `3px solid ${d.action === 'EXECUTED' ? '#10b981' : d.action === 'BREAKEVEN_LOCKED' ? '#06b6d4' : '#f59e0b'}` }}>
+                <div key={d.id} style={{ minWidth: '210px', padding: '7px 9px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '11px', border: `1px solid ${d.action === 'EXECUTED' ? 'var(--accent-green)' : d.action === 'BREAKEVEN_LOCKED' ? 'var(--accent-cyan)' : 'var(--accent-amber)'}` }}>
                   <div style={{ fontWeight: 700 }}>{d.action} • {d.symbol}</div>
                   <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{d.reason}</div>
                 </div>
@@ -736,7 +736,7 @@ export function PaperDesk({
           </h3>
           {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
-              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong> — switch to MANUAL (PAPER) or SHADOW mode.</span>
+              <span>Operating Mode is <strong>ANALYSIS_ONLY</strong>: switch to MANUAL (PAPER) or SHADOW mode.</span>
               {onSetOperatingMode && (
                 <div style={{ display: 'flex', gap: '6px' }}>
                   <button
@@ -762,18 +762,18 @@ export function PaperDesk({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             <div>
               <label htmlFor="po-sym" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SYMBOL</label>
-              <input id="po-sym" value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input id="po-sym" value={symbol} onChange={e => setSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label htmlFor="po-side" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>SIDE</label>
-              <select id="po-side" value={side} onChange={e => setSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select id="po-side" value={side} onChange={e => setSide(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="BUY">BUY (LONG)</option>
                 <option value="SELL">SELL (SHORT)</option>
               </select>
             </div>
             <div>
               <label htmlFor="po-otype" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ORDER TYPE</label>
-              <select id="po-otype" value={orderType} onChange={e => setOrderType(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select id="po-otype" value={orderType} onChange={e => setOrderType(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="MARKET">MARKET</option>
                 <option value="LIMIT">LIMIT</option>
                 <option value="STOP_MARKET">STOP MARKET</option>
@@ -783,12 +783,12 @@ export function PaperDesk({
             {orderType === 'STOP_LIMIT' && (
               <div>
                 <label htmlFor="po-stop-px" style={{ fontSize: '10px', color: 'var(--accent-gold)' }}>STOP TRIGGER PRICE</label>
-                <input id="po-stop-px" type="number" step="any" placeholder={String(entryPrice)} value={stopPrice} onChange={e => setStopPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--accent-gold)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+                <input id="po-stop-px" type="number" step="any" placeholder={String(entryPrice)} value={stopPrice} onChange={e => setStopPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--accent-gold)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
               </div>
             )}
             <div>
               <label htmlFor="po-tif" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TIME IN FORCE</label>
-              <select id="po-tif" value={timeInForce} onChange={e => setTimeInForce(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select id="po-tif" value={timeInForce} onChange={e => setTimeInForce(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="GTC">GTC</option>
                 <option value="IOC">IOC</option>
                 <option value="DAY">DAY</option>
@@ -796,23 +796,23 @@ export function PaperDesk({
             </div>
             <div>
               <label htmlFor="po-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ENTRY PRICE</label>
-              <input id="po-entry" type="number" step="any" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              <input id="po-entry" type="number" step="any" value={entryPrice} onChange={e => setEntryPrice(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
             <div>
               <label htmlFor="po-sl" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>STOP LOSS</label>
-              <input id="po-sl" type="number" step="any" value={stopLoss} onChange={e => setStopLoss(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              <input id="po-sl" type="number" step="any" value={stopLoss} onChange={e => setStopLoss(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
             <div style={{ gridColumn: '1 / span 2' }}>
               <label htmlFor="po-tp" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>TAKE PROFIT TARGET</label>
-              <input id="po-tp" type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              <input id="po-tp" type="number" step="any" value={takeProfit} onChange={e => setTakeProfit(e.target.value)} style={{ width: '100%', padding: '7px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
             <div>
               <label htmlFor="po-tp1" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OCO TP1 (50% + BE) OPT</label>
-              <input id="po-tp1" type="number" step="any" placeholder="Optional" value={tp1} onChange={e => setTp1(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              <input id="po-tp1" type="number" step="any" placeholder="Optional" value={tp1} onChange={e => setTp1(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
             <div>
               <label htmlFor="po-tp2" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>OCO TP2 FINAL OPT</label>
-              <input id="po-tp2" type="number" step="any" placeholder="Optional" value={tp2} onChange={e => setTp2(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
+              <input id="po-tp2" type="number" step="any" placeholder="Optional" value={tp2} onChange={e => setTp2(e.target.value)} style={{ width: '100%', padding: '6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontFamily: 'var(--font-mono)' }} />
             </div>
             <div style={{ gridColumn: '1 / span 2', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px' }}>
               <input id="po-trail" type="checkbox" checked={trailOnSubmit} onChange={e => setTrailOnSubmit(e.target.checked)} />
@@ -859,7 +859,7 @@ export function PaperDesk({
                     disabled={!wsHealthy}
                     style={{ marginTop: '6px', padding: '10px', background: wsHealthy ? '#10b981' : '#334155', color: wsHealthy ? '#030712' : '#94a3b8', border: 'none', borderRadius: '4px', fontWeight: 800, cursor: wsHealthy ? 'pointer' : 'not-allowed' }}
                   >
-                    {wsHealthy ? '2. SUBMIT VERIFIED PAPER ORDER' : '2. FEED RECONNECTING — SUBMISSION PAUSED'}
+                    {wsHealthy ? '2. SUBMIT VERIFIED PAPER ORDER' : '2. FEED RECONNECTING: SUBMISSION PAUSED'}
                   </button>
                 </>
               )}
@@ -888,7 +888,7 @@ export function PaperDesk({
               className="btn"
               style={{ padding: '3px 8px', fontSize: '10px' }}
             >
-              ⚖ Reconcile Positions
+              Reconcile Positions
             </button>
           </div>
           {(portfolio?.pendingOrders?.length || 0) > 0 && (
@@ -1087,8 +1087,8 @@ export function PaperDesk({
             Algorithmic Strategy Registry &amp; Builder ({strategies.filter(s => s.enabled).length}/{strategies.length} Active)
           </h3>
           <form onSubmit={handleCreateStrategy} style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            <input placeholder="New strategy name..." value={newStrat.name} onChange={e => setNewStrat({ ...newStrat, name: e.target.value })} style={{ padding: '4px 8px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
-            <select value={newStrat.category} onChange={e => setNewStrat({ ...newStrat, category: e.target.value })} style={{ padding: '4px 6px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+            <input placeholder="New strategy name..." value={newStrat.name} onChange={e => setNewStrat({ ...newStrat, name: e.target.value })} style={{ padding: '4px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+            <select value={newStrat.category} onChange={e => setNewStrat({ ...newStrat, category: e.target.value })} style={{ padding: '4px 6px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
               <option value="SMC_ICT">SMC/ICT</option>
               <option value="BREAKOUT">Breakout</option>
               <option value="TREND_FOLLOWING">Trend Following</option>
@@ -1126,19 +1126,19 @@ export function PaperDesk({
           <form onSubmit={handleSaveEditedStrategy} style={{ marginTop: '8px', padding: '10px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', border: '1px solid var(--accent-cyan)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', fontSize: '11px' }}>
             <div>
               <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>NAME</label>
-              <input value={editingStrat.name} onChange={e => setEditingStrat({ ...editingStrat, name: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input value={editingStrat.name} onChange={e => setEditingStrat({ ...editingStrat, name: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN SCORE</label>
-              <input type="number" min="40" max="100" value={editingStrat.minConfluence} onChange={e => setEditingStrat({ ...editingStrat, minConfluence: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input type="number" min="40" max="100" value={editingStrat.minConfluence} onChange={e => setEditingStrat({ ...editingStrat, minConfluence: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>MIN R:R</label>
-              <input type="number" step="0.1" min="1" max="10" value={editingStrat.minRRR} onChange={e => setEditingStrat({ ...editingStrat, minRRR: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+              <input type="number" step="0.1" min="1" max="10" value={editingStrat.minRRR} onChange={e => setEditingStrat({ ...editingStrat, minRRR: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
             </div>
             <div>
               <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SESSION FILTER</label>
-              <select value={editingStrat.sessionFilter || 'ALL_SESSIONS'} onChange={e => setEditingStrat({ ...editingStrat, sessionFilter: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <select value={editingStrat.sessionFilter || 'ALL_SESSIONS'} onChange={e => setEditingStrat({ ...editingStrat, sessionFilter: e.target.value })} style={{ width: '100%', padding: '5px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
                 <option value="ALL_SESSIONS">ALL SESSIONS</option>
                 <option value="LONDON_NY">LONDON + NY</option>
                 <option value="NY_ONLY">NY KILLZONE</option>
