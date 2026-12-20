@@ -76,7 +76,7 @@ export class SwissquoteProvider extends MarketDataProvider {
     this.subscribers = new Set();
     this.subscribedSymbols = new Set();
     this.pollTimer = null;
-    this.isPolling = false;
+    this.inFlightSymbols = new Set();
     this.lastQuoteBySym = new Map();
     this.errorBackoffMs = 300;
     this.backoffUntil = 0;
@@ -194,63 +194,68 @@ export class SwissquoteProvider extends MarketDataProvider {
     };
   }
 
-  async _pollOnce(onError) {
-    if (this.isPolling || this.subscribedSymbols.size === 0) return;
+  _emitTickOrHeartbeat(tick) {
+    const prev = this.lastQuoteBySym.get(tick.symbol);
+    const changed = !prev
+      || prev.bid !== tick.bid
+      || prev.ask !== tick.ask
+      || prev.timestamp !== tick.timestamp;
+
+    if (!changed) {
+      if (this._heartbeatCallbacks) {
+        for (const hb of this._heartbeatCallbacks) {
+          try { hb(tick.symbol); } catch {}
+        }
+      }
+      return;
+    }
+
+    this.lastQuoteBySym.set(tick.symbol, {
+      bid: tick.bid,
+      ask: tick.ask,
+      timestamp: tick.timestamp,
+      fetchedAt: Date.now()
+    });
+
+    for (const sub of this.subscribers) {
+      try { sub(tick); } catch (e) { console.warn('[SwissquoteProvider] subscriber error:', e.message); }
+    }
+  }
+
+  _pollOnce(onError) {
+    if (this.subscribedSymbols.size === 0) return;
     if (Date.now() < this.backoffUntil) return;
 
-    this.isPolling = true;
-    const targets = Array.from(this.subscribedSymbols);
+    const targets = Array.from(this.subscribedSymbols).filter((sym) => !this.inFlightSymbols.has(sym));
+    if (targets.length === 0) return;
 
-    try {
-      const results = await Promise.allSettled(
-        targets.map((sym) => this.fetchLatestQuote(sym, 1400))
-      );
+    let pending = targets.length;
+    let anySuccess = false;
 
-      let anySuccess = false;
-      for (const item of results) {
-        if (item.status !== 'fulfilled' || !item.value) continue;
-        anySuccess = true;
-        const tick = item.value;
-        const prev = this.lastQuoteBySym.get(tick.symbol);
-        const changed = !prev
-          || prev.bid !== tick.bid
-          || prev.ask !== tick.ask
-          || prev.timestamp !== tick.timestamp;
-
-        if (!changed) {
-          if (this._heartbeatCallbacks) {
-            for (const hb of this._heartbeatCallbacks) {
-              try { hb(tick.symbol); } catch {}
+    for (const sym of targets) {
+      this.inFlightSymbols.add(sym);
+      this.fetchLatestQuote(sym, 1200)
+        .then((tick) => {
+          if (tick) {
+            anySuccess = true;
+            this._emitTickOrHeartbeat(tick);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          this.inFlightSymbols.delete(sym);
+          pending -= 1;
+          if (pending === 0) {
+            if (anySuccess) {
+              this.errorBackoffMs = 250;
+              this.backoffUntil = 0;
+            } else {
+              this.errorBackoffMs = Math.min(10000, Math.max(400, this.errorBackoffMs) * 2);
+              this.backoffUntil = Date.now() + this.errorBackoffMs;
+              if (onError) onError(new Error('All Swissquote polls returned empty/unavailable'));
             }
           }
-          continue;
-        }
-        this.lastQuoteBySym.set(tick.symbol, {
-          bid: tick.bid,
-          ask: tick.ask,
-          timestamp: tick.timestamp,
-          fetchedAt: Date.now()
         });
-
-        for (const sub of this.subscribers) {
-          try { sub(tick); } catch (e) { console.warn('[SwissquoteProvider] subscriber error:', e.message); }
-        }
-      }
-
-      if (anySuccess) {
-        this.errorBackoffMs = 500;
-        this.backoffUntil = 0;
-      } else {
-        this.errorBackoffMs = Math.min(10000, Math.max(500, this.errorBackoffMs) * 2);
-        this.backoffUntil = Date.now() + this.errorBackoffMs;
-        if (onError) onError(new Error('All Swissquote polls returned empty/unavailable'));
-      }
-    } catch (err) {
-      this.errorBackoffMs = Math.min(10000, Math.max(500, this.errorBackoffMs) * 2);
-      this.backoffUntil = Date.now() + this.errorBackoffMs;
-      if (onError) onError(err);
-    } finally {
-      this.isPolling = false;
     }
   }
 

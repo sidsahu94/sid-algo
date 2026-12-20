@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 import { Chart } from './Chart.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 import { useFootprint } from '../../hooks/useFootprint.js';
@@ -12,6 +13,7 @@ export function ChartsPage({
   setSelectedTimeframe,
   watchlist = [],
   candles = [],
+  activeTick = null,
   analysis,
   dataMode,
   dataHealth,
@@ -22,7 +24,7 @@ export function ChartsPage({
   tradeMarkers
 }) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
-  const [menuAlignLeft, setMenuAlignLeft] = useState(false);
+  const [menuStyle, setMenuStyle] = useState({ left: 0, right: 'auto' });
   const menuWrapRef = useRef(null);
   const { forecast: kronosForecast, loading: kronosLoading, error: kronosError, runForecast: runKronosForecast } = useKronosForecast({
     symbol: selectedSymbol,
@@ -56,14 +58,24 @@ export function ChartsPage({
   const handleToggleTools = () => {
     if (!toolsExpanded && menuWrapRef.current) {
       const rect = menuWrapRef.current.getBoundingClientRect();
-      // Anchor left if right-aligning would push the 220px menu off the left screen edge
-      setMenuAlignLeft(rect.right < 235 || rect.left < 180);
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+      const menuWidth = Math.min(220, vw - 24);
+      if (rect.right - menuWidth >= 12) {
+        setMenuStyle({ right: 0, left: 'auto', width: `${menuWidth}px` });
+      } else {
+        const clampedLeft = Math.max(12 - rect.left, Math.min(0, vw - 12 - rect.left - menuWidth));
+        setMenuStyle({ left: `${clampedLeft}px`, right: 'auto', width: `${menuWidth}px` });
+      }
     }
     setToolsExpanded((v) => !v);
   };
 
   const popular = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
   const symbolOptions = Array.from(new Set([selectedSymbol, ...popular, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
+  const liveQuote = activeTick?.symbol === selectedSymbol
+    ? activeTick
+    : watchlist.find((w) => w.symbol === selectedSymbol);
+  const quotePrec = analysis?.precision ?? getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-primary)' }}>
@@ -74,12 +86,23 @@ export function ChartsPage({
             aria-label="Chart instrument"
             value={selectedSymbol}
             onChange={(e) => setSelectedSymbol(e.target.value)}
-            style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px' }}
+            style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }}
           >
             {symbolOptions.map((sym) => (
               <option key={sym} value={sym}>{sym}</option>
             ))}
           </select>
+
+          {Number.isFinite(liveQuote?.price) && (
+            <div className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+              <strong style={{ color: 'var(--text-main)' }}>{Number(liveQuote.price).toFixed(quotePrec)}</strong>
+              {Number.isFinite(liveQuote?.bid) && Number.isFinite(liveQuote?.ask) && (
+                <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
+                  B {Number(liveQuote.bid).toFixed(quotePrec)} / A {Number(liveQuote.ask).toFixed(quotePrec)}
+                </span>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
             {TIMEFRAMES.map((tf) => (
@@ -105,7 +128,7 @@ export function ChartsPage({
           </div>
         </div>
 
-        <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
             disabled={kronosLoading}
@@ -125,45 +148,48 @@ export function ChartsPage({
             {kronosLoading ? 'Kronos Forecasting…' : 'Kronos Forecast'}
           </button>
 
-          <button
-            type="button"
-            onClick={handleToggleTools}
-            className="btn"
-            style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
-          >
-            Indicators &amp; Layers ({Object.values(overlays).filter(Boolean).length}) ▾
-          </button>
+          <div ref={menuWrapRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              onClick={handleToggleTools}
+              aria-expanded={toolsExpanded}
+              className="btn"
+              style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
+            >
+              Indicators &amp; Layers ({Object.values(overlays).filter(Boolean).length}) ▾
+            </button>
 
-          {toolsExpanded && (
-            <div style={{ position: 'absolute', ...(menuAlignLeft ? { left: 0, right: 'auto' } : { right: 0, left: 'auto' }), top: '34px', width: '220px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {[
-                { key: 'ema', label: 'EMA (20 / 50)' },
-                { key: 'sr', label: 'Support & Resistance' },
-                { key: 'bollinger', label: 'Bollinger Bands' },
-                { key: 'keltner', label: 'Keltner Channels' },
-                { key: 'rsi', label: 'RSI(14) Sub-Pane' },
-                { key: 'smc', label: 'Market Structure / OB / FVG' },
-                { key: 'plan', label: 'Trade Entry / SL / TP' },
-                { key: 'footprint', label: 'Footprint (Bid x Ask)' },
-                { key: 'kronos', label: 'Kronos K-Line Forecast' }
-              ].map((ov) => (
-                <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(overlays[ov.key])}
-                    onChange={() => {
-                      const nextOn = !overlays[ov.key];
-                      toggleOverlay?.(ov.key);
-                      if (ov.key === 'kronos' && nextOn && !kronosForecast && !kronosLoading) {
-                        runKronosForecast({ predLen: 16 });
-                      }
-                    }}
-                  />
-                  {ov.label}
-                </label>
-              ))}
-            </div>
-          )}
+            {toolsExpanded && (
+              <div style={{ position: 'absolute', ...menuStyle, top: '34px', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '4px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {[
+                  { key: 'ema', label: 'EMA (20 / 50)' },
+                  { key: 'sr', label: 'Support & Resistance' },
+                  { key: 'bollinger', label: 'Bollinger Bands' },
+                  { key: 'keltner', label: 'Keltner Channels' },
+                  { key: 'rsi', label: 'RSI(14) Sub-Pane' },
+                  { key: 'smc', label: 'Market Structure / OB / FVG' },
+                  { key: 'plan', label: 'Trade Entry / SL / TP' },
+                  { key: 'footprint', label: 'Footprint (Bid x Ask)' },
+                  { key: 'kronos', label: 'Kronos K-Line Forecast' }
+                ].map((ov) => (
+                  <label key={ov.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(overlays[ov.key])}
+                      onChange={() => {
+                        const nextOn = !overlays[ov.key];
+                        toggleOverlay?.(ov.key);
+                        if (ov.key === 'kronos' && nextOn && !kronosForecast && !kronosLoading) {
+                          runKronosForecast({ predLen: 16 });
+                        }
+                      }}
+                    />
+                    {ov.label}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

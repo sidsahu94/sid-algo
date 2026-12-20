@@ -9,6 +9,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
@@ -111,6 +112,71 @@ app.use(cors({
   credentials: true
 }));
 app.use(express.json({ limit: '128kb' }));
+
+// Lightweight native Gzip compression for JSON & text assets >= 1KB (zero external dependencies)
+const COMPRESSIBLE_CT = /^(application\/json|application\/javascript|text\/)/i;
+app.use((req, res, next) => {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (!acceptEnc.includes('gzip') || req.method === 'HEAD') return next();
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    let jsonStr;
+    try {
+      jsonStr = JSON.stringify(body);
+    } catch {
+      return origJson(body);
+    }
+    const raw = Buffer.from(jsonStr || 'null', 'utf8');
+    if (raw.length < 1024 || res.headersSent) {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Length', raw.length);
+      }
+      return res.end(raw);
+    }
+    zlib.gzip(raw, (err, gz) => {
+      if (err || res.headersSent) {
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.setHeader('Content-Length', raw.length);
+          res.end(raw);
+        }
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.setHeader('Content-Length', gz.length);
+      res.end(gz);
+    });
+    return res;
+  };
+
+  const origSend = res.send.bind(res);
+  res.send = (chunk) => {
+    const ct = String(res.getHeader('Content-Type') || '');
+    if (
+      res.headersSent
+      || res.getHeader('Content-Encoding')
+      || (!Buffer.isBuffer(chunk) && typeof chunk !== 'string')
+      || (ct && !COMPRESSIBLE_CT.test(ct))
+    ) {
+      return origSend(chunk);
+    }
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+    if (buf.length < 1024) return origSend(chunk);
+    zlib.gzip(buf, (err, gz) => {
+      if (err || res.headersSent) return origSend(chunk);
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.removeHeader('Content-Length');
+      res.end(gz);
+    });
+    return res;
+  };
+  next();
+});
 
 // Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + GET reads (300/min)
 const rateBuckets = new Map();
@@ -310,7 +376,7 @@ let swissquotePromotedToYahoo = false;
 if (swissquote && swissquoteSymbols.length > 0) {
   swissquote.subscribe({
     symbols: swissquoteSymbols,
-    pollIntervalMs: 500,
+    pollIntervalMs: 250,
     onData: (event) => {
       lastSwissquoteOkAt = Date.now();
       routeMarketEvent(event, 'swissquote-bbo');

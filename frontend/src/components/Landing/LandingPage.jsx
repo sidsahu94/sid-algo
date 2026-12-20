@@ -132,6 +132,7 @@ export function LandingPage({
         </div>
       </header>
 
+      <main>
       {/* Hero Section */}
       <section id="top" className="landing-container" style={{ paddingTop: '48px', paddingBottom: '48px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '32px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -304,6 +305,7 @@ export function LandingPage({
           ))}
         </div>
       </section>
+      </main>
 
       <footer style={{ borderTop: '1px solid var(--border-color)', padding: '20px 24px', background: 'var(--bg-secondary)' }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -312,12 +314,20 @@ export function LandingPage({
             <span>SID ALGO: Quantitative Research &amp; Risk Workstation</span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => onNavigate('/terms')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>
+            <a
+              href="/terms"
+              onClick={(e) => { e.preventDefault(); onNavigate('/terms'); }}
+              style={{ color: 'var(--accent-silver)', textDecoration: 'none', fontSize: '12px' }}
+            >
               Terms of Service
-            </button>
-            <button type="button" onClick={() => onNavigate('/privacy')} style={{ background: 'none', border: 'none', color: 'var(--accent-silver)', cursor: 'pointer', fontSize: '12px' }}>
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => { e.preventDefault(); onNavigate('/privacy'); }}
+              style={{ color: 'var(--accent-silver)', textDecoration: 'none', fontSize: '12px' }}
+            >
               Privacy Policy
-            </button>
+            </a>
             <span>Paper sandbox by default</span>
           </div>
         </div>

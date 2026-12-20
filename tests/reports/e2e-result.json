@@ -5,7 +5,7 @@
   ],
   "exitCode": 0,
   "ok": true,
-  "durationMs": 14245,
+  "durationMs": 2926,
   "total": 2,
   "passed": 1,
   "failed": 0,
@@ -16,5 +16,5 @@
     "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
   ],
   "coverage": null,
-  "rawTap": "TAP version 13\n# [YahooProvider] Chart fetch failed for XAUUSD (GC=F): The operation was aborted due to timeout\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 12520.2311\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 2.069\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 13881.0911\n"
+  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 1959.1094\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 6.2163\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 2794.4477\n"
 }

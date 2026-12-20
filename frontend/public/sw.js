@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sid-algo-shell-v9';
+const CACHE_NAME = 'sid-algo-shell-v10';
 const MAX_CACHE_ENTRIES = 80;
 const PRECACHE_URLS = [
   '/',
@@ -62,7 +62,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('/index.html') || new Response('Offline — reconnect for live market feeds.', { status: 503 }))
+        .catch(() => caches.match('/index.html') || new Response('Offline: reconnect for live market feeds.', { status: 503 }))
     );
     return;
   }

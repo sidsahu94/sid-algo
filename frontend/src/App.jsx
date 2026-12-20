@@ -87,6 +87,7 @@ export function App() {
     addSymbol,
     removeSymbol,
     candles,
+    activeTick,
     analysis,
     loadAnalysis,
     paperPortfolio,
@@ -751,6 +752,7 @@ export function App() {
                   setSelectedTimeframe={setSelectedTimeframe}
                   watchlist={watchlist}
                   candles={candles}
+                  activeTick={activeTick}
                   analysis={analysis}
                   dataMode={dataMode}
                   dataHealth={dataHealth}
@@ -780,6 +782,7 @@ export function App() {
                   setSelectedTimeframe={setSelectedTimeframe}
                   watchlist={watchlist}
                   candles={candles}
+                  activeTick={activeTick}
                   analysis={analysis}
                   dataMode={dataMode}
                   dataHealth={dataHealth}

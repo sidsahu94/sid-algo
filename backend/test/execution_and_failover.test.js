@@ -7,6 +7,7 @@ import { RiskFirewallService } from '../src/services/RiskFirewallService.js';
 import { JournalService } from '../src/services/JournalService.js';
 import { CalendarService } from '../src/services/CalendarService.js';
 import { BybitProvider } from '../src/providers/BybitProvider.js';
+import { SwissquoteProvider } from '../src/providers/SwissquoteProvider.js';
 import { providerRegistry } from '../src/providers/ProviderRegistry.js';
 import { db } from '../src/database/db.js';
 
@@ -185,6 +186,59 @@ test('BybitProvider L2 Microstructure Failover & Empty Book Protection', async (
   }
 });
 
+test('SwissquoteProvider dispatches fast symbols immediately without blocking on slower pairs', async () => {
+  const sq = new SwissquoteProvider();
+  const originalFetch = sq.fetchLatestQuote.bind(sq);
+  const emitted = [];
+  const heartbeats = [];
+  const start = Date.now();
+  let xauLatency = Infinity;
+
+  try {
+    sq.fetchLatestQuote = async (sym) => {
+      if (sym === 'USOIL') {
+        await new Promise((r) => setTimeout(r, 250));
+        return {
+          type: 'tick', symbol: 'USOIL', price: 70.1, bid: 70.08, ask: 70.12,
+          spread: 0.04, timestamp: 1700000000100, feed: 'swissquote-bbo', dataMode: 'LIVE', isSynthetic: false
+        };
+      }
+      await new Promise((r) => setTimeout(r, 15));
+      return {
+        type: 'tick', symbol: 'XAUUSD', price: 3805.2, bid: 3805.0, ask: 3805.4,
+        spread: 0.4, timestamp: 1700000000100, feed: 'swissquote-bbo', dataMode: 'LIVE', isSynthetic: false
+      };
+    };
+
+    const unsub = sq.subscribe({
+      symbols: ['XAUUSD', 'USOIL'],
+      pollIntervalMs: 1000,
+      onData: (tick) => {
+        emitted.push(tick);
+        if (tick.symbol === 'XAUUSD') xauLatency = Date.now() - start;
+      },
+      onHeartbeat: (sym) => heartbeats.push(sym)
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(emitted.some((t) => t.symbol === 'XAUUSD'), 'Fast XAUUSD tick must emit before slow 250ms USOIL finishes');
+    assert.ok(xauLatency < 180, `Expected non-blocking XAUUSD dispatch <180ms, got ${xauLatency}ms`);
+
+    await new Promise((r) => setTimeout(r, 250));
+    assert.ok(emitted.some((t) => t.symbol === 'USOIL'));
+
+    // Subsequent poll with identical timestamp/bid/ask should trigger heartbeat instead of duplicate tick
+    const beforeCount = emitted.length;
+    sq._pollOnce();
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(emitted.length, beforeCount);
+    assert.ok(heartbeats.includes('XAUUSD'));
+    unsub();
+  } finally {
+    sq.fetchLatestQuote = originalFetch;
+  }
+});
+
 test('CalendarService: Mirror Failover & CACHED_WEEKLY Retention', async () => {
   const cal = new CalendarService();
   const originalFetch = globalThis.fetch;
@@ -211,5 +265,58 @@ test('CalendarService: Mirror Failover & CACHED_WEEKLY Retention', async () => {
     assert.equal(cal.source, 'CACHED_WEEKLY');
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test('SwissquoteProvider dispatches fast symbols immediately without blocking on slower pairs', async () => {
+  const sq = new SwissquoteProvider();
+  const originalFetch = sq.fetchLatestQuote.bind(sq);
+  const emitted = [];
+  const heartbeats = [];
+  const start = Date.now();
+  let xauLatency = Infinity;
+
+  try {
+    sq.fetchLatestQuote = async (sym) => {
+      if (sym === 'USOIL') {
+        await new Promise((r) => setTimeout(r, 250));
+        return {
+          type: 'tick', symbol: 'USOIL', price: 70.1, bid: 70.08, ask: 70.12,
+          spread: 0.04, timestamp: 1700000000100, feed: 'swissquote-bbo', dataMode: 'LIVE', isSynthetic: false
+        };
+      }
+      await new Promise((r) => setTimeout(r, 15));
+      return {
+        type: 'tick', symbol: 'XAUUSD', price: 3805.2, bid: 3805.0, ask: 3805.4,
+        spread: 0.4, timestamp: 1700000000100, feed: 'swissquote-bbo', dataMode: 'LIVE', isSynthetic: false
+      };
+    };
+
+    const unsub = sq.subscribe({
+      symbols: ['XAUUSD', 'USOIL'],
+      pollIntervalMs: 1000,
+      onData: (tick) => {
+        emitted.push(tick);
+        if (tick.symbol === 'XAUUSD') xauLatency = Date.now() - start;
+      },
+      onHeartbeat: (sym) => heartbeats.push(sym)
+    });
+
+    await new Promise((r) => setTimeout(r, 100));
+    assert.ok(emitted.some((t) => t.symbol === 'XAUUSD'), 'Fast XAUUSD tick must emit before slow 250ms USOIL finishes');
+    assert.ok(xauLatency < 180, `Expected non-blocking XAUUSD dispatch <180ms, got ${xauLatency}ms`);
+
+    await new Promise((r) => setTimeout(r, 250));
+    assert.ok(emitted.some((t) => t.symbol === 'USOIL'));
+
+    // Subsequent poll with identical timestamp/bid/ask should trigger heartbeat instead of duplicate tick
+    const beforeCount = emitted.length;
+    sq._pollOnce();
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(emitted.length, beforeCount);
+    assert.ok(heartbeats.includes('XAUUSD'));
+    unsub();
+  } finally {
+    sq.fetchLatestQuote = originalFetch;
   }
 });
