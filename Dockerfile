@@ -1,4 +1,4 @@
-FROM node:22-alpine AS builder
+FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 
 COPY package.json package-lock.json* ./
@@ -12,19 +12,29 @@ RUN npm ci --workspaces --include-workspace-root=true
 COPY . .
 RUN npm run build && npm prune --omit=dev --workspaces --include-workspace-root=true
 
-FROM node:22-alpine AS runtime
+FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=5000
 ENV HOST=0.0.0.0
+ENV KRONOS_AUTO_START=true
 
-COPY --from=builder --chown=node:node /app/package.json ./package.json
-COPY --from=builder --chown=node:node /app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /app/packages ./packages
-COPY --from=builder --chown=node:node /app/backend ./backend
-COPY --from=builder --chown=node:node /app/database ./database
-COPY --from=builder --chown=node:node /app/frontend/dist ./frontend/dist
-COPY --from=builder --chown=node:node /app/frontend/package.json ./frontend/package.json
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv wget ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/packages ./packages
+COPY --from=builder /app/backend ./backend
+COPY --from=builder /app/database ./database
+COPY --from=builder /app/frontend/dist ./frontend/dist
+COPY --from=builder /app/frontend/package.json ./frontend/package.json
+COPY --from=builder /app/services/kronos ./services/kronos
+
+RUN python3 -m venv /app/services/kronos/.venv \
+  && /app/services/kronos/.venv/bin/pip install --no-cache-dir --upgrade pip \
+  && /app/services/kronos/.venv/bin/pip install --no-cache-dir -r /app/services/kronos/requirements.txt \
+  && chown -R node:node /app
 
 USER node
 EXPOSE 5000

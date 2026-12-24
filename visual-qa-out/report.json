@@ -1,0 +1,55 @@
+{
+  "url": "http://127.0.0.1:5055/",
+  "viewports": {
+    "desktop-1440": {
+      "screenshot": "c:\\Users\\DELL\\Desktop\\trading-platform\\visual-qa-out\\desktop-1440.png",
+      "consoleErrors": [],
+      "failedRequests": [],
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "scrollWidth": 1440,
+      "horizontalOverflow": false,
+      "clippedCount": 0,
+      "clippedElements": [],
+      "tinyTextCount": 0,
+      "tinyText": [],
+      "fixedOverlays": [
+        {
+          "tag": "header",
+          "label": "SID ALGO\nCapabilities\nData & Risk\nSecurity\nHelp Guide\nInstal",
+          "left": 0,
+          "top": 0,
+          "right": 1440,
+          "bottom": 61
+        }
+      ]
+    },
+    "mobile-375": {
+      "screenshot": "c:\\Users\\DELL\\Desktop\\trading-platform\\visual-qa-out\\mobile-375.png",
+      "consoleErrors": [],
+      "failedRequests": [],
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "scrollWidth": 375,
+      "horizontalOverflow": false,
+      "clippedCount": 0,
+      "clippedElements": [],
+      "tinyTextCount": 0,
+      "tinyText": [],
+      "fixedOverlays": [
+        {
+          "tag": "header",
+          "label": "SID ALGO\nSign in\nGet Started",
+          "left": 0,
+          "top": 0,
+          "right": 375,
+          "bottom": 61
+        }
+      ]
+    }
+  }
+}

@@ -727,6 +727,7 @@ export function App() {
                 <OverviewView
                   watchlist={watchlist}
                   selectedSymbol={selectedSymbol}
+                  candles={candles}
                   analysis={analysis}
                   paperPortfolio={paperPortfolio}
                   executionState={executionState}

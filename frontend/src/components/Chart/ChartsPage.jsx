@@ -162,7 +162,7 @@ export function ChartsPage({
             {toolsExpanded && (
               <div style={{ position: 'absolute', ...menuStyle, top: '34px', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '4px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 {[
-                  { key: 'ema', label: 'EMA (20 / 50)' },
+                  { key: 'ema', label: 'EMAs (10 / 20 / 50 / 200)' },
                   { key: 'sr', label: 'Support & Resistance' },
                   { key: 'bollinger', label: 'Bollinger Bands' },
                   { key: 'keltner', label: 'Keltner Channels' },

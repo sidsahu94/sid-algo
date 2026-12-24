@@ -72,7 +72,7 @@ export function OnboardingWizard({ user, userPrefs, onComplete, onNavigate }) {
           <div style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-muted)', marginBottom: '8px', textTransform: 'uppercase' }}>
             2. Trading Experience
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px' }}>
             {[
               { id: 'BEGINNER', label: 'Beginner' },
               { id: 'INTERMEDIATE', label: 'Intermediate' },

@@ -3,30 +3,51 @@
  * Manages configurable algorithmic strategy templates, activation states, parameters, and risk bounds.
  */
 
-import { BacktestEngine, calculateEMA, calculateRSI, calculateATR, calculateBollingerBands, calculateSupertrend } from '@trading-platform/engine';
+import {
+  BacktestEngine,
+  HistoricalValidationEngine,
+  calculateEMA,
+  calculateRSI,
+  calculateATR,
+  calculateBollingerBands,
+  calculateSupertrend
+} from '@trading-platform/engine';
+
+const SHUBHAM_STRATEGY_DEF = {
+  id: 'strat-shubham-personal',
+  name: 'SHUBHAM GADEKAR · 10 EMA + 200 EMA MAGNETIC LINE',
+  category: 'EMA_OBSERVER',
+  styleTag: 'Observation · MTF',
+  pricingTier: 'FREE',
+  reserved: false,
+  available: true,
+  observationOnly: true,
+  version: '2.1.0',
+  enabled: true,
+  assets: ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD'],
+  timeframes: ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D'],
+  minConfluence: 65,
+  minRRR: 2.0,
+  stopRule: 'OBSERVATION_ONLY',
+  indicators: ['10 EMA (Red)', '200 EMA Magnetic Line (White)', 'ATR(14)', 'Candle Rejection & Engulfing'],
+  entryRules: [
+    '10 EMA interaction detector: approach, touch, bullish/bearish rejection, cross, sustained break, and failed break',
+    '200 EMA Magnetic Line monitor: independent approach, touch, rejection, cross, moving towards/away tracking',
+    'Candle behaviour analyzer: wick ratio, closing position, Hammer, Shooting Star, Engulfing, and follow-through',
+    'Sideways market filter suppresses repetitive 10 EMA touches while keeping 200 EMA Magnetic Line independent'
+  ],
+  exitRules: [
+    'Observation & notification engine only: never generates forced BUY/SELL trade recommendations or places orders',
+    'One alert per EMA zone interaction; re-arms only after price moves away for a fresh retest',
+    'Configurable per-timeframe candle cooldown with automatic directional re-activation'
+  ],
+  limitations: 'Real-time market observation and alert engine. Final trading decisions always remain with the trader; requires >= 200 bars for 200 EMA Magnetic Line warmup.',
+  description: 'Shubham Gadekar rule-based 10 EMA Rejection + 200 EMA Magnetic Line observation platform with modular sideways filtering, duplicate suppression, and independent 200 EMA monitoring across 1m to 1D.',
+  createdAt: 1700000000000
+};
 
 const DEFAULT_STRATEGIES = [
-  {
-    id: 'strat-shubham-personal',
-    name: "SHUBHAM'S STRATEGY",
-    category: 'CUSTOM',
-    styleTag: 'Personal',
-    pricingTier: 'FREE',
-    reserved: true,
-    available: false,
-    version: 'RESERVED',
-    enabled: false,
-    assets: ['XAUUSD', 'BTCUSDT'],
-    timeframes: ['5m', '15m'],
-    minConfluence: 70,
-    minRRR: 2.0,
-    stopRule: 'TBD',
-    entryRules: ['Pending explicit rule specification'],
-    exitRules: ['Pending explicit rule specification'],
-    limitations: 'Reserved personal slot. Remains unavailable until Shubham provides exact entry, exit, and risk rules.',
-    description: "Reserved slot for Shubham's personal strategy. No rules, indicators, or performance figures are assumed until configured.",
-    createdAt: 1700000000000
-  },
+  SHUBHAM_STRATEGY_DEF,
   {
     id: 'strat-smc-mtf',
     name: 'SMC Institutional Liquidity & MTF',
@@ -114,18 +135,32 @@ const DEFAULT_STRATEGIES = [
 ];
 
 export class StrategyService {
-  constructor(db) {
+  constructor(db, { emaObserver = null } = {}) {
     this.db = db;
+    this.emaObserver = emaObserver;
+    this.validationEngine = new HistoricalValidationEngine();
     if (!Array.isArray(this.db.strategies) || this.db.strategies.length === 0) {
       this.db.strategies = DEFAULT_STRATEGIES.map(s => ({ ...s }));
     }
   }
 
+  setEmaObserver(emaObserver) {
+    this.emaObserver = emaObserver;
+  }
+
   getStrategies() {
     if (!Array.isArray(this.db.strategies) || this.db.strategies.length === 0) {
       this.db.strategies = DEFAULT_STRATEGIES.map(s => ({ ...s }));
-    } else if (!this.db.strategies.some(s => s.id === 'strat-shubham-personal')) {
-      this.db.strategies.unshift({ ...DEFAULT_STRATEGIES[0] });
+    } else {
+      const idx = this.db.strategies.findIndex(s => s.id === 'strat-shubham-personal');
+      if (idx === -1) {
+        this.db.strategies.unshift({ ...SHUBHAM_STRATEGY_DEF });
+      } else if (this.db.strategies[idx].reserved || this.db.strategies[idx].version === 'RESERVED') {
+        this.db.strategies[idx] = {
+          ...SHUBHAM_STRATEGY_DEF,
+          updatedAt: Date.now()
+        };
+      }
     }
     return this.db.strategies;
   }
@@ -133,6 +168,89 @@ export class StrategyService {
   getMarketplaceCatalog() {
     const list = this.getStrategies();
     return list.map((strat) => {
+      const primarySym = Array.isArray(strat.assets) && strat.assets[0] ? strat.assets[0] : 'BTCUSDT';
+      const primaryTf = Array.isArray(strat.timeframes) && strat.timeframes.includes('5m')
+        ? '5m'
+        : (Array.isArray(strat.timeframes) && strat.timeframes[0] ? strat.timeframes[0] : '5m');
+      const candles = this.db?.getCandles?.(primarySym, primaryTf, 500) || [];
+
+      if (strat.observationOnly || strat.category === 'EMA_OBSERVER') {
+        const obsCfg = this.emaObserver?.configService?.getConfig?.() || null;
+        const obsSnap = this.emaObserver?.snapshots?.get?.(`${primarySym}:${primaryTf}`) || null;
+        if (candles.length < 40) {
+          return {
+            ...strat,
+            enabled: obsCfg ? Boolean(obsCfg.active) : strat.enabled,
+            pricingTier: 'FREE',
+            liveObserver: obsSnap ? {
+              regime: obsSnap?.marketRegime?.currentRegime || obsSnap?.regime?.currentRegime || obsSnap?.regime || null,
+              ema10: obsSnap.ema10,
+              ema200: obsSnap.ema200,
+              ema200WarmingUp: obsSnap.ema200WarmingUp,
+              feedStatus: obsSnap.feedStatus
+            } : null,
+            performance: {
+              sampleStatus: 'INSUFFICIENT_HISTORY',
+              observationMode: true,
+              symbolTested: primarySym,
+              timeframeTested: primaryTf,
+              winRate: null,
+              profitFactor: null,
+              maxDrawdownPct: null,
+              totalTrades: 0,
+              noiseReductionPct: null,
+              magneticEventsRetained: 0,
+              sidewaysPct: null,
+              testingPeriod: `${candles.length} bars (<40 needed)`,
+              expectancy: null
+            }
+          };
+        }
+
+        const val = this.validationEngine.run({
+          symbol: primarySym,
+          timeframe: primaryTf,
+          bars: candles,
+          config: obsCfg || {}
+        });
+        const firstDate = new Date(candles[0].timestamp).toISOString().slice(0, 10);
+        const lastDate = new Date(candles[candles.length - 1].timestamp).toISOString().slice(0, 10);
+        const filtering = val?.filtering || {};
+        const afterCount = filtering.alertsAfterFiltering ?? 0;
+        const liveRegime = obsSnap?.marketRegime?.currentRegime || obsSnap?.regime?.currentRegime || obsSnap?.regime || null;
+
+        return {
+          ...strat,
+          enabled: obsCfg ? Boolean(obsCfg.active) : strat.enabled,
+          pricingTier: 'FREE',
+          liveObserver: obsSnap ? {
+            regime: liveRegime,
+            ema10: obsSnap.ema10,
+            ema200: obsSnap.ema200,
+            ema200WarmingUp: obsSnap.ema200WarmingUp,
+            feedStatus: obsSnap.feedStatus
+          } : null,
+          performance: {
+            sampleStatus: afterCount > 0 ? 'VERIFIED' : 'NO_TRIGGERS_IN_WINDOW',
+            observationMode: true,
+            symbolTested: primarySym,
+            timeframeTested: primaryTf,
+            barsEvaluated: candles.length,
+            winRate: null,
+            profitFactor: null,
+            maxDrawdownPct: null,
+            totalTrades: afterCount,
+            alertsBeforeFiltering: filtering.alertsBeforeFiltering ?? 0,
+            noiseReductionPct: filtering.noiseReductionPct ?? 0,
+            importantEventsRetained: filtering.importantEventsRetained ?? 0,
+            magneticEventsRetained: filtering.magneticEventsRetained ?? 0,
+            sidewaysPct: val?.regimes?.sidewaysPct ?? 0,
+            testingPeriod: `${firstDate} to ${lastDate} (${candles.length} bars)`,
+            expectancy: null
+          }
+        };
+      }
+
       if (strat.reserved) {
         return {
           ...strat,
@@ -148,10 +266,6 @@ export class StrategyService {
           }
         };
       }
-
-      const primarySym = Array.isArray(strat.assets) && strat.assets[0] ? strat.assets[0] : 'BTCUSDT';
-      const primaryTf = Array.isArray(strat.timeframes) && strat.timeframes[0] ? strat.timeframes[0] : '5m';
-      const candles = this.db?.getCandles?.(primarySym, primaryTf, 500) || [];
 
       if (candles.length < 40) {
         return {
@@ -321,7 +435,12 @@ export class StrategyService {
     }
     if (typeof updates.name === 'string' && updates.name.trim()) target.name = updates.name.trim();
     if (typeof updates.category === 'string' && updates.category.trim()) target.category = updates.category.trim().toUpperCase();
-    if (typeof updates.enabled === 'boolean') target.enabled = updates.enabled;
+    if (typeof updates.enabled === 'boolean') {
+      target.enabled = updates.enabled;
+      if (target.observationOnly && this.emaObserver?.configService?.updateConfig) {
+        this.emaObserver.configService.updateConfig({ active: updates.enabled });
+      }
+    }
     if (Array.isArray(updates.assets) && updates.assets.length > 0) {
       target.assets = updates.assets.map(a => String(a).toUpperCase().trim()).filter(Boolean);
     }

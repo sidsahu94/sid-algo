@@ -25,6 +25,7 @@ import { AuthService } from './AuthService.js';
 import { HelpService } from './HelpService.js';
 import { KronosService } from './KronosService.js';
 import { FootprintService } from './FootprintService.js';
+import { CongressTrackerService } from './CongressTrackerService.js';
 
 let broadcastFn = () => {};
 
@@ -125,6 +126,7 @@ export const emaObserver = new EmaMarketObserverService({
   dataHealthTracker,
   broadcast: (evt) => broadcastFn(evt)
 });
+strategyService.setEmaObserver(emaObserver);
 
 export const kronosService = new KronosService({
   db,
@@ -132,3 +134,4 @@ export const kronosService = new KronosService({
 });
 
 export const footprintService = new FootprintService();
+export const congressTracker = new CongressTrackerService();

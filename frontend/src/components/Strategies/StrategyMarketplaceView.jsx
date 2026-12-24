@@ -98,7 +98,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
           ))}
         </div>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', maxWidth: '100%' }}>
           <select
             aria-label="Sort strategies"
             value={sortBy}
@@ -145,8 +145,8 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                     <div>
                       <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
                         <strong style={{ fontSize: '15px' }}>{st.name}</strong>
-                        <span className="badge" style={{ fontSize: '9px', background: st.reserved ? 'rgba(214,180,106,0.16)' : 'rgba(32,201,166,0.12)', color: st.reserved ? 'var(--accent-gold)' : 'var(--accent-cyan)' }}>
-                          {st.reserved ? 'RESERVED SLOT' : (st.pricingTier || 'FREE')}
+                        <span className="badge" style={{ fontSize: '10px', background: st.reserved ? 'rgba(201,164,92,0.16)' : (st.observationOnly ? 'rgba(56,189,248,0.14)' : 'rgba(33,198,165,0.12)'), color: st.reserved ? 'var(--accent-gold)' : (st.observationOnly ? 'var(--accent-sky)' : 'var(--accent-cyan)') }}>
+                          {st.reserved ? 'RESERVED SLOT' : (st.observationOnly ? 'OBSERVATION ENGINE' : (st.pricingTier || 'FREE'))}
                         </span>
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
@@ -161,39 +161,66 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                   <p style={{ fontSize: '12px', color: 'var(--accent-silver)', lineHeight: 1.5 }}>{st.description}</p>
 
                   {st.reserved ? (
-                    <div style={{ padding: '10px', background: 'rgba(214,180,106,0.08)', border: '1px dashed rgba(214,180,106,0.4)', borderRadius: '6px', fontSize: '11px', color: 'var(--accent-gold)' }}>
-                      Awaiting Shubham&apos;s explicit entry/exit rules &amp; verification. No metrics or win rates are fabricated.
+                    <div style={{ padding: '10px', background: 'rgba(201,164,92,0.08)', border: '1px dashed rgba(201,164,92,0.4)', borderRadius: '4px', fontSize: '11px', color: 'var(--accent-gold)' }}>
+                      Awaiting explicit entry/exit rules &amp; verification. No metrics or win rates are fabricated.
+                    </div>
+                  ) : st.observationOnly || st.category === 'EMA_OBSERVER' ? (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                      <div>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RETAINED ALERTS</span>
+                        <strong className="mono" style={{ color: 'var(--accent-cyan)' }}>{perf.totalTrades ?? 0}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>NOISE FILTERED</span>
+                        <strong className="mono" style={{ color: 'var(--accent-green)' }}>{perf.noiseReductionPct != null ? `${perf.noiseReductionPct}%` : '--'}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>200 MAGNETIC</span>
+                        <strong className="mono" style={{ color: 'var(--accent-gold)' }}>{perf.magneticEventsRetained ?? 0}</strong>
+                      </div>
+                      <div>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SIDEWAYS %</span>
+                        <strong className="mono">{perf.sidewaysPct != null ? `${perf.sidewaysPct}%` : '--'}</strong>
+                      </div>
+                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
+                        <span>Validated ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}</span>
+                        {st.liveObserver?.regime && (
+                          <span className="mono" style={{ color: 'var(--accent-gold)' }}>
+                            Live regime: {st.liveObserver.regime}
+                          </span>
+                        )}
+                      </div>
                     </div>
                   ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '6px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
                       <div>
-                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
                         <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
                       </div>
                       <div>
-                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
                         <strong className="mono">{hasVerifiedStats ? perf.profitFactor : '--'}</strong>
                       </div>
                       <div>
-                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
                         <strong className="mono" style={{ color: 'var(--accent-red)' }}>{perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--'}</strong>
                       </div>
                       <div>
-                        <span style={{ fontSize: '9px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>
+                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>
                         <strong className="mono">{perf.totalTrades ?? 0} trades</strong>
                       </div>
-                      <div style={{ gridColumn: '1 / span 4', fontSize: '10px', color: 'var(--text-muted)' }}>
+                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)' }}>
                         Testing Period ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}
                       </div>
                     </div>
                   )}
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
                   <button type="button" onClick={() => setDetailStrat(st)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
                     Strategy Details →
                   </button>
-                  <div style={{ display: 'flex', gap: '6px' }}>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     {!st.reserved && (
                       <>
                         <button
@@ -204,17 +231,28 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                         >
                           {st.enabled ? 'Pause Strategy' : 'Select Strategy'}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSelectStrategy?.(st);
-                            onNavigate('/paper');
-                          }}
-                          className="btn"
-                          style={{ fontSize: '11px', padding: '5px 10px' }}
-                        >
-                          Configure Risk
-                        </button>
+                        {st.observationOnly || st.category === 'EMA_OBSERVER' ? (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('/ema-observer')}
+                            className="btn btn-primary"
+                            style={{ fontSize: '11px', padding: '5px 10px' }}
+                          >
+                            Open 10/200 Observer →
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onSelectStrategy?.(st);
+                              onNavigate('/paper');
+                            }}
+                            className="btn"
+                            style={{ fontSize: '11px', padding: '5px 10px' }}
+                          >
+                            Configure Risk
+                          </button>
+                        )}
                       </>
                     )}
                   </div>

@@ -11,10 +11,28 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
   const [calSource, setCalSource] = useState('');
   const [embargo, setEmbargo] = useState(null);
   const [secFacts, setSecFacts] = useState(null);
+  const [congressData, setCongressData] = useState(null);
+  const [congressMember, setCongressMember] = useState('');
+  const [congressLoading, setCongressLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [impactFilter, setImpactFilter] = useState('ALL');
   const [currencyFilter, setCurrencyFilter] = useState('ALL');
   const [newsSearch, setNewsSearch] = useState('');
+
+  const loadCongress = async (memberOverride = congressMember) => {
+    setCongressLoading(true);
+    try {
+      const params = new URLSearchParams({ limit: '15' });
+      if (memberOverride.trim()) params.set('member', memberOverride.trim());
+      const res = await fetch(`/api/news/congress?${params.toString()}`);
+      const json = await res.json();
+      if (json.data) setCongressData(json.data);
+    } catch {
+      // Handled gracefully in panel state
+    } finally {
+      setCongressLoading(false);
+    }
+  };
 
   const loadFeed = async () => {
     setLoading(true);
@@ -44,6 +62,10 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
   useEffect(() => {
     loadFeed();
   }, [selectedSymbol, currencyFilter]);
+
+  useEffect(() => {
+    loadCongress('');
+  }, []);
 
   const computeObservedEventMove = (scheduledTs) => {
     if (!candles || candles.length < 2 || scheduledTs > Date.now()) return { label: 'Pending release', pct: null };
@@ -107,8 +129,8 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
       </div>
 
       {embargo?.active && (
-        <div style={{ padding: '12px 16px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid #ef4444', borderRadius: '6px' }}>
-          <strong style={{ color: '#ef4444' }}>EMBARGO VETO ACTIVE: </strong>{embargo.banner}
+        <div style={{ padding: '12px 16px', background: 'rgba(240, 100, 100, 0.14)', border: '1px solid var(--accent-red)', borderRadius: '4px' }}>
+          <strong style={{ color: 'var(--accent-red)' }}>EMBARGO VETO ACTIVE: </strong>{embargo.banner}
         </div>
       )}
 
@@ -116,11 +138,11 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
       {secFacts && (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-            <h3 style={{ fontSize: '13px', fontWeight: 700, textTransform: 'uppercase', color: '#34d399' }}>
+            <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-green)' }}>
               SEC EDGAR XBRL Fundamentals ({secFacts.ticker})
             </h3>
-            <span className="badge" style={{ background: secFacts.available ? 'rgba(16,185,129,0.14)' : 'rgba(148,163,184,0.15)', color: secFacts.available ? '#34d399' : '#94a3b8' }}>
-              {secFacts.available ? `CIK ${secFacts.cik} • ${secFacts.entityName}` : 'NON-SEC / UNAVAILABLE'}
+            <span className="badge" style={{ background: secFacts.available ? 'rgba(32,201,151,0.14)' : 'var(--bg-secondary)', color: secFacts.available ? 'var(--accent-green)' : 'var(--text-muted)', border: '1px solid var(--border-color)' }}>
+              {secFacts.available ? `CIK ${secFacts.cik} · ${secFacts.entityName}` : 'NON-SEC / UNAVAILABLE'}
             </span>
           </div>
           {secFacts.available && secFacts.metrics ? (
@@ -152,11 +174,17 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
         </div>
       )}
 
-      <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
+      <div className="responsive-2col" style={{ flex: '1 1 340px', minHeight: '340px' }}>
         <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-cyan)' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
             Breaking headlines ({filteredHeadlines.length})
           </h3>
+          {loading && filteredHeadlines.length === 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="skeleton" style={{ height: '64px' }} />
+              <div className="skeleton" style={{ height: '64px' }} />
+            </div>
+          )}
           {filteredHeadlines.map((h) => (
             <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -177,7 +205,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
               {h.tags && h.tags.length > 0 && (
                 <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
                   {h.tags.map(t => (
-                    <span key={t} className="badge" style={{ fontSize: '9px', background: 'rgba(245,158,11,0.14)', color: '#fbbf24' }}>{t}</span>
+                    <span key={t} className="badge" style={{ fontSize: '10px', background: 'rgba(214,180,106,0.14)', color: 'var(--accent-gold)' }}>{t}</span>
                   ))}
                 </div>
               )}
@@ -189,34 +217,40 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
             Economic calendar &amp; historical reactions ({calSource || 'UNAVAILABLE'})
           </h3>
+          {loading && filteredCalendar.length === 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="skeleton" style={{ height: '64px' }} />
+              <div className="skeleton" style={{ height: '64px' }} />
+            </div>
+          )}
           {filteredCalendar.map(evt => {
             const iw = evt.impactWindow;
             const obs = iw
               ? {
                   pct: iw.move30mPct ?? iw.move15mPct ?? iw.move60mPct,
-                  label: `${selectedSymbol} Move: 15m ${iw.move15mPct != null ? `${iw.move15mPct >= 0 ? '+' : ''}${iw.move15mPct}%` : '--'} | 30m ${iw.move30mPct != null ? `${iw.move30mPct >= 0 ? '+' : ''}${iw.move30mPct}%` : '--'} | 60m ${iw.move60mPct != null ? `${iw.move60mPct >= 0 ? '+' : ''}${iw.move60mPct}%` : '--'}${iw.volatilityRatio != null ? ` • Vol Ratio ${iw.volatilityRatio}x` : ''}`
+                  label: `${selectedSymbol} Move: 15m ${iw.move15mPct != null ? `${iw.move15mPct >= 0 ? '+' : ''}${iw.move15mPct}%` : '--'} | 30m ${iw.move30mPct != null ? `${iw.move30mPct >= 0 ? '+' : ''}${iw.move30mPct}%` : '--'} | 60m ${iw.move60mPct != null ? `${iw.move60mPct >= 0 ? '+' : ''}${iw.move60mPct}%` : '--'}${iw.volatilityRatio != null ? ` · Vol Ratio ${iw.volatilityRatio}x` : ''}`
                 }
               : computeObservedEventMove(evt.scheduledTime);
             const isFuture = evt.scheduledTime > Date.now();
             return (
-              <div key={evt.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+              <div key={evt.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: '13px' }}>{evt.event}</div>
+                  <div style={{ fontWeight: 600, fontSize: '13px' }}>{evt.event}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    {evt.currency} • {new Date(evt.scheduledTime).toLocaleString()} • Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+                    {evt.currency} · {new Date(evt.scheduledTime).toLocaleString()} · Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
                     {evt.surprise != null && (
-                      <span style={{ marginLeft: '6px', color: evt.surprise >= 0 ? '#34d399' : '#f87171', fontWeight: 600 }}>
+                      <span style={{ marginLeft: '6px', color: evt.surprise >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
                         (Surprise: {evt.surprise >= 0 ? '+' : ''}{evt.surprise})
                       </span>
                     )}
                   </div>
-                  <div style={{ fontSize: '10px', color: obs.pct != null ? (obs.pct >= 0 ? '#34d399' : '#f87171') : 'var(--text-muted)', marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
+                  <div style={{ fontSize: '11px', color: obs.pct != null ? (obs.pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--text-muted)', marginTop: '3px', fontFamily: 'var(--font-mono)' }}>
                     {obs.label}
                   </div>
                 </div>
                 <span className="badge" style={{
-                  background: evt.impact === 'RED' ? 'rgba(239,68,68,0.18)' : 'rgba(245,158,11,0.18)',
-                  color: evt.impact === 'RED' ? '#f87171' : '#fbbf24'
+                  background: evt.impact === 'RED' ? 'rgba(240,100,100,0.16)' : 'rgba(214,180,106,0.16)',
+                  color: evt.impact === 'RED' ? 'var(--accent-red)' : 'var(--accent-gold)'
                 }}>
                   {evt.impact}
                 </span>
@@ -227,6 +261,73 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No economic events matching current filter ({calSource || 'UNAVAILABLE'}).</div>
           )}
         </div>
+      </div>
+
+      {/* Congressional STOCK Act PTR Disclosures (House Clerk Live Feed) */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--border-strong)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div>
+            <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>
+              Congressional STOCK Act disclosures (House PTRs)
+            </h3>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+              Public House Clerk Periodic Transaction Reports (filed 30-45 days post-trade; no inside information)
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              aria-label="Filter House member name"
+              name="congress-member"
+              value={congressMember}
+              onChange={(e) => setCongressMember(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') loadCongress(congressMember); }}
+              placeholder="Member (e.g. Pelosi)…"
+              style={{ padding: '5px 8px', fontSize: '12px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px', width: '165px' }}
+            />
+            <button type="button" onClick={() => loadCongress('pelosi')} className="btn" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}>
+              Pelosi
+            </button>
+            <button type="button" onClick={() => loadCongress(congressMember)} disabled={congressLoading} className="btn btn-primary" style={{ minHeight: '28px', padding: '4px 10px', fontSize: '11px' }}>
+              {congressLoading ? 'Syncing…' : 'Query PTRs'}
+            </button>
+          </div>
+        </div>
+
+        {congressLoading && !congressData && (
+          <div className="skeleton" style={{ height: '72px' }} />
+        )}
+
+        {congressData && !congressData.available && (
+          <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
+            House Clerk index unavailable ({congressData.reason}). Manual Senate PTR search:{' '}
+            <a href={congressData.senateManualUrl} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-cyan)' }}>
+              efdsearch.senate.gov
+            </a>
+          </div>
+        )}
+
+        {congressData?.available && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: '8px' }}>
+            {(congressData.filings || []).slice(0, 9).map((f) => (
+              <div key={f.docId} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{f.name} {f.district ? `(${f.district})` : ''}</div>
+                  <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Filed {f.filingDate || f.filingDateRaw || '--'} · Doc {f.docId}
+                  </div>
+                </div>
+                {isSafeHttpUrl(f.pdfUrl) && (
+                  <a href={f.pdfUrl} target="_blank" rel="noopener noreferrer" className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
+                    PTR PDF
+                  </a>
+                )}
+              </div>
+            ))}
+            {congressData.filings?.length === 0 && (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No matching House PTR filings found for {congressData.year}.</div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

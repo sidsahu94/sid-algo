@@ -23,8 +23,11 @@ export class KronosService {
     this.dataHealthTracker = dataHealthTracker;
     this.fetchFn = fetchFn || ((...args) => fetch(...args));
 
-    const envUrl = String(process.env.KRONOS_SERVICE_URL || '').trim().replace(/\/+$/, '');
-    this.externalUrl = /^https?:\/\//i.test(envUrl) ? envUrl : null;
+    const rawEnvUrl = String(process.env.KRONOS_SERVICE_URL || '').trim().replace(/\/+$/, '');
+    const normalizedEnvUrl = rawEnvUrl
+      ? (/^https?:\/\//i.test(rawEnvUrl) ? rawEnvUrl : `http://${rawEnvUrl}`)
+      : '';
+    this.externalUrl = /^https?:\/\/[^\s]+$/i.test(normalizedEnvUrl) ? normalizedEnvUrl : null;
 
     this.host = process.env.KRONOS_HOST || '127.0.0.1';
     this.port = Number(process.env.KRONOS_PORT || 8787);
@@ -38,7 +41,7 @@ export class KronosService {
     );
     this.serverScript = path.join(this.kronosDir, 'server.py');
     this.hasLocalVenv = fs.existsSync(this.venvPython) && fs.existsSync(this.serverScript);
-    this.autoStart = process.env.KRONOS_AUTO_START !== 'false' && process.env.NODE_ENV !== 'production';
+    this.autoStart = process.env.KRONOS_AUTO_START !== 'false';
 
     this._child = null;
     this._startPromise = null;
@@ -94,7 +97,7 @@ export class KronosService {
       };
     }
 
-    const health = await this._fetchHealth(baseUrl, 1500);
+    const health = await this._fetchHealth(baseUrl, 3500);
     if (!health) {
       return {
         available: false,
@@ -134,7 +137,7 @@ export class KronosService {
 
   async ensureWorkerReady() {
     if (this.externalUrl) {
-      const health = await this._fetchHealth(this.externalUrl, 3000);
+      const health = await this._fetchHealth(this.externalUrl, 15000);
       if (!health) {
         const err = new Error('Configured external KRONOS_SERVICE_URL is unreachable');
         err.code = 'KRONOS_WORKER_OFFLINE';
@@ -188,7 +191,7 @@ export class KronosService {
           });
         }
 
-        const deadline = Date.now() + 20000;
+        const deadline = Date.now() + 30000;
         while (Date.now() < deadline) {
           if (this._child && this._child.exitCode !== null) break;
           const h = await this._fetchHealth(this.localUrl, 1000);

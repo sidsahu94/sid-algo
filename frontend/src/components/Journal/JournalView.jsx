@@ -445,7 +445,7 @@ export function JournalView({ onNotice }) {
             key={q.key}
             aria-pressed={filterQuadrant === q.key}
             onClick={() => setFilterQuadrant(filterQuadrant === q.key ? 'ALL' : q.key)}
-            style={{ textAlign: 'left', padding: '12px', background: `${q.color}14`, border: `1px solid ${filterQuadrant === q.key ? '#fff' : q.color}`, borderRadius: '6px', cursor: 'pointer', color: 'var(--text-main)' }}
+            style={{ textAlign: 'left', padding: '12px', background: `${q.color}14`, border: `1px solid ${filterQuadrant === q.key ? 'var(--text-main)' : q.color}`, borderRadius: '6px', cursor: 'pointer', color: 'var(--text-main)' }}
           >
             <div style={{ fontSize: '10px', color: q.color, fontWeight: 700 }}>{q.desc.toUpperCase()}</div>
             <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '2px' }}>{q.title} ({quadrants[q.key] || 0})</div>

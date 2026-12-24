@@ -772,7 +772,7 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     assert.equal(restoreRes.status, 200);
     assert.equal((await restoreRes.json()).data.restored, true);
 
-    // REG-36..40: DecisionSummary 3 layers, SHUBHAM'S STRATEGY reserved slot, Marketplace real stats, AI rule parser & run-rules
+    // REG-36..40: DecisionSummary 3 layers, SHUBHAM GADEKAR 10/200 EMA active observation engine, Marketplace real stats, AI rule parser & run-rules
     const { AlgoAnalyzer } = await import('@trading-platform/engine');
     const ana = AlgoAnalyzer.analyze({ symbol: 'BTCUSDT', timeframe: '5m', bars: tfBars, dataHealth: 95, dataMode: 'LIVE' });
     assert.ok(ana.decisionSummary?.marketAnalysis);
@@ -784,18 +784,26 @@ test('Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, 
     const mktJson = await mktRes.json();
     const shubhamSlot = mktJson.data.find(s => s.id === 'strat-shubham-personal');
     assert.ok(shubhamSlot);
-    assert.equal(shubhamSlot.name, "SHUBHAM'S STRATEGY");
-    assert.equal(shubhamSlot.reserved, true);
-    assert.equal(shubhamSlot.available, false);
+    assert.equal(shubhamSlot.name, 'SHUBHAM GADEKAR · 10 EMA + 200 EMA MAGNETIC LINE');
+    assert.equal(shubhamSlot.reserved, false);
+    assert.equal(shubhamSlot.available, true);
+    assert.equal(shubhamSlot.observationOnly, true);
+    assert.equal(shubhamSlot.performance.observationMode, true);
     assert.equal(shubhamSlot.performance.winRate, null);
 
-    // Cannot activate SHUBHAM'S STRATEGY via PATCH until explicit rules are implemented
+    // Can pause and re-enable SHUBHAM GADEKAR 10/200 EMA observation strategy cleanly
+    const pauseShubham = await fetch(`${srv.baseUrl}/api/strategies/strat-shubham-personal`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ enabled: false })
+    });
+    assert.equal(pauseShubham.status, 200);
     const enableShubham = await fetch(`${srv.baseUrl}/api/strategies/strat-shubham-personal`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ enabled: true })
     });
-    assert.notEqual(enableShubham.status, 200);
+    assert.equal(enableShubham.status, 200);
 
     // AI Strategy Rule Extraction (valid vs ambiguous)
     const ambigRes = await fetch(`${srv.baseUrl}/api/backtest/parse-strategy`, {

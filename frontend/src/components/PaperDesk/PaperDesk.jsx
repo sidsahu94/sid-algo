@@ -735,15 +735,15 @@ export function PaperDesk({
             Manual Risk-Checked Order Ticket
           </h3>
           {executionState?.operatingMode === 'ANALYSIS_ONLY' && (
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: '4px', fontSize: '11px', color: '#fbbf24' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '8px 10px', background: 'rgba(232,180,90,0.12)', border: '1px solid rgba(232,180,90,0.38)', borderRadius: '4px', fontSize: '11px', color: 'var(--accent-gold)' }}>
               <span>Operating Mode is <strong>ANALYSIS_ONLY</strong>: switch to MANUAL (PAPER) or SHADOW mode.</span>
               {onSetOperatingMode && (
-                <div style={{ display: 'flex', gap: '6px' }}>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     onClick={() => onSetOperatingMode('MANUAL')}
                     className="btn"
-                    style={{ padding: '4px 9px', fontSize: '11px', background: '#f59e0b', color: '#030712', fontWeight: 700, border: 'none' }}
+                    style={{ padding: '4px 9px', fontSize: '11px', background: 'var(--accent-amber)', color: 'var(--on-accent)', fontWeight: 700, border: 'none' }}
                   >
                     Switch to MANUAL (PAPER)
                   </button>
@@ -751,7 +751,7 @@ export function PaperDesk({
                     type="button"
                     onClick={() => onSetOperatingMode('SHADOW')}
                     className="btn"
-                    style={{ padding: '4px 9px', fontSize: '11px', borderColor: '#20C9A6', color: '#20C9A6' }}
+                    style={{ padding: '4px 9px', fontSize: '11px', borderColor: 'var(--accent-cyan)', color: 'var(--accent-cyan)' }}
                   >
                     Shadow Mode
                   </button>
@@ -825,39 +825,40 @@ export function PaperDesk({
           </button>
 
           {sizedResult && !sizedResult.valid && (
-            <div style={{ padding: '10px', background: 'rgba(239,68,68,0.12)', border: '1px solid #ef4444', borderRadius: '4px', fontSize: '12px', color: '#fca5a5' }}>
+            <div style={{ padding: '10px', background: 'rgba(229,107,114,0.12)', border: '1px solid var(--accent-red)', borderRadius: '4px', fontSize: '12px', color: 'var(--accent-red)' }}>
               <strong>Sizing Refused:</strong> {sizedResult.reason}
             </div>
           )}
 
           {sizedResult && sizedResult.valid && riskCheck && (
-            <div style={{ padding: '12px', background: 'rgba(0,0,0,0.35)', borderRadius: '6px', border: `1px solid ${riskCheck.passed ? '#10b981' : '#ef4444'}`, fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <strong style={{ color: riskCheck.passed ? '#10b981' : '#ef4444' }}>FIREWALL VERDICT: {riskCheck.verdict}</strong>
+            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '4px', border: `1px solid ${riskCheck.passed ? 'var(--accent-green)' : 'var(--accent-red)'}`, fontSize: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                <strong style={{ color: riskCheck.passed ? 'var(--accent-green)' : 'var(--accent-red)' }}>FIREWALL VERDICT: {riskCheck.verdict}</strong>
                 <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>FP: {riskCheck.fingerprint}</span>
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginTop: '4px' }}>
                 <div>Computed Size: <strong>{sizedResult.qty} units</strong></div>
                 <div>Limiting Cap: <strong>{sizedResult.limitingFactor}</strong></div>
-                <div>Max Loss @ SL: <strong style={{ color: '#ef4444' }}>${sizedResult.maxLossUsd}</strong></div>
-                <div>Reward @ TP: <strong style={{ color: '#10b981' }}>${sizedResult.targetProfitUsd} ({sizedResult.rrr}R)</strong></div>
+                <div>Max Loss @ SL: <strong style={{ color: 'var(--accent-red)' }}>${sizedResult.maxLossUsd}</strong></div>
+                <div>Reward @ TP: <strong style={{ color: 'var(--accent-green)' }}>${sizedResult.targetProfitUsd} ({sizedResult.rrr}R)</strong></div>
               </div>
               {riskCheck.reasons?.length > 0 && (
-                <div style={{ color: '#fca5a5', marginTop: '4px' }}>
+                <div style={{ color: 'var(--accent-red)', marginTop: '4px' }}>
                   {riskCheck.reasons.map((r, i) => <div key={i}>• {r}</div>)}
                 </div>
               )}
               {riskCheck.passed && (
                 <>
                   {!wsHealthy && (
-                    <div style={{ fontSize: '11px', color: '#f87171', marginTop: '4px' }}>
+                    <div style={{ fontSize: '11px', color: 'var(--accent-red)', marginTop: '4px' }}>
                       Live WebSocket feed disconnected or stale (&gt;45s). Waiting for live reconnect before submitting.
                     </div>
                   )}
                   <button
                     onClick={handleExecutePaper}
                     disabled={!wsHealthy}
-                    style={{ marginTop: '6px', padding: '10px', background: wsHealthy ? '#10b981' : '#334155', color: wsHealthy ? '#030712' : '#94a3b8', border: 'none', borderRadius: '4px', fontWeight: 800, cursor: wsHealthy ? 'pointer' : 'not-allowed' }}
+                    className={wsHealthy ? 'btn btn-primary' : 'btn'}
+                    style={{ marginTop: '6px', padding: '10px', fontWeight: 700 }}
                   >
                     {wsHealthy ? '2. SUBMIT VERIFIED PAPER ORDER' : '2. FEED RECONNECTING: SUBMISSION PAUSED'}
                   </button>

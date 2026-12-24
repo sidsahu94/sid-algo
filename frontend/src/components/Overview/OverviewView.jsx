@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { getSymbolSpec } from '@trading-platform/shared';
 
 const DEFAULT_HOME_SYMBOLS = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD'];
 
@@ -9,9 +10,65 @@ function normalizeFeedSym(displaySym) {
   return displaySym;
 }
 
+function PriceSparkline({ candles = [], precision = 2, accent = 'var(--accent-cyan)', wsStatus = 'connected' }) {
+  const points = useMemo(() => {
+    const slice = Array.isArray(candles) ? candles.slice(-48) : [];
+    const closes = slice.map((c) => Number(c?.close ?? c?.c)).filter((n) => Number.isFinite(n));
+    if (closes.length < 2) return null;
+    const min = Math.min(...closes);
+    const max = Math.max(...closes);
+    const span = max - min || 1;
+    const w = 520;
+    const h = 84;
+    const coords = closes.map((val, idx) => {
+      const x = (idx / (closes.length - 1)) * w;
+      const y = h - 8 - ((val - min) / span) * (h - 16);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    return {
+      polyline: coords.join(' '),
+      area: `0,${h} ${coords.join(' ')} ${w},${h}`,
+      min,
+      max,
+      last: closes[closes.length - 1],
+      first: closes[0],
+    };
+  }, [candles]);
+
+  if (!points) {
+    if (wsStatus === 'connecting') {
+      return <div className="skeleton" style={{ height: '108px', width: '100%' }} />;
+    }
+    return (
+      <div style={{ height: '84px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', color: 'var(--text-muted)' }}>
+        <span>Awaiting intraday bar stream for sparkline</span>
+        <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>--</span>
+      </div>
+    );
+  }
+
+  const deltaUp = points.last >= points.first;
+  const strokeColor = deltaUp ? 'var(--accent-green)' : 'var(--accent-red)';
+
+  return (
+    <div style={{ padding: '8px 10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-muted)', marginBottom: '4px', fontFamily: 'var(--font-mono)' }}>
+        <span>Range: {points.min.toFixed(precision)} - {points.max.toFixed(precision)}</span>
+        <span style={{ color: strokeColor }}>Last: {points.last.toFixed(precision)}</span>
+      </div>
+      <svg viewBox="0 0 520 84" width="100%" height="84" preserveAspectRatio="none" aria-label="Intraday price curve" role="img">
+        <line x1="0" y1="42" x2="520" y2="42" stroke="rgba(243,245,247,0.08)" strokeDasharray="4 4" strokeWidth="1" />
+        <polygon points={points.area} fill={deltaUp ? 'rgba(34,168,126,0.10)' : 'rgba(217,91,91,0.10)'} />
+        <polyline fill="none" stroke={strokeColor || accent} strokeWidth="2" points={points.polyline} />
+      </svg>
+    </div>
+  );
+}
+
 export function OverviewView({
   watchlist = [],
   selectedSymbol,
+  candles = [],
   analysis,
   paperPortfolio,
   executionState,
@@ -34,7 +91,7 @@ export function OverviewView({
     fetch('/api/alerts/notifications', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => {
-        if (Array.isArray(j?.data)) setRecentAlerts(j.data.slice(0, 3));
+        if (Array.isArray(j?.data)) setRecentAlerts(j.data.slice(0, 4));
       })
       .catch(() => {});
   }, []);
@@ -62,11 +119,9 @@ export function OverviewView({
   const decision = analysis?.decisionSummary?.tradeDecision;
   const market = analysis?.decisionSummary?.marketAnalysis;
   const execGate = analysis?.decisionSummary?.executionDecision;
-  const decisionBadgeColor = decision?.status === 'BUY_OPPORTUNITY'
+  const decisionAccent = decision?.status === 'BUY_OPPORTUNITY'
     ? 'var(--accent-green)'
-    : decision?.status === 'SELL_OPPORTUNITY'
-    ? 'var(--accent-red)'
-    : decision?.status === 'SETUP_INVALIDATED'
+    : decision?.status === 'SELL_OPPORTUNITY' || decision?.status === 'SETUP_INVALIDATED'
     ? 'var(--accent-red)'
     : decision?.status === 'WAITING_FOR_CONFIRMATION'
     ? 'var(--accent-gold)'
@@ -74,6 +129,7 @@ export function OverviewView({
 
   const tsRaw = analysis?.asOf || analysis?.timestamp;
   const updatedText = tsRaw ? new Date(tsRaw).toLocaleTimeString() : '--';
+  const selectablePool = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL', 'BRENT'];
 
   const handleToggleHomeCard = (sym) => {
     const exists = homeSymbols.includes(sym);
@@ -88,201 +144,211 @@ export function OverviewView({
     onUpdatePrefs?.({ homeInstruments: next });
   };
 
-  const selectablePool = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL', 'BRENT'];
-
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', padding: '16px 20px', overflowY: 'auto', height: '100%' }}>
-      {/* Context Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '12px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px 18px', overflowY: 'auto', height: '100%' }}>
+      {/* Slim Desk Telemetry Header (no duplicate Feed/Mode badges) */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
         <div>
-          <div style={{ fontSize: '12px', fontWeight: 500, color: 'var(--accent-cyan)' }}>
-            {user?.name ? `${user.name} · Active desk` : 'Market overview'}
-          </div>
-          <h2 style={{ fontSize: '20px', fontWeight: 600, letterSpacing: '-0.015em', marginTop: '2px' }}>Watchlist &amp; Verified Decision</h2>
+          <h2 style={{ fontSize: '18px', fontWeight: 600, letterSpacing: '-0.015em', margin: 0 }}>
+            {user?.name ? `${user.name} · Execution Desk` : 'Execution Desk'}
+          </h2>
           <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            Live feed telemetry, structure verdict, and active risk posture for {selectedSymbol}
+            Focus instrument <span className="mono" style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>{selectedSymbol}</span> · Updated <span className="mono">{updatedText}</span> · Feed health <span className="mono">{analysis?.dataHealth ?? dataHealth}/100</span>
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <span className={wsStatus === 'connected' ? 'badge badge-live' : 'badge badge-synthetic'}>
-            <span className="pulse-dot" />
-            Feed {wsStatus === 'connected' ? 'Connected' : 'Reconnecting'}
-          </span>
-          <span className="badge" style={{ background: 'var(--bg-card)', color: 'var(--text-muted)', border: '1px solid var(--border-color)' }}>
-            {executionState?.operatingMode || 'MANUAL'} · {executionState?.environment || 'PAPER'}
-          </span>
+          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px' }}>
+            {editingCards ? 'Done Editing' : 'Watchlist Slots'}
+          </button>
+          <button type="button" onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ minHeight: '30px', padding: '4px 12px', fontSize: '11px' }}>
+            Pro Workspace
+          </button>
         </div>
       </div>
 
-      {/* Top 4 Configurable Market Watch Cards */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>
-            Market watch
-          </span>
-          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ minHeight: '28px', padding: '4px 10px', fontSize: '11px' }}>
-            {editingCards ? 'Done' : 'Customize Cards'}
-          </button>
-        </div>
-
-        {editingCards && (
-          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', padding: '8px', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
-            {selectablePool.map((sym) => {
-              const active = homeSymbols.includes(sym);
-              return (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => handleToggleHomeCard(sym)}
-                  className={active ? 'btn btn-primary' : 'btn'}
-                  style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}
-                >
-                  {active ? `Selected: ${sym}` : `Add ${sym}`}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div className="responsive-4col">
-          {cardsData.map((card) => {
-            const isSelected = selectedSymbol === card.feedSymbol || selectedSymbol === card.displaySymbol;
-            const up = (card.changePct ?? 0) >= 0;
+      {editingCards && (
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', padding: '8px 10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
+          {selectablePool.map((sym) => {
+            const active = homeSymbols.includes(sym);
             return (
               <button
-                key={card.displaySymbol}
+                key={sym}
                 type="button"
-                aria-pressed={isSelected}
-                onClick={() => onSelectInstrument(card.feedSymbol, false)}
-                style={{
-                  textAlign: 'left',
-                  padding: '12px',
-                  background: isSelected ? 'rgba(32, 201, 166, 0.08)' : 'var(--bg-secondary)',
-                  border: `1px solid ${isSelected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  color: 'var(--text-main)',
-                  touchAction: 'manipulation'
-                }}
+                onClick={() => handleToggleHomeCard(sym)}
+                className={active ? 'btn btn-primary' : 'btn'}
+                style={{ minHeight: '26px', padding: '3px 8px', fontSize: '11px' }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <div>
-                    <div style={{ fontSize: '14px', fontWeight: 600 }}>{card.displaySymbol}</div>
-                    <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{card.name}</div>
-                  </div>
-                  <span className={card.isLive ? 'badge badge-live' : 'badge badge-synthetic'} style={{ fontSize: '10px', padding: '2px 6px' }}>
-                    {card.mode}
-                  </span>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', width: '100%', marginTop: '4px' }}>
-                  <span className="mono" style={{ fontSize: '18px', fontWeight: 600, fontFamily: 'var(--font-mono)' }}>
-                    {card.price != null ? card.price.toFixed(card.precision) : '--'}
-                  </span>
-                  <span className="mono" style={{ fontSize: '12px', fontWeight: 500, fontFamily: 'var(--font-mono)', color: card.changePct == null ? 'var(--text-muted)' : (up ? 'var(--accent-green)' : 'var(--accent-red)') }}>
-                    {card.changePct != null ? `${up ? '+' : ''}${card.changePct}%` : '--'}
-                  </span>
-                </div>
+                {active ? `Pinned: ${sym}` : `Add ${sym}`}
               </button>
             );
           })}
         </div>
-      </div>
+      )}
 
-      {/* Primary Today's Market Decision Card */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderColor: decisionBadgeColor }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-          <div>
-            <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>
-              Active setup verdict · {selectedSymbol}
-            </span>
-            <h3 style={{ fontSize: '18px', fontWeight: 600, color: decisionBadgeColor, marginTop: '2px' }}>
-              {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'Loading verified analysis…')}
-            </h3>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <button type="button" onClick={() => onNavigate('/charts')} className="btn btn-primary" style={{ fontSize: '12px' }}>
-              Open Chart
-            </button>
-            <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '12px' }}>
-              Configure Risk
-            </button>
-          </div>
-        </div>
-
-        <div className="responsive-2col" style={{ fontSize: '12px' }}>
-          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Rationale</span>
-            <strong style={{ fontWeight: 500 }}>{decision?.reason || market?.summary || 'Evaluating multi-timeframe bars…'}</strong>
-          </div>
-          <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk &amp; execution posture</span>
-            <strong style={{ fontWeight: 600 }}>{decision?.riskLevel || 'MODERATE'} Risk · {execGate?.status ? execGate.status.replaceAll('_', ' ') : 'Safe Paper Practice'}</strong>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-              {decision?.invalidation || 'No active setup: invalidation level appears when setup qualifies.'} · Updated {updatedText} · Feed {analysis?.dataHealth ?? dataHealth}/100
-            </div>
-          </div>
-        </div>
-
-        {analysis && (
-          <details style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            <summary style={{ cursor: 'pointer', fontWeight: 500, color: 'var(--accent-silver)' }}>
-              Market structure &amp; key levels
-            </summary>
-            <div className="mono" style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', marginTop: '8px', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', fontFamily: 'var(--font-mono)' }}>
-              <span>Trend: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{market?.trend || analysis.structure?.trend || '--'}</strong></span>
-              <span>RSI(14): <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{market?.rsi ?? analysis.indicators?.rsi14 ?? '--'}</strong></span>
-              <span>Support: <strong style={{ color: 'var(--accent-green)', fontWeight: 600 }}>{market?.keySupport ?? '--'}</strong></span>
-              <span>Resistance: <strong style={{ color: 'var(--accent-red)', fontWeight: 600 }}>{market?.keyResistance ?? '--'}</strong></span>
-            </div>
-          </details>
-        )}
-      </div>
-
-      {/* Bottom Row: Active Alerts + Quick Access */}
-      <div className="responsive-2col">
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-gold)' }}>Active alerts</span>
-            <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '12px', cursor: 'pointer' }}>Manage Alerts</button>
-          </div>
-          {recentAlerts.length > 0 ? (
-            recentAlerts.map((al, idx) => (
-              <div key={al.id || idx} style={{ padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
-                <span><strong style={{ fontWeight: 600 }}>{al.symbol}</strong>: {al.message || al.condition}</span>
-                <span className="mono" style={{ color: 'var(--text-muted)' }}>{al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}</span>
+      {/* High-Density 4-Instrument Strip */}
+      <div className="responsive-4col" style={{ gap: '8px' }}>
+        {cardsData.map((card) => {
+          const isSelected = selectedSymbol === card.feedSymbol || selectedSymbol === card.displaySymbol;
+          const up = (card.changePct ?? 0) >= 0;
+          return (
+            <button
+              key={card.displaySymbol}
+              type="button"
+              aria-pressed={isSelected}
+              onClick={() => onSelectInstrument(card.feedSymbol, false)}
+              style={{
+                textAlign: 'left',
+                padding: '10px 12px',
+                background: isSelected ? 'var(--bg-hover)' : 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                borderTop: `2px solid ${isSelected ? 'var(--accent-cyan)' : 'transparent'}`,
+                borderRadius: '3px',
+                cursor: 'pointer',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '6px',
+                color: 'var(--text-main)',
+                touchAction: 'manipulation'
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', width: '100%' }}>
+                <span style={{ fontSize: '13px', fontWeight: 600 }}>{card.displaySymbol}</span>
+                <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: card.isLive ? 'var(--accent-green)' : 'var(--text-muted)' }}>
+                  {card.mode}
+                </span>
               </div>
-            ))
-          ) : (
-            <div style={{ padding: '12px', background: 'var(--bg-secondary)', borderRadius: '6px', fontSize: '12px', color: 'var(--text-muted)' }}>
-              No alert triggers yet · Paper equity: <strong className="mono" style={{ color: 'var(--text-main)', fontWeight: 600 }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', width: '100%' }}>
+                <span className="mono" style={{ fontSize: '17px', fontWeight: 600, fontFamily: 'var(--font-mono)', fontVariantNumeric: 'tabular-nums' }}>
+                  {card.price != null ? card.price.toFixed(card.precision) : '--'}
+                </span>
+                <span className="mono" style={{ fontSize: '11px', fontWeight: 600, fontFamily: 'var(--font-mono)', color: card.changePct == null ? 'var(--text-muted)' : (up ? 'var(--accent-green)' : 'var(--accent-red)') }}>
+                  {card.changePct != null ? `${up ? '+' : ''}${card.changePct}%` : '--'}
+                </span>
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{card.name}</div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main Institutional 2-Pane Split: Left Signal + Chart, Right Risk/Alerts/Modules */}
+      <div className="desk-grid">
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 500 }}>
+                Verified signal verdict · {selectedSymbol}
+              </span>
+              <h3 style={{ fontSize: '18px', fontWeight: 600, color: decisionAccent, marginTop: '2px' }}>
+                {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'Evaluating verified market structure')}
+              </h3>
             </div>
-          )}
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button type="button" onClick={() => onNavigate('/charts')} className="btn btn-primary" style={{ fontSize: '12px' }}>
+                Full Chart
+              </button>
+              <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ fontSize: '12px' }}>
+                Risk Ticket
+              </button>
+            </div>
+          </div>
+
+          <PriceSparkline
+            candles={candles}
+            precision={analysis?.precision ?? getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2}
+            wsStatus={wsStatus}
+          />
+
+          {/* Always-visible Institutional Key Levels */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontFamily: 'var(--font-mono)', fontSize: '12px' }}>
+            <div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Trend</div>
+              <div style={{ fontWeight: 600, marginTop: '2px' }}>{market?.trend || analysis?.structure?.trend || '--'}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>RSI (14)</div>
+              <div style={{ fontWeight: 600, marginTop: '2px' }}>{market?.rsi ?? analysis?.indicators?.rsi14 ?? '--'}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Support</div>
+              <div style={{ fontWeight: 600, color: 'var(--accent-green)', marginTop: '2px' }}>{market?.keySupport ?? '--'}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Resistance</div>
+              <div style={{ fontWeight: 600, color: 'var(--accent-red)', marginTop: '2px' }}>{market?.keyResistance ?? '--'}</div>
+            </div>
+          </div>
+
+          <div className="responsive-2col" style={{ fontSize: '12px' }}>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Model Rationale</span>
+              <span style={{ color: 'var(--text-main)', lineHeight: 1.45 }}>{decision?.reason || market?.summary || 'Evaluating multi-timeframe bars…'}</span>
+            </div>
+            <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '3px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>Risk &amp; Execution Gate</span>
+              <strong style={{ fontWeight: 600 }}>{decision?.riskLevel || 'MODERATE'} Risk · {execGate?.status ? execGate.status.replaceAll('_', ' ') : 'Safe Paper Practice'}</strong>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                {decision?.invalidation || 'Invalidation level publishes when a setup qualifies.'}
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-cyan)' }}>Quick access</span>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '8px' }}>
-            {[
-              { path: '/ema-observer', label: '10/200 EMA Observer' },
-              { path: '/charts', label: 'Charts' },
-              { path: '/strategies', label: 'Strategies' },
-              { path: '/backtesting', label: 'Backtesting' },
-              { path: '/news', label: 'News' },
-              { path: '/journal', label: 'Trade Journal' }
-            ].map((nav) => (
-              <button
-                key={nav.path}
-                type="button"
-                onClick={() => onNavigate(nav.path)}
-                className="btn"
-                style={{ minHeight: '36px', padding: '8px 12px', fontSize: '12px', whiteSpace: 'normal', textAlign: 'center' }}
-              >
-                {nav.label}
-              </button>
-            ))}
+        {/* Right Desk Column: Portfolio Summary, Active Alerts & Fast Module Navigation */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+          <div className="card" style={{ padding: '12px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div>
+              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Paper Equity ({executionState?.operatingMode || 'MANUAL'})</div>
+              <div className="mono" style={{ fontSize: '20px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
+                ${(paperPortfolio?.equity ?? 25000).toLocaleString()}
+              </div>
+            </div>
+            <span className={wsStatus === 'connected' ? 'badge badge-live' : 'badge badge-synthetic'}>
+              {wsStatus === 'connected' ? 'LIVE STREAM' : 'RECONNECTING'}
+            </span>
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-gold)' }}>Active alerts</span>
+              <button type="button" onClick={() => onNavigate('/alerts')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '11px', cursor: 'pointer' }}>Manage</button>
+            </div>
+            {recentAlerts.length > 0 ? (
+              recentAlerts.map((al, idx) => (
+                <div key={al.id || idx} style={{ padding: '7px 10px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                  <span><strong style={{ fontWeight: 600 }}>{al.symbol}</strong>: {al.message || al.condition}</span>
+                  <span className="mono" style={{ color: 'var(--text-muted)' }}>{al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}</span>
+                </div>
+              ))
+            ) : (
+              <div style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '12px', color: 'var(--text-muted)' }}>
+                No alert triggers recorded yet for {selectedSymbol}.
+              </div>
+            )}
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-cyan)' }}>Desk Modules</span>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '6px' }}>
+              {[
+                { path: '/ema-observer', label: '10/200 EMA' },
+                { path: '/scanner', label: 'Market Scanner' },
+                { path: '/strategies', label: 'Strategies' },
+                { path: '/backtesting', label: 'Backtesting' },
+                { path: '/news', label: 'News Feed' },
+                { path: '/journal', label: 'Trade Journal' }
+              ].map((nav) => (
+                <button
+                  key={nav.path}
+                  type="button"
+                  onClick={() => onNavigate(nav.path)}
+                  className="btn"
+                  style={{ minHeight: '34px', padding: '6px 10px', fontSize: '12px', textAlign: 'left', justifyContent: 'flex-start' }}
+                >
+                  {nav.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>

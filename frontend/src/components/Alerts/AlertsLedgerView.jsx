@@ -188,11 +188,11 @@ export function AlertsLedgerView({ onNotice }) {
       </div>
 
       {verifyResult && (
-        <div style={{ padding: '10px 14px', borderRadius: '6px', background: verifyResult.verified ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.15)', border: `1px solid ${verifyResult.verified ? '#10b981' : '#ef4444'}`, fontSize: '12px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ padding: '10px 14px', borderRadius: '4px', background: verifyResult.verified ? 'rgba(32,201,151,0.12)' : 'rgba(229,107,114,0.14)', border: `1px solid ${verifyResult.verified ? 'var(--accent-green)' : 'var(--accent-red)'}`, fontSize: '12px', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
           <span>
-            <strong style={{ color: verifyResult.verified ? '#10b981' : '#ef4444' }}>
+            <strong style={{ color: verifyResult.verified ? 'var(--accent-green)' : 'var(--accent-red)' }}>
               {verifyResult.verified ? 'LEDGER INTEGRITY VERIFIED' : 'LEDGER HASH MISMATCH'}
-            </strong> • Records Checked: {verifyResult.totalRecords}
+            </strong> · Records Checked: {verifyResult.totalRecords}
           </span>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: '11px', color: 'var(--text-muted)' }}>
             Latest: {verifyResult.latestHash?.slice(0, 24)}...
@@ -247,7 +247,7 @@ export function AlertsLedgerView({ onNotice }) {
               </div>
               <div style={{ display: 'flex', gap: '4px' }}>
                 <button onClick={() => handleTestRule(r.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px' }}>Test</button>
-                <button onClick={() => handleDeleteRule(r.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', color: '#ef4444' }}>Delete</button>
+                <button onClick={() => handleDeleteRule(r.id)} className="btn" style={{ padding: '3px 7px', fontSize: '10px', color: 'var(--accent-red)' }}>Delete</button>
               </div>
             </div>
           ))}
@@ -261,9 +261,9 @@ export function AlertsLedgerView({ onNotice }) {
             Fired Notifications ({notifications.length})
           </h4>
           {notifications.map(n => (
-            <div key={n.id} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px' }}>
+            <div key={n.id} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px' }}>
               <div style={{ fontWeight: 600 }}>{n.message}</div>
-              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()} • {n.urgency}</div>
+              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()} · {n.urgency}</div>
             </div>
           ))}
           {notifications.length === 0 && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No notifications fired yet.</div>}
@@ -274,9 +274,9 @@ export function AlertsLedgerView({ onNotice }) {
             Delivery Audit Logs ({deliveryLogs.length})
           </h4>
           {deliveryLogs.map((l, idx) => (
-            <div key={idx} style={{ padding: '6px 8px', background: 'rgba(0,0,0,0.28)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
-              <span>{l.channel} • {l.symbol}</span>
-              <span style={{ color: l.status === 'DELIVERED' ? '#10b981' : '#f59e0b', fontWeight: 700 }}>{l.status}</span>
+            <div key={idx} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px', display: 'flex', justifyContent: 'space-between' }}>
+              <span>{l.channel} · {l.symbol}</span>
+              <span style={{ color: l.status === 'DELIVERED' ? 'var(--accent-green)' : 'var(--accent-gold)', fontWeight: 700 }}>{l.status}</span>
             </div>
           ))}
         </div>
@@ -288,9 +288,9 @@ export function AlertsLedgerView({ onNotice }) {
           Cryptographic Signal Transition Ledger ({ledgerEvents.length} recorded state transitions)
         </h4>
         {explained && (
-          <div style={{ padding: '10px', marginBottom: '10px', background: 'rgba(6,182,212,0.1)', border: '1px solid var(--accent-cyan)', borderRadius: '6px', fontSize: '12px' }}>
+          <div style={{ padding: '10px', marginBottom: '10px', background: 'rgba(33,198,165,0.1)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', fontSize: '12px' }}>
             <strong>Signal Explainer ({explained.symbol}):</strong> {explained.explanation}
-            <div style={{ fontSize: '11px', color: '#34d399', marginTop: '4px' }}>Checks Verified: {explained.vetoesVerified.join(' • ')}</div>
+            <div style={{ fontSize: '11px', color: 'var(--accent-green)', marginTop: '4px' }}>Checks Verified: {explained.vetoesVerified.join(' · ')}</div>
           </div>
         )}
         <div style={{ overflowX: 'auto', maxHeight: '240px' }}>
@@ -338,7 +338,7 @@ export function AlertsLedgerView({ onNotice }) {
             <div key={p.id} style={{ padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
                 <strong>{p.name}</strong>
-                <span style={{ color: p.health?.healthy ? '#10b981' : '#f87171', fontWeight: 700 }}>
+                <span style={{ color: p.health?.healthy ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 700 }}>
                   {p.health?.healthy ? `HEALTHY (${p.health.latencyMs}ms)` : 'UNAVAILABLE'}
                 </span>
               </div>
@@ -367,7 +367,7 @@ export function AlertsLedgerView({ onNotice }) {
 
         <div className="card" style={{ maxHeight: '260px', overflowY: 'auto' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: '#10b981' }}>
+            <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', color: 'var(--accent-green)' }}>
               51-Point Institutional Readiness Checklist
             </h4>
             {checklist && (
@@ -379,7 +379,7 @@ export function AlertsLedgerView({ onNotice }) {
               <div style={{ fontWeight: 700, marginBottom: '4px' }}>{cat.name}</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
                 {cat.items.map((it, j) => (
-                  <span key={j} style={{ fontSize: '10px', padding: '2px 5px', borderRadius: '3px', background: it.ready ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)', color: it.ready ? '#34d399' : '#fbbf24' }}>
+                  <span key={j} style={{ fontSize: '10px', padding: '2px 5px', borderRadius: '3px', background: it.ready ? 'rgba(32,201,151,0.14)' : 'rgba(232,180,90,0.14)', color: it.ready ? 'var(--accent-green)' : 'var(--accent-gold)' }}>
                     {it.ready ? 'Ready' : 'Pending'}: {it.label}
                   </span>
                 ))}

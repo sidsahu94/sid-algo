@@ -1,7 +1,7 @@
 # PERFORMANCE & LOAD BENCHMARK REPORT
 
-- **API Health Concurrency (`/api/healthz`, 100 req):** p50=46.15ms, p95=143ms, p99=172.3ms, Throughput=263.2 req/s, Errors=0%
-- **Analysis Endpoint (`/api/analysis/BTCUSDT`, 25 req):** p50=2.45ms, p95=6.84ms, p99=490.78ms, Throughput=44.6 req/s
-- **WebSocket 10-Client Fan-Out:** Delivered 510 frames in 182.46ms
-- **Ingestion Throughput (1,000 Ticks):** 35.82ms (27918 ticks/s, Heap delta: 0.93 MB)
-- **Backtest Engine (480 Bars):** 60.54ms
+- **API Health Concurrency (`/api/healthz`, 100 req):** p50=24.75ms, p95=94.75ms, p99=104.63ms, Throughput=398.7 req/s, Errors=0%
+- **Analysis Endpoint (`/api/analysis/BTCUSDT`, 25 req):** p50=2.22ms, p95=32ms, p99=704.49ms, Throughput=29.8 req/s
+- **WebSocket 10-Client Fan-Out:** Delivered 510 frames in 186.29ms
+- **Ingestion Throughput (1,000 Ticks):** 44.45ms (22498 ticks/s, Heap delta: 0.74 MB)
+- **Backtest Engine (480 Bars):** 116.05ms

@@ -214,7 +214,11 @@ export function useMarketStore() {
         setCandles(json.data);
       }
     } catch (err) {
-      if (err.name !== 'AbortError') pushToast(`Failed loading ${symbol} candles: ${err.message}`, 'error');
+      if (err.name === 'AbortError') return;
+      const p = typeof window !== 'undefined' ? window.location.pathname : '/';
+      if (!['/', '/login', '/register', '/forgot-password', '/terms', '/privacy'].includes(p)) {
+        pushToast(`Failed loading ${symbol} candles: ${err.message}`, 'error');
+      }
     }
   }, [pushToast]);
 
@@ -227,7 +231,11 @@ export function useMarketStore() {
         setAnalysis(json.data);
       }
     } catch (err) {
-      if (err.name !== 'AbortError') pushToast(`Analysis error for ${symbol}: ${err.message}`, 'error');
+      if (err.name === 'AbortError') return;
+      const p = typeof window !== 'undefined' ? window.location.pathname : '/';
+      if (!['/', '/login', '/register', '/forgot-password', '/terms', '/privacy'].includes(p)) {
+        pushToast(`Analysis error for ${symbol}: ${err.message}`, 'error');
+      }
     }
   }, [pushToast]);
 

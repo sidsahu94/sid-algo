@@ -3,18 +3,18 @@
   "files": [
     "tests\\e2e\\trading\\complete-workflows.test.js"
   ],
-  "exitCode": 0,
-  "ok": true,
-  "durationMs": 2926,
-  "total": 2,
-  "passed": 1,
-  "failed": 0,
-  "blocked": 1,
+  "exitCode": 1,
+  "ok": false,
+  "durationMs": 621,
+  "total": 1,
+  "passed": 0,
+  "failed": 1,
+  "blocked": 0,
   "skipped": 0,
-  "failures": [],
-  "blockedDetails": [
-    "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
+  "failures": [
+    "not ok 1 - tests\\\\e2e\\\\trading\\\\complete-workflows.test.js"
   ],
+  "blockedDetails": [],
   "coverage": null,
-  "rawTap": "TAP version 13\n# Subtest: E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\nok 1 - E2E Workflow 1: PWA bundle serves cleanly -> Instrument selection -> Analysis -> Risk sizing -> Paper trade -> Exit -> Journal -> Refresh Persistence\n  ---\n  duration_ms: 1959.1094\n  type: 'test'\n  ...\n# Subtest: E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright)\nok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1.\n  ---\n  duration_ms: 6.2163\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 1\n# todo 0\n# duration_ms 2794.4477\n"
+  "rawTap": "TAP version 13\n# file:///C:/Users/DELL/Desktop/trading-platform/backend/src/services/platformContainer.js:21\n# import { StrategyService } from './StrategyService.js';\n#          ^^^^^^^^^^^^^^^\n# SyntaxError: The requested module './StrategyService.js' does not provide an export named 'StrategyService'\n#     at ModuleJobSync.instantiateSync (node:internal/modules/esm/module_job:635:19)\n#     at node:internal/modules/esm/loader:375:11\n#     at TracingChannel.traceSync (node:diagnostics_channel:557:14)\n#     at ModuleLoader.importForEntryPoint (node:internal/modules/esm/loader:372:21)\n#     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:184:34)\n#     at node:internal/main/run_main_module:33:47\n# Node.js v26.15.0\n# Subtest: tests\\\\e2e\\\\trading\\\\complete-workflows.test.js\nnot ok 1 - tests\\\\e2e\\\\trading\\\\complete-workflows.test.js\n  ---\n  duration_ms: 497.7168\n  type: 'test'\n  location: 'C:\\\\Users\\\\DELL\\\\Desktop\\\\trading-platform\\\\tests\\\\e2e\\\\trading\\\\complete-workflows.test.js:1:1'\n  failureType: 'testCodeFailure'\n  exitCode: 1\n  signal: ~\n  error: 'test failed'\n  code: 'ERR_TEST_FAILURE'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 0\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 513.3119\n"
 }

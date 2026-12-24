@@ -53,7 +53,8 @@ import {
   helpService,
   emaObserver,
   kronosService,
-  footprintService
+  footprintService,
+  congressTracker
 } from '../services/platformContainer.js';
 import { USER_SESSION_COOKIE, USER_SESSION_TTL_MS } from '../services/AuthService.js';
 
@@ -1486,6 +1487,16 @@ apiRouter.get('/analyst/facts/:symbol', asyncHandler(async (req, res) => {
   if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
   const result = await newsIntel.getCompanyFacts(sym);
   res.json({ data: result });
+}));
+
+apiRouter.get('/news/congress', asyncHandler(async (req, res) => {
+  const year = req.query.year ? Number(req.query.year) : undefined;
+  const member = req.query.member ? String(req.query.member).slice(0, 60) : '';
+  const type = req.query.type !== undefined ? String(req.query.type).slice(0, 4) : 'P';
+  const since = req.query.since ? String(req.query.since).slice(0, 10) : '';
+  const limit = req.query.limit ? Number(req.query.limit) : 40;
+  const data = await congressTracker.getDisclosures({ year, member, type, since, limit });
+  res.json({ data });
 }));
 
 // 5. Trade Journal & Behavioral Analytics

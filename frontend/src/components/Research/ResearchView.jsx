@@ -552,11 +552,11 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
                 <div className="responsive-3col" style={{ marginTop: '4px', gap: '6px' }}>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>INSTRUMENT</label>
-                    <input value={aiSymbol} onChange={(e) => setAiSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                    <input value={aiSymbol} onChange={(e) => setAiSymbol(e.target.value.toUpperCase())} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                   </div>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>TIMEFRAME</label>
-                    <select value={aiTimeframe} onChange={(e) => setAiTimeframe(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
+                    <select value={aiTimeframe} onChange={(e) => setAiTimeframe(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }}>
                       <option value="1m">1m</option>
                       <option value="5m">5m</option>
                       <option value="15m">15m</option>
@@ -567,19 +567,19 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
                   </div>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>CAPITAL ($)</label>
-                    <input type="number" value={aiCapital} onChange={(e) => setAiCapital(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                    <input type="number" value={aiCapital} onChange={(e) => setAiCapital(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                   </div>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SIZE (LOTS)</label>
-                    <input type="number" step="0.01" value={aiLots} onChange={(e) => setAiLots(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                    <input type="number" step="0.01" value={aiLots} onChange={(e) => setAiLots(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                   </div>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>SLIPPAGE (PIPS)</label>
-                    <input type="number" step="0.1" value={aiSlippage} onChange={(e) => setAiSlippage(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                    <input type="number" step="0.1" value={aiSlippage} onChange={(e) => setAiSlippage(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                   </div>
                   <div>
                     <label style={{ fontSize: '9px', color: 'var(--text-muted)' }}>COMMISSION ($)</label>
-                    <input type="number" step="0.5" value={aiCommission} onChange={(e) => setAiCommission(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: '#fff', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
+                    <input type="number" step="0.5" value={aiCommission} onChange={(e) => setAiCommission(e.target.value)} style={{ width: '100%', padding: '5px', background: 'var(--bg-primary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px' }} />
                   </div>
                 </div>
 

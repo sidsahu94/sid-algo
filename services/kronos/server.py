@@ -272,6 +272,7 @@ async def forecast(req: ForecastRequest) -> Dict[str, Any]:
 if __name__ == "__main__":
     import uvicorn
 
-    host = os.environ.get("KRONOS_HOST", "127.0.0.1")
-    port = int(os.environ.get("KRONOS_PORT", "8787"))
+    port = int(os.environ.get("KRONOS_PORT") or os.environ.get("PORT") or "8787")
+    default_host = "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1"
+    host = os.environ.get("KRONOS_HOST", default_host)
     uvicorn.run(app, host=host, port=port, log_level="info")

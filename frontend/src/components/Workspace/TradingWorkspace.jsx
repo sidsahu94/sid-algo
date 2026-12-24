@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
+import { Icon } from '../Shell/Icons.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 import { useFootprint } from '../../hooks/useFootprint.js';
 
@@ -687,7 +688,7 @@ export function TradingWorkspace({
               </div>
               <div style={{ display: 'flex', gap: '6px' }}>
                 <button type="button" onClick={() => onNavigate('/paper')} className="btn" style={{ padding: '2px 8px', fontSize: '10px' }}>Full Paper Desk →</button>
-                <button type="button" onClick={() => { setDrawerOpen(false); if (mobilePane === 'POSITIONS') setMobilePane('CHART'); }} className="btn" style={{ padding: '2px 8px', fontSize: '10px' }}>✕</button>
+                <button type="button" onClick={() => { setDrawerOpen(false); if (mobilePane === 'POSITIONS') setMobilePane('CHART'); }} className="btn" aria-label="Close positions drawer" style={{ padding: '2px 8px', fontSize: '10px' }}><Icon name="close" size={12} /></button>
               </div>
             </div>
 

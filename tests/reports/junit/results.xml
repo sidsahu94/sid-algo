@@ -1,27 +1,37 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuites tests="50" failures="0" skipped="2">
-  <testsuite name="unit" tests="19" failures="0" skipped="0" time="2.864">
+<testsuites tests="43" failures="16" skipped="1">
+  <testsuite name="unit" tests="19" failures="0" skipped="0" time="1.919">
 
   </testsuite>
-  <testsuite name="paper" tests="2" failures="0" skipped="0" time="2.127">
+  <testsuite name="paper" tests="2" failures="0" skipped="0" time="0.456">
 
   </testsuite>
-  <testsuite name="integration" tests="9" failures="0" skipped="1" time="8.030">
-
+  <testsuite name="integration" tests="9" failures="6" skipped="1" time="2.260">
+    <testcase name="not ok 1 - tests\\integration\\ai-analysis\\ai-officer-grounding.test.js"><failure message="not ok 1 - tests\\integration\\ai-analysis\\ai-officer-grounding.test.js"/></testcase>
+    <testcase name="not ok 2 - tests\\integration\\api\\rest-endpoints.test.js"><failure message="not ok 2 - tests\\integration\\api\\rest-endpoints.test.js"/></testcase>
+    <testcase name="not ok 3 - tests\\integration\\authentication\\operator-auth-isolation.test.js"><failure message="not ok 3 - tests\\integration\\authentication\\operator-auth-isolation.test.js"/></testcase>
+    <testcase name="not ok 4 - tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js"><failure message="not ok 4 - tests\\integration\\backtesting\\backtest-walkforward-timemachine.test.js"/></testcase>
+    <testcase name="not ok 6 - tests\\integration\\execution\\execution-controller-integration.test.js"><failure message="not ok 6 - tests\\integration\\execution\\execution-controller-integration.test.js"/></testcase>
+    <testcase name="not ok 8 - tests\\integration\\websocket\\ws-gateway-replay.test.js"><failure message="not ok 8 - tests\\integration\\websocket\\ws-gateway-replay.test.js"/></testcase>
   </testsuite>
-  <testsuite name="e2e" tests="2" failures="0" skipped="1" time="2.926">
-
+  <testsuite name="e2e" tests="1" failures="1" skipped="0" time="0.621">
+    <testcase name="not ok 1 - tests\\e2e\\trading\\complete-workflows.test.js"><failure message="not ok 1 - tests\\e2e\\trading\\complete-workflows.test.js"/></testcase>
   </testsuite>
-  <testsuite name="security" tests="4" failures="0" skipped="0" time="4.153">
-
+  <testsuite name="security" tests="1" failures="1" skipped="0" time="0.522">
+    <testcase name="not ok 1 - tests\\security\\security-and-dependencies.test.js"><failure message="not ok 1 - tests\\security\\security-and-dependencies.test.js"/></testcase>
   </testsuite>
-  <testsuite name="performance" tests="1" failures="0" skipped="0" time="1.899">
-
+  <testsuite name="performance" tests="1" failures="1" skipped="0" time="0.565">
+    <testcase name="not ok 1 - tests\\performance\\load-and-throughput.test.js"><failure message="not ok 1 - tests\\performance\\load-and-throughput.test.js"/></testcase>
   </testsuite>
-  <testsuite name="reliability" tests="4" failures="0" skipped="0" time="1.767">
-
+  <testsuite name="reliability" tests="1" failures="1" skipped="0" time="0.491">
+    <testcase name="not ok 1 - tests\\reliability\\failover-staleness-recovery.test.js"><failure message="not ok 1 - tests\\reliability\\failover-staleness-recovery.test.js"/></testcase>
   </testsuite>
-  <testsuite name="regression" tests="9" failures="0" skipped="0" time="6.312">
-
+  <testsuite name="regression" tests="9" failures="6" skipped="0" time="1.013">
+    <testcase name="not ok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL"><failure message="not ok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL"/></testcase>
+    <testcase name="not ok 4 - Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing &amp; FX cross conversion"><failure message="not ok 4 - Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing &amp; FX cross conversion"/></testcase>
+    <testcase name="not ok 6 - Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OCO bracket, RFC-4180 CSV &amp; 8 new REST endpoints"><failure message="not ok 6 - Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OCO bracket, RFC-4180 CSV &amp; 8 new REST endpoints"/></testcase>
+    <testcase name="not ok 7 - Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commission PnL, DataHealth STALE/CLOSED, Calendar Impact &amp; Auth Redaction"><failure message="not ok 7 - Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commission PnL, DataHealth STALE/CLOSED, Calendar Impact &amp; Auth Redaction"/></testcase>
+    <testcase name="not ok 8 - Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout &amp; Grounded Visual Help Q&amp;A"><failure message="not ok 8 - Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout &amp; Grounded Visual Help Q&amp;A"/></testcase>
+    <testcase name="not ok 9 - Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation &amp; Operator Backup/Restore"><failure message="not ok 9 - Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation &amp; Operator Backup/Restore"/></testcase>
   </testsuite>
 </testsuites>

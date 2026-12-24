@@ -6,7 +6,7 @@ services:
     region: oregon
     buildCommand: npm install --include=dev --workspaces --include-workspace-root=true && npm run build
     startCommand: node backend/src/server.js
-    healthCheckPath: /api/healthz
+    healthCheckPath: /api/readyz
     autoDeploy: true
     envVars:
       - key: NODE_ENV
@@ -21,10 +21,32 @@ services:
         generateValue: true
       - key: SEC_USER_AGENT
         value: "SidAlgoTerminal ops@sid-algo.app"
+      - key: KRONOS_SERVICE_URL
+        fromService:
+          type: web
+          name: sid-algo-kronos
+          property: hostport
       - key: DATABASE_URL
         fromDatabase:
           name: sid-algo-db
           property: connectionString
+
+  - type: web
+    name: sid-algo-kronos
+    runtime: python
+    plan: free
+    region: oregon
+    buildCommand: pip install --no-cache-dir -r services/kronos/requirements.txt
+    startCommand: python services/kronos/server.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: KRONOS_HOST
+        value: 0.0.0.0
+      - key: KRONOS_DEFAULT_MODEL
+        value: kronos-mini
 
 databases:
   - name: sid-algo-db

@@ -236,6 +236,7 @@ export class AutoTraderService {
     if (this.strategyService) {
       const allStrats = this.strategyService.getStrategies() || [];
       const symTfConfigured = allStrats.filter(s =>
+        !s.observationOnly &&
         Array.isArray(s.assets) && (s.assets.includes(symbol) || s.assets.includes('ANY')) &&
         Array.isArray(s.timeframes) && s.timeframes.includes(timeframe)
       );

@@ -201,33 +201,51 @@ export function EmaObserverChart({
       ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
     }
 
-    // 200 EMA: White Official MAGNETIC LINE
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2;
+    // 200 EMA: Warm Platinum-Gold Official MAGNETIC LINE
+    ctx.strokeStyle = '#EAE6DC';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     let started200 = false;
+    let last200X = null;
+    let last200Y = null;
     for (let i = 0; i < visibleCandles.length; i++) {
       const v = visibleEma200[i];
       if (!Number.isFinite(v)) continue;
       const x = i * stepX + stepX / 2;
       const y = priceToY(v);
       if (!started200) { ctx.moveTo(x, y); started200 = true; } else { ctx.lineTo(x, y); }
+      last200X = x;
+      last200Y = y;
     }
     ctx.stroke();
+    if (last200X != null && last200Y != null && last200Y > 12 && last200Y < chartHeight - 8) {
+      ctx.fillStyle = '#EAE6DC';
+      ctx.font = 'bold 9px IBM Plex Mono, monospace';
+      ctx.fillText('200 MAG', Math.min(chartWidth - 48, last200X + 4), last200Y - 4);
+    }
 
-    // 10 EMA: Red Official 10 EMA
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 2;
+    // 10 EMA: Crisp Crimson-Amber Official 10 EMA
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 1.9;
     ctx.beginPath();
     let started10 = false;
+    let last10X = null;
+    let last10Y = null;
     for (let i = 0; i < visibleCandles.length; i++) {
       const v = visibleEma10[i];
       if (!Number.isFinite(v)) continue;
       const x = i * stepX + stepX / 2;
       const y = priceToY(v);
       if (!started10) { ctx.moveTo(x, y); started10 = true; } else { ctx.lineTo(x, y); }
+      last10X = x;
+      last10Y = y;
     }
     ctx.stroke();
+    if (last10X != null && last10Y != null && last10Y > 12 && last10Y < chartHeight - 8) {
+      ctx.fillStyle = '#EF4444';
+      ctx.font = 'bold 9px IBM Plex Mono, monospace';
+      ctx.fillText('10 EMA', Math.min(chartWidth - 44, last10X + 4), last10Y + 10);
+    }
 
     // Exact Timestamp-Anchored Alert Markers
     for (const [idx, list] of markerByBarIdx.entries()) {
@@ -242,7 +260,7 @@ export function EmaObserverChart({
 
         ctx.save();
         ctx.fillStyle = col;
-        ctx.strokeStyle = isSel ? '#ffffff' : '#0b1120';
+        ctx.strokeStyle = isSel ? '#EAE6DC' : '#0b1120';
         ctx.lineWidth = isSel ? 2 : 1;
         ctx.beginPath();
         ctx.arc(x, clampedY, isSel ? 7 : 5.5, 0, Math.PI * 2);

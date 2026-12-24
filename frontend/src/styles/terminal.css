@@ -1,30 +1,30 @@
 :root {
   color-scheme: dark;
-  /* SID ALGO Institutional Workstation Tokens */
-  --bg-canvas: #101316;
-  --bg-primary: #14181D;
-  --bg-secondary: #171B20;
-  --bg-card: #1D232A;
-  --bg-hover: #252C35;
-  --border-color: rgba(243, 245, 247, 0.10);
-  --border-strong: rgba(243, 245, 247, 0.20);
-  --text-main: #F3F5F7;
-  --text-primary: #F3F5F7;
-  --text-muted: #93A0AE;
-  --accent-silver: #B9C3CC;
-  --accent-gold: #D6B46A;
-  --accent-cyan: #1FA88B;
-  --accent-cyan-hover: #26BD9D;
-  --on-accent: #101316;
-  --accent-green: #22A87E;
-  --accent-red: #D95B5B;
-  --accent-amber: #C9963B;
+  /* SID QUANT Institutional Workstation Tokens */
+  --bg-canvas: #090D12;
+  --bg-primary: #111820;
+  --bg-secondary: #151D26;
+  --bg-card: #18212A;
+  --bg-hover: #202B35;
+  --border-color: #293744;
+  --border-strong: #35424D;
+  --text-main: #EDF2F5;
+  --text-primary: #EDF2F5;
+  --text-muted: #7C8B98;
+  --accent-silver: #A7B2BC;
+  --accent-gold: #C9A45C;
+  --accent-cyan: #21C6A5;
+  --accent-cyan-hover: #2AD6B3;
+  --on-accent: #090D12;
+  --accent-green: #20C997;
+  --accent-red: #E56B72;
+  --accent-amber: #E8B45A;
   --accent-purple: #5A829E;
   --accent-violet: #5A829E;
-  --accent-sky: #4D88A8;
-  --ema200-text: #EAE6DC;
-  --surface-pill: rgba(23, 27, 32, 0.90);
-  --surface-specular: rgba(255, 255, 255, 0.03);
+  --accent-sky: #38BDF8;
+  --ema200-text: #EDF2F5;
+  --surface-pill: rgba(21, 29, 38, 0.92);
+  --surface-specular: rgba(237, 242, 245, 0.03);
   --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
   --font-sans: 'IBM Plex Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ease-terminal: cubic-bezier(0.22, 1, 0.36, 1);
@@ -568,14 +568,26 @@ select {
 
 .toast-stack {
   position: fixed;
-  bottom: 16px;
+  top: 60px;
   right: 16px;
   z-index: 9999;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: min(360px, calc(100vw - 32px));
+  max-width: min(340px, calc(100vw - 32px));
   pointer-events: none;
+}
+
+.desk-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+@media (max-width: 980px) {
+  .desk-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .toast {
   pointer-events: auto;
@@ -692,5 +704,5 @@ html[data-density="COMPACT"] .btn { min-height: 28px; padding: 4px 10px; font-si
     grid-template-columns: 1fr !important;
   }
   .page-header { padding: 8px 12px; }
-  .toast-stack { bottom: 68px; right: 12px; left: 12px; max-width: none; }
+  .toast-stack { top: auto; bottom: 68px; right: 12px; left: 12px; max-width: none; }
 }

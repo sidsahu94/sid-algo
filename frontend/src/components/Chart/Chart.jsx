@@ -121,11 +121,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
   // BUG-15 fix: Memoize expensive indicators separately from crosshair movement
   const showRsi = Boolean(overlays.rsi);
   const indicatorsMemo = useMemo(() => {
-    if (candles.length === 0) return { ema20: [], ema50: [], bb: [], keltner: [], rsi: [] };
+    if (candles.length === 0) return { ema10: [], ema20: [], ema50: [], ema200: [], bb: [], keltner: [], rsi: [] };
     const closes = candles.map((c) => c.close);
     return {
+      ema10: overlays.ema ? calculateEMA(closes, 10) : [],
       ema20: overlays.ema ? calculateEMA(closes, 20) : [],
       ema50: overlays.ema ? calculateEMA(closes, Math.min(50, closes.length)) : [],
+      ema200: overlays.ema ? calculateEMA(closes, Math.min(200, closes.length)) : [],
       bb: overlays.bollinger ? calculateBollingerBands(closes, 20, 2) : [],
       keltner: overlays.keltner ? calculateKeltnerChannels(candles, 20, 10, 1.5) : [],
       rsi: showRsi ? calculateRSI(closes, 14) : []
@@ -417,6 +419,44 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         const isBull = fvg.direction === 'bull';
         ctx.fillStyle = isBull ? 'rgba(32, 201, 166, 0.10)' : 'rgba(90, 130, 158, 0.12)';
         ctx.fillRect(chartWidth * 0.35, yTop, chartWidth * 0.65, Math.max(2, yBot - yTop));
+        const ce = fvg.consequentEncroachment ?? (fTop + fBot) / 2;
+        const yCe = priceToY(ce);
+        if (yCe >= 0 && yCe <= chartHeight) {
+          ctx.strokeStyle = isBull ? 'rgba(32, 201, 166, 0.45)' : 'rgba(214, 180, 106, 0.45)';
+          ctx.setLineDash([2, 3]);
+          ctx.beginPath();
+          ctx.moveTo(chartWidth * 0.35, yCe);
+          ctx.lineTo(chartWidth, yCe);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
+      // BOS & CHoCH structure transition markers when supplied by structure engine
+      const structEvents = [
+        ...(scopedAnalysis.structure?.bos || []),
+        ...(scopedAnalysis.structure?.choch || []),
+        ...(scopedAnalysis.smc?.structureEvents || [])
+      ].slice(-6);
+      for (const ev of structEvents) {
+        const lvl = ev.level ?? ev.price;
+        if (!Number.isFinite(lvl)) continue;
+        const yEv = priceToY(lvl);
+        if (yEv < 4 || yEv > chartHeight - 4) continue;
+        const isChoch = String(ev.type || '').includes('CHOCH');
+        const isBullEv = ev.direction === 'BULLISH' || ev.direction === 'bull' || ev.bias === 'BULLISH';
+        const col = isChoch ? '#D6B46A' : (isBullEv ? '#20C997' : '#F06464');
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([5, 3]);
+        ctx.beginPath();
+        ctx.moveTo(chartWidth * 0.55, yEv);
+        ctx.lineTo(chartWidth, yEv);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = col;
+        ctx.font = 'bold 9px IBM Plex Mono, monospace';
+        ctx.fillText(isChoch ? 'CHoCH' : 'BOS', chartWidth * 0.55 + 4, Math.max(10, yEv - 3));
       }
 
       ctx.setLineDash([3, 4]);
@@ -550,10 +590,15 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         const idx = visibleCandles.findIndex((c) => c.timestamp >= tm.exitTime);
         if (idx >= 0) {
           const x = idx * stepX + stepX / 2;
-          const y = priceToY(Number(tm.exitPrice));
-          ctx.fillStyle = (tm.pnl || 0) >= 0 ? '#34d399' : '#f87171';
-          ctx.font = 'bold 10px JetBrains Mono, monospace';
-          ctx.fillText('✕', x - 4, Math.max(10, y - 4));
+          const y = Math.max(10, Math.min(chartHeight - 8, priceToY(Number(tm.exitPrice))));
+          ctx.strokeStyle = (tm.pnl || 0) >= 0 ? '#20C997' : '#F06464';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(x - 3.5, y - 3.5);
+          ctx.lineTo(x + 3.5, y + 3.5);
+          ctx.moveTo(x + 3.5, y - 3.5);
+          ctx.lineTo(x - 3.5, y + 3.5);
+          ctx.stroke();
         }
       }
     }
@@ -659,14 +704,16 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
     }
 
-    // EMA & Bollinger Overlays
+    // EMA & Bollinger Overlays (10 EMA fast execution ribbon + 200 EMA Magnetic Line)
     if (overlays.ema) {
-      const drawSeries = (arr, color, dash = []) => {
+      const drawSeries = (arr, color, lineWidth = 1.5, dash = [], tag = null) => {
         ctx.strokeStyle = color;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = lineWidth;
         ctx.setLineDash(dash);
         ctx.beginPath();
         let started = false;
+        let lastX = null;
+        let lastY = null;
         for (let i = 0; i < visibleCandles.length; i++) {
           const val = arr[startIndex + i];
           if (val !== null && val !== undefined) {
@@ -674,13 +721,27 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
             const y = priceToY(val);
             if (!started) { ctx.moveTo(x, y); started = true; }
             else ctx.lineTo(x, y);
+            lastX = x;
+            lastY = y;
           }
         }
         ctx.stroke();
         ctx.setLineDash([]);
+        if (tag && lastX != null && lastY != null && lastY > 10 && lastY < chartHeight - 8) {
+          ctx.font = 'bold 9px IBM Plex Mono, monospace';
+          const tw = ctx.measureText(tag).width;
+          const tx = Math.min(chartWidth - tw - 6, lastX + 6);
+          const ty = lastY - 3;
+          ctx.fillStyle = 'rgba(9, 13, 18, 0.88)';
+          ctx.fillRect(tx - 2, ty - 9, tw + 4, 12);
+          ctx.fillStyle = color;
+          ctx.fillText(tag, tx, ty);
+        }
       };
-      drawSeries(indicatorsMemo.ema20, '#06b6d4');
-      drawSeries(indicatorsMemo.ema50, '#f59e0b', [4, 3]);
+      drawSeries(indicatorsMemo.ema20, 'rgba(6, 182, 212, 0.45)', 1.1, [2, 3]);
+      drawSeries(indicatorsMemo.ema50, 'rgba(214, 180, 106, 0.45)', 1.1, [4, 4]);
+      drawSeries(indicatorsMemo.ema200, '#EAE6DC', 2.2, [], '200 MAG');
+      drawSeries(indicatorsMemo.ema10, '#EF4444', 1.7, [], '10 EMA');
     }
 
     if (overlays.bollinger) {

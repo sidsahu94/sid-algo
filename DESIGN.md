@@ -68,7 +68,7 @@ SID ALGO is an institutional quantitative trading workstation and execution fire
 ## 3. Typography Scale & Hierarchy
 
 ### Font Families
-- **Interface & Display (`--font-sans`)**: `'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`
+- **Interface & Display (`--font-sans`)**: `'IBM Plex Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`
 - **Market Data & Execution (`--font-mono`)**: `'IBM Plex Mono', 'JetBrains Mono', ui-monospace, Consolas, monospace`
 
 ### Scale (Weights 400, 500, 600 Only)
