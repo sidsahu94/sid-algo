@@ -18,6 +18,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
   const [impactFilter, setImpactFilter] = useState('ALL');
   const [currencyFilter, setCurrencyFilter] = useState('ALL');
   const [newsSearch, setNewsSearch] = useState('');
+  const [activeSection, setActiveSection] = useState('ALL'); // ALL | HEADLINES | CALENDAR | SEC | CONGRESS
 
   const loadCongress = async (memberOverride = congressMember) => {
     setCongressLoading(true);
@@ -134,8 +135,31 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
         </div>
       )}
 
+      {/* Segmented Section Filter for Mobile & Desktop */}
+      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }} role="tablist" aria-label="News intelligence sections">
+        {[
+          { id: 'ALL', label: 'All Feeds' },
+          { id: 'HEADLINES', label: `Headlines (${filteredHeadlines.length})` },
+          { id: 'CALENDAR', label: `Calendar (${filteredCalendar.length})` },
+          { id: 'SEC', label: 'SEC EDGAR' },
+          { id: 'CONGRESS', label: 'Congress PTRs' }
+        ].map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeSection === tab.id}
+            onClick={() => setActiveSection(tab.id)}
+            className={activeSection === tab.id ? 'btn btn-primary' : 'btn'}
+            style={{ minHeight: '32px', padding: '4px 10px', fontSize: '11px' }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
       {/* SEC EDGAR Company XBRL Fundamentals Card */}
-      {secFacts && (
+      {secFacts && (activeSection === 'ALL' || activeSection === 'SEC') && (
         <div className="card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
             <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-green)' }}>
@@ -174,8 +198,10 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
         </div>
       )}
 
-      <div className="responsive-2col" style={{ flex: '1 1 340px', minHeight: '340px' }}>
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-cyan)' }}>
+      {(activeSection === 'ALL' || activeSection === 'HEADLINES' || activeSection === 'CALENDAR') && (
+      <div className={activeSection === 'ALL' ? 'responsive-2col' : ''} style={{ display: activeSection === 'ALL' ? undefined : 'flex', flexDirection: 'column', flex: '1 1 340px', minHeight: '340px' }}>
+        {(activeSection === 'ALL' || activeSection === 'HEADLINES') && (
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-cyan)', flex: 1 }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
             Breaking headlines ({filteredHeadlines.length})
           </h3>
@@ -212,8 +238,10 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             </div>
           ))}
         </div>
+        )}
 
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-gold)' }}>
+        {(activeSection === 'ALL' || activeSection === 'CALENDAR') && (
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-gold)', flex: 1 }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
             Economic calendar &amp; historical reactions ({calSource || 'UNAVAILABLE'})
           </h3>
@@ -261,9 +289,12 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>No economic events matching current filter ({calSource || 'UNAVAILABLE'}).</div>
           )}
         </div>
+        )}
       </div>
+      )}
 
       {/* Congressional STOCK Act PTR Disclosures (House Clerk Live Feed) */}
+      {(activeSection === 'ALL' || activeSection === 'CONGRESS') && (
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--border-strong)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
@@ -329,6 +360,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
           </div>
         )}
       </div>
+      )}
     </div>
   );
 }

@@ -22,10 +22,8 @@ services:
       - key: SEC_USER_AGENT
         value: "SidAlgoTerminal ops@sid-algo.app"
       - key: KRONOS_SERVICE_URL
-        fromService:
-          type: web
-          name: sid-algo-kronos
-          property: hostport
+        # Render Free Tier web services use public URLs; upgrade to paid + fromService hostport for private networking
+        value: "https://sid-algo-kronos.onrender.com"
       - key: DATABASE_URL
         fromDatabase:
           name: sid-algo-db

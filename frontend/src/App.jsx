@@ -652,27 +652,49 @@ export function App() {
 
       {/* Mobile Drawer */}
       {mobileNavOpen && (
-        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', padding: '10px', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px', zIndex: 42 }}>
-          {SIDEBAR_SECTIONS.flatMap((s) => s.items).map((item) => (
-            <button
-              key={item.path}
-              type="button"
-              onClick={() => {
-                navigate(item.path);
-                setMobileNavOpen(false);
-                if (item.path === '/alerts') setUnreadAlerts(0);
-              }}
-              className="btn"
-              style={{
-                fontSize: '11px',
-                padding: '7px 4px',
-                background: pathname === item.path ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                color: pathname === item.path ? '#101316' : 'var(--text-main)'
-              }}
-            >
-              {item.label}
+        <div style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-strong)', padding: '12px', display: 'flex', flexDirection: 'column', gap: '10px', zIndex: 42, maxHeight: '72dvh', overflowY: 'auto' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-gold)' }}>All Workspaces</span>
+            <button type="button" onClick={() => setMobileNavOpen(false)} className="btn" aria-label="Close workspace menu" style={{ minHeight: '28px', padding: '4px 8px', fontSize: '11px' }}>
+              <Icon name="close" size={14} />
             </button>
-          ))}
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px' }}>
+            {SIDEBAR_SECTIONS.flatMap((s) => s.items).map((item) => {
+              const isAct = pathname === item.path;
+              const badge = item.path === '/alerts' && unreadAlerts > 0 ? unreadAlerts : null;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => {
+                    navigate(item.path);
+                    setMobileNavOpen(false);
+                    if (item.path === '/alerts') setUnreadAlerts(0);
+                  }}
+                  className="btn"
+                  style={{
+                    minHeight: '42px',
+                    fontSize: '12px',
+                    padding: '8px 10px',
+                    justifyContent: 'flex-start',
+                    textAlign: 'left',
+                    background: isAct ? 'rgba(33, 198, 165, 0.14)' : 'var(--bg-card)',
+                    borderColor: isAct ? 'var(--accent-cyan)' : 'var(--border-color)',
+                    color: isAct ? 'var(--accent-cyan)' : 'var(--text-main)'
+                  }}
+                >
+                  <Icon name={item.icon} size={15} />
+                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</span>
+                  {badge !== null && (
+                    <span className="mono" style={{ background: 'var(--accent-red)', color: 'var(--on-accent)', fontSize: '10px', fontWeight: 600, padding: '1px 5px', borderRadius: '4px' }}>
+                      {badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -732,6 +754,7 @@ export function App() {
                   paperPortfolio={paperPortfolio}
                   executionState={executionState}
                   autoTraderStatus={autoTraderStatus}
+                  lastEmaSnapshot={lastEmaSnapshot}
                   wsStatus={wsStatus}
                   dataHealth={dataHealth}
                   userPrefs={userPrefs}
@@ -795,6 +818,10 @@ export function App() {
                   overlays={overlays}
                   toggleOverlay={toggleOverlay}
                   paperPortfolio={paperPortfolio}
+                  executionState={executionState}
+                  wsStatus={wsStatus}
+                  onSetOperatingMode={setOperatingMode}
+                  onRefreshPortfolio={refreshPortfolio}
                   loadAnalysis={loadAnalysis}
                   microstructure={microstructure}
                   mtfMatrix={mtfMatrix}
@@ -932,9 +959,10 @@ export function App() {
           onClick={() => setMobileNavOpen((v) => !v)}
           className={`mobile-bottom-btn ${mobileNavOpen ? 'active' : ''}`}
           aria-expanded={mobileNavOpen}
+          style={{ position: 'relative' }}
         >
           <Icon name="menu" size={16} />
-          <span>More</span>
+          <span>More{unreadAlerts > 0 ? ` (${unreadAlerts})` : ''}</span>
         </button>
       </nav>
 

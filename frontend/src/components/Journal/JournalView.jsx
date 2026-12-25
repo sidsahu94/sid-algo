@@ -319,15 +319,15 @@ export function JournalView({ onNotice }) {
       <div className="responsive-4col" style={{ fontSize: '12px' }}>
         <div className="card">
           <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>TODAY P&amp;L</span>
-          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(dayStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(dayStart).toFixed(2)}</strong>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(dayStart) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${calcWindowPnl(dayStart).toFixed(2)}</strong>
         </div>
         <div className="card">
           <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>7-DAY P&amp;L</span>
-          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(weekStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(weekStart).toFixed(2)}</strong>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(weekStart) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${calcWindowPnl(weekStart).toFixed(2)}</strong>
         </div>
         <div className="card">
           <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>30-DAY P&amp;L</span>
-          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(monthStart) >= 0 ? '#20C997' : '#F06464' }}>${calcWindowPnl(monthStart).toFixed(2)}</strong>
+          <strong className="mono" style={{ fontSize: '16px', color: calcWindowPnl(monthStart) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${calcWindowPnl(monthStart).toFixed(2)}</strong>
         </div>
         <div className="card">
           <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE / PF</span>
@@ -343,9 +343,9 @@ export function JournalView({ onNotice }) {
           ) : (
             <div className="responsive-4col">
               {calendarGroups.slice(0, 28).map((day) => (
-                <div key={day.date} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: `1px solid ${day.pnl >= 0 ? 'rgba(32,201,151,0.35)' : 'rgba(240,100,100,0.35)'}` }}>
+                <div key={day.date} style={{ padding: '10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: `1px solid ${day.pnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)'}` }}>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>{day.date}</div>
-                  <div className="mono" style={{ fontSize: '15px', fontWeight: 800, marginTop: '3px', color: day.pnl >= 0 ? '#20C997' : '#F06464' }}>
+                  <div className="mono" style={{ fontSize: '15px', fontWeight: 800, marginTop: '3px', color: day.pnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
                     {day.pnl >= 0 ? `+$${day.pnl.toFixed(2)}` : `-$${Math.abs(day.pnl).toFixed(2)}`}
                   </div>
                   <div style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{day.count} trades ({day.wins} wins)</div>
@@ -360,15 +360,15 @@ export function JournalView({ onNotice }) {
         <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', fontSize: '12px' }}>
           <span><strong>Cumulative Closed Equity Curve ({equityCurve.length} trades)</strong></span>
           <div style={{ display: 'flex', gap: '16px', fontFamily: 'var(--font-mono)' }}>
-            <span>Latest: <strong style={{ color: equityCurve[equityCurve.length - 1].cumulativePnl >= 0 ? '#10b981' : '#ef4444' }}>${equityCurve[equityCurve.length - 1].equity?.toLocaleString?.() ?? equityCurve[equityCurve.length - 1].cumulativePnl}</strong></span>
-            <span>Peak DD: <strong style={{ color: '#f59e0b' }}>{Math.max(...equityCurve.map(p => p.drawdownPct || 0)).toFixed(2)}%</strong></span>
+            <span>Latest: <strong style={{ color: equityCurve[equityCurve.length - 1].cumulativePnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${equityCurve[equityCurve.length - 1].equity?.toLocaleString?.() ?? equityCurve[equityCurve.length - 1].cumulativePnl}</strong></span>
+            <span>Peak DD: <strong style={{ color: 'var(--accent-amber)' }}>{Math.max(...equityCurve.map(p => p.drawdownPct || 0)).toFixed(2)}%</strong></span>
           </div>
         </div>
       )}
 
       {analytics?.behavioralAlerts?.length > 0 && (
-        <div style={{ padding: '10px 14px', background: 'rgba(239,68,68,0.14)', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '12px' }}>
-          <strong style={{ color: '#ef4444' }}>BEHAVIORAL ANOMALY DETECTED: </strong>
+        <div style={{ padding: '10px 14px', background: 'rgba(229,107,114,0.12)', border: '1px solid var(--accent-red)', borderRadius: '6px', fontSize: '12px' }}>
+          <strong style={{ color: 'var(--accent-red)' }}>BEHAVIORAL ANOMALY DETECTED: </strong>
           {analytics.behavioralAlerts[0].details}
         </div>
       )}
@@ -436,16 +436,16 @@ export function JournalView({ onNotice }) {
       {/* 2x2 Quadrants */}
       <div className="responsive-4col">
         {[
-          { key: 'DESERVED_WIN', title: 'Deserved Win', color: '#10b981', desc: 'Good Process + Profit' },
-          { key: 'BAD_BEAT', title: 'Bad Beat', color: '#3b82f6', desc: 'Good Process + Loss' },
-          { key: 'LUCKY_WIN', title: 'Dangerous Habit', color: '#f59e0b', desc: 'Bad Process + Profit' },
-          { key: 'DESERVED_LOSS', title: 'Deserved Loss', color: '#ef4444', desc: 'Bad Process + Loss' }
+          { key: 'DESERVED_WIN', title: 'Deserved Win', color: 'var(--accent-green)', bg: 'rgba(32, 201, 151, 0.08)', desc: 'Good Process + Profit' },
+          { key: 'BAD_BEAT', title: 'Bad Beat', color: 'var(--accent-sky)', bg: 'rgba(56, 189, 248, 0.08)', desc: 'Good Process + Loss' },
+          { key: 'LUCKY_WIN', title: 'Dangerous Habit', color: 'var(--accent-amber)', bg: 'rgba(232, 180, 90, 0.08)', desc: 'Bad Process + Profit' },
+          { key: 'DESERVED_LOSS', title: 'Deserved Loss', color: 'var(--accent-red)', bg: 'rgba(229, 107, 114, 0.08)', desc: 'Bad Process + Loss' }
         ].map(q => (
           <button
             key={q.key}
             aria-pressed={filterQuadrant === q.key}
             onClick={() => setFilterQuadrant(filterQuadrant === q.key ? 'ALL' : q.key)}
-            style={{ textAlign: 'left', padding: '12px', background: `${q.color}14`, border: `1px solid ${filterQuadrant === q.key ? 'var(--text-main)' : q.color}`, borderRadius: '6px', cursor: 'pointer', color: 'var(--text-main)' }}
+            style={{ textAlign: 'left', padding: '12px', background: q.bg, border: `1px solid ${filterQuadrant === q.key ? 'var(--text-main)' : q.color}`, borderRadius: '6px', cursor: 'pointer', color: 'var(--text-main)' }}
           >
             <div style={{ fontSize: '10px', color: q.color, fontWeight: 700 }}>{q.desc.toUpperCase()}</div>
             <div style={{ fontSize: '18px', fontWeight: 800, marginTop: '2px' }}>{q.title} ({quadrants[q.key] || 0})</div>
@@ -470,7 +470,7 @@ export function JournalView({ onNotice }) {
                 <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>LONG WIN RATE</span><strong>{lWin}% ({longs.length})</strong></div>
                 <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SHORT WIN RATE</span><strong>{sWin}% ({shorts.length})</strong></div>
                 <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>AVERAGE R</span><strong>{avgR}R</strong></div>
-                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>DISCIPLINE SCORE</span><strong style={{ color: disc >= 75 ? '#10b981' : '#f59e0b' }}>{disc}%</strong></div>
+                <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>DISCIPLINE SCORE</span><strong style={{ color: disc >= 75 ? 'var(--accent-green)' : 'var(--accent-amber)' }}>{disc}%</strong></div>
                 <div><span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SHARPE / SORTINO</span><strong>{analytics?.sharpeRatio ?? '--'} / {analytics?.sortinoRatio ?? '--'}</strong></div>
               </>
             );
@@ -481,13 +481,13 @@ export function JournalView({ onNotice }) {
       {/* Top Mistake Cost Breakdown */}
       {(analytics?.topMistakes?.length || 0) > 0 && (
         <div className="card">
-          <h4 style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: '#f87171' }}>
+          <h4 style={{ fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: 'var(--accent-red)' }}>
             Top Mistakes Cost Leaderboard
           </h4>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             {analytics.topMistakes.slice(0, 6).map(m => (
               <div key={m.category} style={{ padding: '6px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', fontSize: '11px' }}>
-                <strong>{m.category}</strong> ({m.count}x) • <span style={{ color: '#ef4444' }}>{m.estimatedRImpact}R / ${m.dollarCost}</span>
+                <strong>{m.category}</strong> ({m.count}x) · <span style={{ color: 'var(--accent-red)' }}>{m.estimatedRImpact}R / ${m.dollarCost}</span>
               </div>
             ))}
           </div>
@@ -495,7 +495,7 @@ export function JournalView({ onNotice }) {
       )}
 
       {/* Trades Table */}
-      <div className="card" style={{ flex: 1, overflowY: 'auto' }}>
+      <div className="card" style={{ flex: 1, overflow: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', textAlign: 'left' }}>
           <thead>
             <tr style={{ borderBottom: '1px solid var(--border-color)', color: 'var(--text-muted)' }}>
@@ -515,14 +515,14 @@ export function JournalView({ onNotice }) {
               <tr
                 key={t.id}
                 onClick={() => openTradeModal(t)}
-                style={{ borderBottom: '1px solid rgba(255,255,255,0.05)', cursor: 'pointer' }}
+                style={{ borderBottom: '1px solid var(--border-color)', cursor: 'pointer' }}
               >
                 <td style={{ padding: '8px' }}>#{t.id}</td>
                 <td style={{ padding: '8px', fontWeight: 700 }}>{t.symbol}</td>
-                <td style={{ padding: '8px', color: t.side === 'BUY' ? '#10b981' : '#ef4444' }}>{t.side}</td>
-                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{t.entryPrice} → {t.exitPrice || '--'}</td>
-                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', color: (t.pnl || 0) >= 0 ? '#10b981' : '#ef4444' }}>${t.pnl}</td>
-                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: (t.rMultiple || 0) >= 0 ? '#10b981' : '#ef4444' }}>
+                <td style={{ padding: '8px', color: t.side === 'BUY' ? 'var(--accent-green)' : 'var(--accent-red)' }}>{t.side}</td>
+                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)' }}>{t.entryPrice} -&gt; {t.exitPrice || '--'}</td>
+                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', color: (t.pnl || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>${t.pnl}</td>
+                <td style={{ padding: '8px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: (t.rMultiple || 0) >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
                   {t.rMultiple != null ? `${t.rMultiple >= 0 ? `+${t.rMultiple}` : t.rMultiple} R` : '--'}
                 </td>
                 <td style={{ padding: '8px' }}><span className="badge" style={{ background: 'var(--bg-secondary)' }}>{t.quality?.quadrant || '--'}</span></td>
@@ -530,7 +530,7 @@ export function JournalView({ onNotice }) {
                   {(t.mistakes || []).join(', ') || t.notes || 'Click to inspect'}
                 </td>
                 <td style={{ padding: '8px', textAlign: 'right' }}>
-                  <button onClick={(e) => handleDeleteTrade(e, t.id)} className="btn" style={{ padding: '2px 7px', fontSize: '10px', color: '#ef4444' }}>Delete</button>
+                  <button onClick={(e) => handleDeleteTrade(e, t.id)} className="btn" style={{ padding: '2px 7px', fontSize: '10px', color: 'var(--accent-red)' }}>Delete</button>
                 </td>
               </tr>
             ))}
@@ -581,7 +581,7 @@ export function JournalView({ onNotice }) {
                           mistakes: active ? editDraft.mistakes.filter(x => x !== m) : [...editDraft.mistakes, m]
                         })}
                         className="btn"
-                        style={{ fontSize: '10px', padding: '3px 7px', borderColor: active ? '#ef4444' : undefined, color: active ? '#fca5a5' : undefined }}
+                        style={{ fontSize: '10px', padding: '3px 7px', borderColor: active ? 'var(--accent-red)' : undefined, color: active ? 'var(--accent-red)' : undefined }}
                       >
                         {m}
                       </button>

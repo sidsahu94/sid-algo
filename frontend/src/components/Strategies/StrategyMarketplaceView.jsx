@@ -49,6 +49,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
   const filtered = useMemo(() => {
     const list = catalog.filter((s) => {
       if (filterCat === 'ALL') return true;
+      if (filterCat === 'EMA_OBSERVER') return Boolean(s.observationOnly || s.category === 'EMA_OBSERVER');
       if (filterCat === 'FREE') return (s.pricingTier || 'FREE') === 'FREE';
       if (filterCat === 'PREMIUM') return s.pricingTier === 'PREMIUM';
       if (filterCat === 'GOLD') return s.assets?.includes('XAUUSD') || s.assets?.includes('XAGUSD');
@@ -78,6 +79,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {[
             { id: 'ALL', label: 'All' },
+            { id: 'EMA_OBSERVER', label: '10/200 EMA' },
             { id: 'FREE', label: 'Free' },
             { id: 'GOLD', label: 'Gold' },
             { id: 'FOREX', label: 'Forex' },

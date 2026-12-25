@@ -65,6 +65,28 @@ function PriceSparkline({ candles = [], precision = 2, accent = 'var(--accent-cy
   );
 }
 
+function MiniCardSparkline({ closes = [], up = true }) {
+  if (!Array.isArray(closes) || closes.length < 2) {
+    return <div style={{ height: '28px', width: '100%', borderBottom: '1px dashed var(--border-color)' }} />;
+  }
+  const min = Math.min(...closes);
+  const max = Math.max(...closes);
+  const span = max - min || 1;
+  const w = 160;
+  const h = 28;
+  const pts = closes.map((v, idx) => {
+    const x = (idx / (closes.length - 1)) * w;
+    const y = h - 3 - ((v - min) / span) * (h - 6);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const stroke = up ? 'var(--accent-green)' : 'var(--accent-red)';
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height="28" preserveAspectRatio="none" aria-hidden="true">
+      <polyline fill="none" stroke={stroke} strokeWidth="1.6" points={pts} />
+    </svg>
+  );
+}
+
 export function OverviewView({
   watchlist = [],
   selectedSymbol,
@@ -72,6 +94,7 @@ export function OverviewView({
   analysis,
   paperPortfolio,
   executionState,
+  lastEmaSnapshot = null,
   wsStatus = 'connected',
   dataHealth = 0,
   userPrefs = {},
@@ -82,6 +105,7 @@ export function OverviewView({
 }) {
   const [editingCards, setEditingCards] = useState(false);
   const [recentAlerts, setRecentAlerts] = useState([]);
+  const [sparkCloses, setSparkCloses] = useState({});
 
   const homeSymbols = Array.isArray(userPrefs?.homeInstruments) && userPrefs.homeInstruments.length > 0
     ? userPrefs.homeInstruments.slice(0, 4)
@@ -95,6 +119,34 @@ export function OverviewView({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const feeds = homeSymbols.map(normalizeFeedSym);
+    Promise.all(
+      feeds.map(async (sym) => {
+        try {
+          const r = await fetch(`/api/candles/${encodeURIComponent(sym)}?timeframe=5m&limit=24`);
+          if (!r.ok) return [sym, null];
+          const j = await r.json();
+          const vals = Array.isArray(j?.data)
+            ? j.data.map((b) => Number(b?.close)).filter((n) => Number.isFinite(n))
+            : null;
+          return [sym, vals && vals.length >= 2 ? vals : null];
+        } catch {
+          return [sym, null];
+        }
+      })
+    ).then((pairs) => {
+      if (!active) return;
+      const next = {};
+      for (const [sym, vals] of pairs) {
+        if (vals) next[sym] = vals;
+      }
+      setSparkCloses((prev) => ({ ...prev, ...next }));
+    });
+    return () => { active = false; };
+  }, [homeSymbols.join(',')]);
 
   const cardsData = useMemo(() => {
     return homeSymbols.map((dispSym) => {
@@ -225,6 +277,7 @@ export function OverviewView({
                   {card.changePct != null ? `${up ? '+' : ''}${card.changePct}%` : '--'}
                 </span>
               </div>
+              <MiniCardSparkline closes={sparkCloses[card.feedSymbol]} up={up} />
               <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{card.name}</div>
             </button>
           );
@@ -325,6 +378,23 @@ export function OverviewView({
                 No alert triggers recorded yet for {selectedSymbol}.
               </div>
             )}
+          </div>
+
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-cyan)' }}>10 / 200 EMA Observer</span>
+              <button type="button" onClick={() => onNavigate('/ema-observer')} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontSize: '11px', cursor: 'pointer' }}>Open Observer</button>
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '8px 10px', background: 'var(--bg-secondary)', borderRadius: '3px', fontSize: '12px' }}>
+              <span>
+                {lastEmaSnapshot?.symbol
+                  ? `${lastEmaSnapshot.symbol} (${lastEmaSnapshot.timeframe}) · ${lastEmaSnapshot.marketRegime?.currentRegime || lastEmaSnapshot.interactionState || 'MONITORING'}`
+                  : '10 EMA Rejection + 200 EMA Magnetic Line active'}
+              </span>
+              <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>
+                {lastEmaSnapshot?.ema10?.value != null ? `10E ${Number(lastEmaSnapshot.ema10.value).toFixed(2)}` : 'MTF Ready'}
+              </span>
+            </div>
           </div>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px 14px' }}>

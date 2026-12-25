@@ -35,6 +35,10 @@ export function TradingWorkspace({
   overlays,
   toggleOverlay,
   paperPortfolio,
+  executionState,
+  wsStatus = 'connected',
+  onSetOperatingMode,
+  onRefreshPortfolio,
   loadAnalysis,
   microstructure,
   mtfMatrix,
@@ -65,8 +69,117 @@ export function TradingWorkspace({
   const [indicatorFilter, setIndicatorFilter] = useState('');
   const [marketCat, setMarketCat] = useState('ALL');
   const [stratPerf, setStratPerf] = useState([]);
+  const [qtSide, setQtSide] = useState('BUY');
+  const [qtType, setQtType] = useState('MARKET');
+  const [qtEntry, setQtEntry] = useState('');
+  const [qtSl, setQtSl] = useState('');
+  const [qtTp, setQtTp] = useState('');
+  const [qtRisk, setQtRisk] = useState(null);
+  const [qtBusy, setQtBusy] = useState(false);
 
   const containerRef = useRef(null);
+
+  useEffect(() => {
+    const px = analysis?.currentPrice ?? activeItem?.price;
+    const atr = analysis?.indicators?.atr14 ?? (px ? px * 0.01 : 0);
+    if (Number.isFinite(Number(px)) && Number(px) > 0) {
+      const p = Number(px);
+      const specPrec = getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
+      setQtEntry(p.toFixed(specPrec));
+      setQtSl((qtSide === 'BUY' ? p - atr * 1.5 : p + atr * 1.5).toFixed(specPrec));
+      setQtTp((qtSide === 'BUY' ? p + atr * 3.0 : p - atr * 3.0).toFixed(specPrec));
+    }
+    setQtRisk(null);
+  }, [selectedSymbol, qtSide, analysis?.symbol]);
+
+  const handleQuickRiskCheck = async () => {
+    setQtBusy(true);
+    try {
+      const entry = Number(qtEntry);
+      const sl = Number(qtSl);
+      const tp = Number(qtTp);
+      const sr = await fetch('/api/risk/size', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ symbol: selectedSymbol, side: qtSide, entry, stopLoss: sl, takeProfit: tp })
+      });
+      const sj = await sr.json();
+      if (!sr.ok || !sj.data?.valid) {
+        setQtRisk({ valid: false, passed: false, reason: sj.data?.reason || sj.error?.message || 'Sizing rejected' });
+        return;
+      }
+      const cr = await fetch('/api/risk/check', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: selectedSymbol,
+          side: qtSide,
+          orderType: qtType,
+          limitPrice: qtType === 'MARKET' ? undefined : entry,
+          qty: sj.data.qty,
+          entryPrice: sj.data.entry,
+          stopLoss: sj.data.stopLoss,
+          takeProfit: sj.data.takeProfit
+        })
+      });
+      if (cr.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+        return;
+      }
+      const cj = await cr.json();
+      setQtRisk({
+        valid: true,
+        qty: sj.data.qty,
+        maxLossUsd: sj.data.maxLossUsd,
+        rrr: sj.data.rrr,
+        passed: Boolean(cj.data?.passed),
+        verdict: cj.data?.verdict || 'BLOCK',
+        fingerprint: cj.data?.fingerprint,
+        reason: cj.data?.reasons?.[0] || cj.error?.message || ''
+      });
+    } catch (err) {
+      setQtRisk({ valid: false, passed: false, reason: err.message });
+    } finally {
+      setQtBusy(false);
+    }
+  };
+
+  const handleQuickOrderSubmit = async () => {
+    if (!qtRisk?.passed || !qtRisk?.fingerprint) return;
+    setQtBusy(true);
+    try {
+      const res = await fetch('/api/paper/orders', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: selectedSymbol,
+          side: qtSide,
+          orderType: qtType,
+          qty: qtRisk.qty,
+          entryPrice: Number(qtEntry),
+          limitPrice: qtType === 'MARKET' ? undefined : Number(qtEntry),
+          stopLoss: Number(qtSl),
+          takeProfit: Number(qtTp),
+          fingerprint: qtRisk.fingerprint,
+          idempotencyKey: `ws_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          environment: 'PAPER',
+          confirmed: true
+        })
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error?.message || 'Paper order rejected');
+      onNotice?.(`Paper ${qtSide} ${qtRisk.qty} ${selectedSymbol} submitted`, 'success');
+      setQtRisk(null);
+      onRefreshPortfolio?.();
+    } catch (err) {
+      onNotice?.(err.message, 'error');
+    } finally {
+      setQtBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!splitChartMode) return;
@@ -180,7 +293,7 @@ export function TradingWorkspace({
             {activeItem?.assetClass || 'Market'} · {selectedSymbol}
           </span>
           <button type="button" onClick={() => setLeftCollapsed(true)} className="btn" aria-label="Collapse watchlist panel" style={{ minHeight: '24px', padding: '2px 6px', fontSize: '11px' }} title="Collapse Watchlist Panel">
-            ×
+            <Icon name="close" size={12} />
           </button>
         </div>
         <select
@@ -424,6 +537,68 @@ export function TradingWorkspace({
           </div>
         </div>
       )}
+
+      {/* Quick Risk-Checked Paper Order Ticket */}
+      <div className="card" style={{ padding: '10px 12px', fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent-cyan)' }}>Quick Trade Panel ({selectedSymbol})</span>
+          <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{executionState?.operatingMode || 'ANALYSIS_ONLY'}</span>
+        </div>
+        {executionState?.operatingMode === 'ANALYSIS_ONLY' && onSetOperatingMode && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', padding: '6px 8px', background: 'rgba(232,180,90,0.12)', border: '1px solid rgba(232,180,90,0.35)', borderRadius: '4px', fontSize: '10px', color: 'var(--accent-gold)' }}>
+            <span>Paper orders locked in ANALYSIS_ONLY</span>
+            <button type="button" onClick={() => onSetOperatingMode('MANUAL')} className="btn" style={{ minHeight: '24px', padding: '2px 7px', fontSize: '10px' }}>Enable Manual</button>
+          </div>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+          <button type="button" onClick={() => setQtSide('BUY')} className={qtSide === 'BUY' ? 'btn btn-primary' : 'btn'} style={{ minHeight: '30px', fontSize: '11px' }}>Buy</button>
+          <button type="button" onClick={() => setQtSide('SELL')} className="btn" style={{ minHeight: '30px', fontSize: '11px', borderColor: qtSide === 'SELL' ? 'var(--accent-red)' : undefined, color: qtSide === 'SELL' ? 'var(--accent-red)' : undefined }}>Sell</button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+          <div>
+            <label htmlFor="ws-qt-type" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Type</label>
+            <select id="ws-qt-type" value={qtType} onChange={(e) => setQtType(e.target.value)} style={{ width: '100%', padding: '4px 6px', fontSize: '11px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <option value="MARKET">Market</option>
+              <option value="LIMIT">Limit</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="ws-qt-entry" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Entry</label>
+            <input id="ws-qt-entry" type="number" step="any" value={qtEntry} onChange={(e) => setQtEntry(e.target.value)} style={{ width: '100%', padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="ws-qt-sl" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Stop Loss</label>
+            <input id="ws-qt-sl" type="number" step="any" value={qtSl} onChange={(e) => setQtSl(e.target.value)} style={{ width: '100%', padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+          <div>
+            <label htmlFor="ws-qt-tp" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Target</label>
+            <input id="ws-qt-tp" type="number" step="any" value={qtTp} onChange={(e) => setQtTp(e.target.value)} style={{ width: '100%', padding: '4px 6px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '4px' }} />
+          </div>
+        </div>
+        <button type="button" onClick={handleQuickRiskCheck} disabled={qtBusy} className="btn" style={{ minHeight: '32px', fontSize: '11px' }}>
+          {qtBusy ? 'Checking…' : 'Check Risk & Size'}
+        </button>
+        {qtRisk && (
+          <div style={{ padding: '7px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', border: `1px solid ${qtRisk.passed ? 'var(--accent-green)' : 'var(--accent-red)'}`, fontSize: '11px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            {qtRisk.valid ? (
+              <>
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <strong style={{ color: qtRisk.passed ? 'var(--accent-green)' : 'var(--accent-red)' }}>{qtRisk.verdict}</strong>
+                  <span className="mono">{qtRisk.qty} units · {qtRisk.rrr}R</span>
+                </div>
+                {qtRisk.reason && <div style={{ color: 'var(--accent-red)', fontSize: '10px' }}>{qtRisk.reason}</div>}
+                {qtRisk.passed && (
+                  <button type="button" onClick={handleQuickOrderSubmit} disabled={qtBusy} className="btn btn-primary" style={{ minHeight: '30px', fontSize: '11px', marginTop: '2px' }}>
+                    Submit Paper {qtSide}
+                  </button>
+                )}
+              </>
+            ) : (
+              <span style={{ color: 'var(--accent-red)' }}>{qtRisk.reason}</span>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 
@@ -508,7 +683,7 @@ export function TradingWorkspace({
               {indicatorMenuOpen && (
                 <div style={{ position: 'absolute', left: typeof window !== 'undefined' && window.innerWidth <= 768 ? 0 : 'auto', right: typeof window !== 'undefined' && window.innerWidth <= 768 ? 'auto' : 0, top: '30px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '10px', zIndex: 2000, width: '205px', maxWidth: 'calc(100vw - 24px)', boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: '6px' }}>
                   {[
-                    { key: 'ema', label: 'EMA (20/50)' },
+                    { key: 'ema', label: 'EMAs (10 / 20 / 50 / 200)' },
                     { key: 'sr', label: 'Support / Resistance' },
                     { key: 'bollinger', label: 'Bollinger Bands' },
                     { key: 'keltner', label: 'Keltner Channels' },
@@ -615,6 +790,42 @@ export function TradingWorkspace({
           </button>
         )}
       </div>
+
+      {/* Top Multi-Instrument Ticker Strip (Quick Switch) */}
+      {watchlist.length > 0 && (
+        <div className="ws-ticker-strip" aria-label="Quick market switcher">
+          {watchlist.slice(0, 6).map((w) => {
+            const active = w.symbol === selectedSymbol;
+            const up = (w.changePct ?? 0) >= 0;
+            const wPrec = w.pricePrecision ?? 2;
+            return (
+              <button
+                key={w.symbol}
+                type="button"
+                onClick={() => setSelectedSymbol(w.symbol)}
+                className="btn"
+                style={{
+                  minHeight: '28px',
+                  padding: '3px 10px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  borderColor: active ? 'var(--accent-cyan)' : 'var(--border-color)',
+                  background: active ? 'rgba(33, 198, 165, 0.12)' : 'var(--bg-secondary)',
+                  gap: '8px'
+                }}
+              >
+                <strong style={{ color: active ? 'var(--accent-cyan)' : 'var(--text-main)' }}>{w.symbol}</strong>
+                <span>{w.price != null ? Number(w.price).toFixed(wPrec) : '--'}</span>
+                {w.changePct != null && (
+                  <span style={{ color: up ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                    {up ? '+' : ''}{w.changePct}%
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Mobile Sub-Navigation */}
       <div className="mobile-pane-tabs" role="tablist" aria-label="Mobile pane switcher">
@@ -758,6 +969,12 @@ export function TradingWorkspace({
           </div>
         </>
       )}
+
+      {/* Slim Workspace Status Footer */}
+      <div className="hide-on-mobile" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 12px', background: 'var(--bg-canvas)', borderTop: '1px solid var(--border-color)', fontSize: '10px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexShrink: 0 }}>
+        <span>Stream: <strong style={{ color: wsStatus === 'connected' ? 'var(--accent-green)' : 'var(--accent-gold)' }}>{wsStatus === 'connected' ? 'Connected' : 'Reconnecting'}</strong> · Health {dataHealth}/100</span>
+        <span>Paper Equity: <strong style={{ color: 'var(--text-main)' }}>${(paperPortfolio?.equity ?? 25000).toLocaleString()}</strong> · {new Date().toLocaleTimeString()}</span>
+      </div>
     </div>
   );
 }

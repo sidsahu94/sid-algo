@@ -24,34 +24,35 @@ SID ALGO is an institutional quantitative trading workstation and execution fire
 ### Dark Terminal Mode (Default)
 | Token | Hex / Value | Role | Usage |
 | :--- | :--- | :--- | :--- |
-| `--bg-canvas` | `#0B0E12` | Primary viewport canvas | App shell, chart background, full-screen backdrop |
-| `--bg-primary` | `#101316` | Main workspace stage | Pane backgrounds, primary reading wells |
-| `--bg-secondary` | `#161A20` | Chrome & structural panels | Header bar, sidebar, page header, input fields |
-| `--bg-card` | `#1B2028` | Elevated data cards & modals | Stat cards, risk tickets, command palette |
-| `--bg-hover` | `#232A34` | Interactive hover surface | Hovered table rows, watchlist items, buttons |
-| `--border-hairline` | `rgba(243, 245, 247, 0.08)` | Quiet structural divider | Card borders, grid lines, pane separators |
-| `--border-strong` | `rgba(243, 245, 247, 0.16)` | Interactive control border | Inputs, selects, focused card outlines |
-| `--text-primary` | `#F3F5F7` | Primary ink (16.5:1 vs canvas) | Headings, active prices, primary labels |
-| `--text-secondary` | `#B9C3CC` | Secondary body ink (9.8:1) | Descriptions, table cells, secondary metadata |
-| `--text-muted` | `#84909E` | Muted meta ink (5.2:1) | Timestamps, axis ticks, inactive tabs |
-| `--accent-primary` | `#20C9A6` | Execution cyan (brand CTA) | Primary CTAs, active nav border, focus ring |
-| `--accent-primary-hover` | `#27DFB9` | Hover state for primary CTA | Primary button hover |
-| `--on-accent` | `#0B0E12` | Dark ink on cyan CTA | High-contrast text inside `.btn-primary` (>10:1) |
-| `--accent-gold` | `#D6B46A` | Instrument gold | Regime badges, keycaps, HTF/warning indicators |
-| `--semantic-bull` | `#20C997` | Bullish / Pass / Profit | Long orders, positive delta, `PASS` verdicts |
-| `--semantic-bear` | `#F06464` | Bearish / Block / Loss | Short orders, stop lines, `BLOCK` & kill-switch |
-| `--semantic-warn` | `#E5A93C` | Stale / Caution | `DELAYED`, `STALE`, `WAITING_FOR_CONFIRMATION` |
+| `--bg-canvas` | `#090D12` | Primary viewport canvas | App shell, chart background, full-screen backdrop |
+| `--bg-primary` | `#111820` | Main workspace stage | Pane backgrounds, primary reading wells |
+| `--bg-secondary` | `#151D26` | Chrome & structural panels | Header bar, sidebar, page header, input fields |
+| `--bg-card` | `#18212A` | Elevated data cards & modals | Stat cards, risk tickets, command palette |
+| `--bg-hover` | `#202B35` | Interactive hover surface | Hovered table rows, watchlist items, buttons |
+| `--border-color` | `#293744` | Quiet structural divider | Card borders, grid lines, pane separators |
+| `--border-strong` | `#35424D` | Interactive control border | Inputs, selects, focused card outlines |
+| `--text-primary` | `#EDF2F5` | Primary ink | Headings, active prices, primary labels |
+| `--accent-silver` | `#A7B2BC` | Secondary body ink | Descriptions, table cells, secondary metadata |
+| `--text-muted` | `#7C8B98` | Muted meta ink | Timestamps, axis ticks, inactive tabs |
+| `--accent-cyan` | `#21C6A5` | Institutional Teal CTA | Primary CTAs, active nav border, focus ring |
+| `--accent-cyan-hover` | `#2AD6B3` | Hover state for primary CTA | Primary button hover |
+| `--on-accent` | `#090D12` | Dark ink on teal CTA | High-contrast text inside `.btn-primary` |
+| `--accent-gold` | `#C9A45C` | Metallic gold | Regime badges, keycaps, HTF/highlights |
+| `--accent-sky` | `#38BDF8` | Electric cyan | Selected analytical visualizations |
+| `--accent-green` | `#20C997` | Bullish / Pass / Profit | Long orders, positive delta, `PASS` verdicts |
+| `--accent-red` | `#E56B72` | Bearish / Block / Loss | Short orders, stop lines, `BLOCK` & kill-switch |
+| `--accent-amber` | `#E8B45A` | Stale / Caution | `DELAYED`, `STALE`, `WAITING_FOR_CONFIRMATION` |
 
 ### High-Contrast Light Mode (`html[data-theme="light"]`)
 | Token | Hex / Value | Role |
 | :--- | :--- | :--- |
-| `--bg-canvas` | `#F4F6F8` | Primary light canvas |
-| `--bg-primary` | `#F8FAFC` | Workspace stage |
-| `--bg-secondary` | `#EBF0F5` | Header, sidebar, input fills |
-| `--bg-card` | `#FFFFFF` | Cards and modals |
-| `--bg-hover` | `#DFE6EE` | Row and button hover |
-| `--border-hairline` | `rgba(16, 19, 22, 0.10)` | Quiet borders |
-| `--border-strong` | `rgba(16, 19, 22, 0.22)` | Input and control borders |
+| `--bg-canvas` | `#EFECE5` | Primary light canvas |
+| `--bg-primary` | `#F5F3EE` | Workspace stage |
+| `--bg-secondary` | `#E7E3DA` | Header, sidebar, input fills |
+| `--bg-card` | `#FAF8F3` | Cards and modals |
+| `--bg-hover` | `#DDD8CE` | Row and button hover |
+| `--border-color` | `rgba(16, 19, 22, 0.12)` | Quiet borders |
+| `--border-strong` | `rgba(16, 19, 22, 0.24)` | Input and control borders |
 | `--text-primary` | `#101316` | Primary ink |
 | `--text-secondary` | `#334155` | Secondary body copy |
 | `--text-muted` | `#52606D` | Muted metadata (>= 4.5:1 contrast) |

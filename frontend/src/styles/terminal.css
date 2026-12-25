@@ -652,6 +652,19 @@ html[data-density="COMPACT"] .btn { min-height: 28px; padding: 4px 10px; font-si
   .responsive-4col { grid-template-columns: repeat(2, 1fr); }
 }
 
+.ws-ticker-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--bg-canvas);
+  border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+.ws-ticker-strip::-webkit-scrollbar { display: none; }
+
 /* Mobile & Portrait Tablet Layout */
 @media (max-width: 900px) {
   .sid-sidebar { display: none; }
@@ -700,9 +713,18 @@ html[data-density="COMPACT"] .btn { min-height: 28px; padding: 4px 10px; font-si
   .resizer-col, .resizer-row { display: none; }
   .pane-mobile-hidden { display: none !important; }
   .pane { height: 100%; width: 100% !important; }
-  .responsive-2col, .responsive-3col, .responsive-4col, .responsive-5col, .responsive-6col {
+  .responsive-2col, .responsive-3col, .responsive-5col, .responsive-6col {
     grid-template-columns: 1fr !important;
+  }
+  .responsive-4col {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
   .page-header { padding: 8px 12px; }
   .toast-stack { top: auto; bottom: 68px; right: 12px; left: 12px; max-width: none; }
+}
+
+@media (max-width: 540px) {
+  .responsive-4col {
+    grid-template-columns: 1fr !important;
+  }
 }

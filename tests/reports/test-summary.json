@@ -1,21 +1,21 @@
 {
-  "generatedAt": "2026-12-24T16:35:19.012Z",
+  "generatedAt": "2026-12-25T13:56:59.375Z",
   "buildStatus": "PASS",
-  "verdict": "FAIL",
-  "total": 43,
-  "passed": 26,
-  "failed": 16,
-  "blocked": 1,
+  "verdict": "CONDITIONAL PASS",
+  "total": 50,
+  "passed": 48,
+  "failed": 0,
+  "blocked": 2,
   "skipped": 0,
-  "durationMs": 7847,
+  "durationMs": 61386,
   "coverage": {
     "linePct": null,
     "branchPct": null,
     "funcsPct": null,
-    "rawTable": "ℹ file                                | line % | branch % | funcs % | uncovered lines\nℹ backend                             |        |          |         | \nℹ  src                                |        |          |         | \nℹ   database                          |        |          |         | \nℹ    db.js                            |  53.99 |    37.84 |   41.67 | 132-136 179-184 191-236 240-246 258-264 274-275 277-278 282 287-311 318-343 346-347 351-361 369-390 407-413 419-421 426-427 436-438 455-473 477-483 486-496 502-504 507-508 510-511 534-535 538-547 550-551 563-569 576-578 581-593 596-597 600-603 606-609 612-613 616-618 621-636 639-649\nℹ   ingest                            |        |          |         | \nℹ    CandleBuilder.js                 |  47.17 |    38.24 |   25.00 | 28-36 71-75 116-132 135-162 175-234 240-252 255-260 263-264\nℹ    DataHealthTracker.js             |  65.00 |    20.51 |   45.45 | 15-17 59-61 70-73 76-79 82-84 87-89 100 102-103 109-110 121-122 126-127 133-162 167-168 189-197\nℹ    GapDetector.js                   |  89.29 |    40.00 |  100.00 | 24-25 29-30 34-35\nℹ    Normalizer.js                    |  95.15 |    60.23 |  100.00 | 11 13-16\nℹ    pipeline.js                      |  55.87 |    63.33 |   35.71 | 34 40-46 51-53 58-60 77-81 93-94 112-149 162-163 176-191 194-205 208-212\nℹ    Sequencer.js                     |  65.28 |    69.23 |   75.00 | 33-34 42-59 64-68\nℹ    Validator.js                     |  75.16 |    46.15 |   62.50 | 18-20 44 59-61 73-74 104-105 108-109 115-116 123-145\nℹ   providers                         |        |          |         | \nℹ    BinanceProvider.js               |  14.97 |   100.00 |   10.00 | 34-51 54-61 64-80 83-116 119-147 150-199 202-291 294-313 316-333\nℹ    BybitProvider.js                 |  14.47 |   100.00 |    7.69 | 42-55 58-59 62-79 82-98 101-141 144-146 149-172 175-196 199-216 219-283 286-382 389-469\nℹ    CoinbaseProvider.js              |  21.28 |   100.00 |   16.67 | 33-38 41-82 97-111 114-150 153-166 169-189 192-211 214-224 227-280 283-295\nℹ    MarketDataProvider.js            |  84.62 |   100.00 |   16.67 | 30-31 39-40 47-48 55-56 63-64\nℹ    OandaProvider.js                 |  27.86 |    28.57 |   16.67 | 48-62 65-69 72-95 98-140 143-200\nℹ    ProviderRegistry.js              |  38.61 |   100.00 |   22.22 | 42-43 46-47 50-56 59-61 64-72 80-130 133-155\nℹ    SwissquoteProvider.js            |  20.36 |   100.00 |    8.33 | 24-71 86-88 91-105 108-110 113-152 155-161 164-168 171-195 198-223 226-260 263-274\nℹ    SyntheticProvider.js             |  32.22 |    75.00 |   22.22 | 9-16 25-29 32-35 69-83 86-87 90-133 136-179\nℹ    YahooProvider.js                 |  20.84 |   100.00 |   15.38 | 69-73 76-81 84-98 101-129 132-139 142-244 247-275 278-332 335-339 342-347 350-426\nℹ   services                          |        |          |         | \nℹ    AiService.js                     |   7.84 |   100.00 |    0.00 | 12-17 20-30 33-41 44-54 57-85 88-115 118-209 212-241 244-275 278-301 307-381 387-509\nℹ    AlertService.js                  |  30.57 |    30.30 |   36.00 | 16-41 43-46 48-90 93-144 147-176 193-209 215-216 234-238 263-264 267-268 271-279 282-288 296-315 324-399 415-490 503-504 537-538 541-542\nℹ    AuthService.js                   |  14.11 |   100.00 |    0.00 | 14-20 22-24 28-33 41-61 64-65 68-73 76-86 89-96 99-111 114-125 128-144 147-152 155-165 168-184 187-269 272-293 296-324 327-346 349-375 382-398 401-436 439-456 459-474\nℹ    AutoTraderService.js             |   6.53 |   100.00 |    0.00 | 12-50 53-65 68-69 72-115 118-119 122-127 130-149 152-153 159-433 439-550\nℹ    CalendarService.js               |  50.31 |    68.75 |   53.85 | 14-20 30-89 92-98 156-162\nℹ    CongressTrackerService.js        |  19.69 |   100.00 |    0.00 | 43-51 54-66 73-134 137-185 188-236 240-243 246-268 271-281 284-324\nℹ    emaObserver                      |        |          |         | \nℹ     EmaMarketObserverService.js     |   9.67 |   100.00 |    0.00 | 33-58 61-64 67-91 94-118 121-141 144-155 158-198 204-511 514-535 538-547 550-578\nℹ     EmaNotificationService.js       |  21.55 |   100.00 |    0.00 | 13-16 19-72 75-81 84-90 93-102 105-109 112-115\nℹ     EventLifecycleManager.js        |  12.81 |   100.00 |    0.00 | 16-18 21-45 50-54 57-133 140-230 233-238 241-274 277-280\nℹ     SmartAlertFilter.js             |  13.20 |   100.00 |    0.00 | 24-25 28-29 32-49 56-92 95-102 105-147 152-153 156-157 160-184 187-213 218-220 223-408\nℹ     StrategyConfigurationService.js |  54.88 |   100.00 |    0.00 | 110-112 115-120 123-192 195-196 199-214\nℹ    ExecutionController.js           |  46.19 |    50.00 |   81.82 | 34-43 96-100 109-176 180-184 187-193 198-222\nℹ    FootprintService.js              |   7.18 |   100.00 |    0.00 | 14-26 28-31 35-38 41-60 63-130 133-221 224-361\nℹ    HelpService.js                   |  62.30 |   100.00 |    0.00 | 186-191 194-202 205-304\nℹ    JournalService.js                |  22.99 |    64.00 |   25.00 | 28-35 37-59 61-69 87-88 91-92 123-270 273-296 299-360\nℹ    KronosService.js                 |  10.18 |   100.00 |    0.00 | 22-47 50-53 56-70 73-133 136-212 215-221 224-333\nℹ    LiveAnalystService.js            |  13.82 |   100.00 |    0.00 | 27-35 38-49 52-53 56-74 77-82 85-116 125-144 147-306 309-333 336-368\nℹ    MacroService.js                  |   8.22 |   100.00 |    0.00 | 8-13 19-38 41-61 64-78 84-134 137-184 187-243 246-263 266-276 279-340 343-354 357-383 386-428 431-460 463-530 533-534\nℹ    NewsIntelService.js              |  14.67 |   100.00 |    0.00 | 24-33 35-62 66-72 75-76 79-84 87-144 147-178 181-258\nℹ    PaperBrokerService.js            |  65.34 |    42.67 |   70.73 | 41-44 70-72 80-82 99-103 111-112 118-119 266-270 272-276 278-282 309-310 349-353 359-360 362-385 389-393 397-401 416-421 424-442 463-467 471-481 486-497 537-622 694-698 722-723 727-739 751-753 770-795 799-827 838-839 845-848 850-869 873-875 893-897 899 988-995 1000-1001 1007-1008 1010-1011 1015-1027 1052-1053 1058-1062 1112-1137 1140-1156 1192-1202\nℹ    RiskFirewallService.js           |  60.68 |    55.00 |   42.86 | 48 64-65 77 87-93 119-213 238-239 244-245 248-249 254 258-259 271-272 292-293 303-304 306-307 312-320 323-326 331-332 335-336 341-342 346-347 351-352 354-355 365-366 370 372-373 379-384 388-389 392-398 405-406 410-411 426-437 439-440 484-486 493-500\nℹ    ScannerService.js                |  12.07 |   100.00 |    0.00 | 12-15 18-115\nℹ    VaultService.js                  |  74.18 |    38.89 |   92.86 | 29 34-54 59-67 72 78-79 100-101 141-144 175-181\nℹ packages                            |        |          |         | \nℹ  engine                             |        |          |         | \nℹ   src                               |        |          |         | \nℹ    backtest                         |        |          |         | \nℹ     BacktestEngine.js               |  77.95 |    40.00 |  100.00 | 14-15 20-25 116-118 120-122 142-146 189-220 238-244\nℹ     ConceptEdgeLab.js               |  12.06 |   100.00 |    0.00 | 11-128 130-135\nℹ     DriftDetector.js                |   7.76 |   100.00 |    0.00 | 6-11 15-115\nℹ     Metrics.js                      |  94.35 |    83.33 |   81.82 | 109-116 139-140\nℹ     MonteCarlo.js                   |  11.46 |   100.00 |    0.00 | 6-14 17-77 81-95\nℹ     TimeMachine.js                  |  11.81 |   100.00 |    0.00 | 10-19 21-25 35-94 100-144 162-335 341-397\nℹ    candles                          |        |          |         | \nℹ     CandlestickPatterns.js          |  74.19 |    66.67 |  100.00 | 38-45 49-56 82-89\nℹ    classical                        |        |          |         | \nℹ     ChartPatterns.js                |  14.78 |    66.67 |   25.00 | 17-114\nℹ     ORBScanner.js                   |  46.28 |    34.00 |   76.92 | 14-20 22-23 27-41 52-60 68-72 75-76 148-156 171-178 185-191 193-200 207-213 215-221 223-230 237-308\nℹ    confluence                       |        |          |         | \nℹ     Confluence.js                   | 100.00 |    76.92 |  100.00 | \nℹ    emaObserver                      |        |          |         | \nℹ     CandleBehaviourAnalyzer.js      |  11.36 |   100.00 |    0.00 | 8-50 53-122 126-127 130-131\nℹ     EMADetectors.js                 |   8.63 |   100.00 |    0.00 | 12-15 19-47 52-73 78-176 181-280 285-289 292-414 423-497 506-567\nℹ     EMAIndicatorService.js          |  17.53 |   100.00 |    0.00 | 20-85 93-153\nℹ     HistoricalValidationEngine.js   |   9.29 |   100.00 |    0.00 | 21-30 36-279\nℹ     index.js                        | 100.00 |   100.00 |  100.00 | \nℹ     SidewaysDetectionEngine.js      |  10.20 |   100.00 |    0.00 | 13-66 71-115 120-178 183-254 259-263 270-342 347-348 355-456 459-460\nℹ    index.js                         | 100.00 |   100.00 |  100.00 | \nℹ    indicators                       |        |          |         | \nℹ     ADX.js                          |  72.90 |    87.50 |   66.67 | 12-15 83-107\nℹ     ATR.js                          |  75.86 |    85.71 |   66.67 | 45-58\nℹ     Bollinger.js                    |  60.00 |    75.00 |   50.00 | 12-15 59-90\nℹ     EMA.js                          |  52.24 |    60.00 |   50.00 | 12-13 38-67\nℹ     ExtendedIndicators.js           |  96.24 |    75.45 |   91.89 | 37-38 40 306-318\nℹ     Ichimoku.js                     |  19.15 |   100.00 |    0.00 | 8-16 19-47\nℹ     MACD.js                         |  62.07 |    91.67 |   66.67 | 13-18 61-87\nℹ     RMA.js                          |  92.31 |    80.00 |  100.00 | 10-11\nℹ     RSI.js                          |  61.11 |    84.62 |   50.00 | 11-12 42 59-90\nℹ     SMA.js                          | 100.00 |    83.33 |  100.00 | \nℹ     StochRSI.js                     |  21.55 |   100.00 |    0.00 | 8-25 37-78 86-116\nℹ     VWAP.js                         |  86.89 |    66.67 |   50.00 | 54-61\nℹ    liquidity                        |        |          |         | \nℹ     Liquidity.js                    | 100.00 |    85.00 |  100.00 | \nℹ     Sweeps.js                       | 100.00 |    88.57 |  100.00 | \nℹ    pit                              |        |          |         | \nℹ     MarketClock.js                  |  65.91 |   100.00 |    0.00 | 11-15 22-23 30-34 41-43\nℹ     PITView.js                      |  77.66 |    66.67 |   57.14 | 23-25 45-47 64-65 81-93\nℹ    replay                           |        |          |         | \nℹ     ReplayEngine.js                 |  14.53 |   100.00 |    0.00 | 11-25 29-48 51-56 59-60 63-64 67-72 75-85 88-100 103-110 113-137 140-166 169-233\nℹ    risk                             |        |          |         | \nℹ     ExecutionRules.js               |  22.31 |   100.00 |    0.00 | 65-69 71-76 78-82 90-153 160-172 174-179 185-405 431-438 445-520\nℹ     RiskEngine.js                   |  88.30 |    69.57 |  100.00 | 17 28-29 40-45 70-71\nℹ    signals                          |        |          |         | \nℹ     AlgoAnalyzer.js                 |  73.74 |    19.89 |   70.00 | 59-70 72-82 129-172 252-254 289 306-312 336-342 367-376 387-393 412-417 439 441 443 458 460-461 466-473 485-491 503-509 513-519 524-525 544 546-555 564-598 619-621 623-625 627-629 652-654\nℹ     sha256.js                       | 100.00 |   100.00 |  100.00 | \nℹ     SignalEngine.js                 |  81.00 |    73.08 |  100.00 | 67-68 71-87 94-103 108 166-173\nℹ    smc                              |        |          |         | \nℹ     FVG.js                          |  77.52 |    57.69 |  100.00 | 71-73 78-79 82-84 89-90 109-127\nℹ     Killzones.js                    |  81.82 |    63.64 |  100.00 | 22-23 32-33 38-39 41-42\nℹ     OrderBlocks.js                  |  91.67 |    88.46 |  100.00 | 84-92\nℹ     PowerOfThree.js                 |  71.88 |    64.29 |  100.00 | 39-56\nℹ     PremiumDiscount.js              |  98.39 |    42.86 |  100.00 | 61\nℹ     SMTDivergence.js                |   7.23 |   100.00 |    0.00 | 7-83\nℹ    structure                        |        |          |         | \nℹ     BOS.js                          |  72.50 |    70.00 |  100.00 | 31-52\nℹ     Breakout.js                     |   8.26 |   100.00 |    0.00 | 10-109\nℹ     CHoCH.js                        |  67.69 |    76.47 |   85.71 | 18-38\nℹ     Structure.js                    |  88.00 |    88.00 |  100.00 | 12-17 60 66-67\nℹ     SupportResistance.js            |  95.83 |    77.78 |  100.00 | 52 54-55\nℹ     Swings.js                       | 100.00 |    73.33 |  100.00 | \nℹ    volume                           |        |          |         | \nℹ     Volume.js                       |  85.31 |    76.36 |   83.33 | 69-70 78-80 125-126 139-157\nℹ  shared                             |        |          |         | \nℹ   src                               |        |          |         | \nℹ    bannedWording.js                 |  88.68 |    57.14 |  100.00 | 35-36 49-52\nℹ    constants.js                     | 100.00 |   100.00 |  100.00 | \nℹ    index.js                         | 100.00 |   100.00 |  100.00 | \nℹ    schemas.js                       |  68.91 |    30.43 |   60.00 | 24-25 28-29 47-48 53 64-65 77 86-100 108-119\nℹ    symbolSpecs.js                   |  99.57 |    66.67 |  100.00 | 543-545\nℹ all files                           |  41.32 |    55.93 |   39.78 | "
+    "rawTable": "ℹ file                                | line % | branch % | funcs % | uncovered lines\nℹ backend                             |        |          |         | \nℹ  src                                |        |          |         | \nℹ   database                          |        |          |         | \nℹ    db.js                            |  69.94 |    62.79 |   67.80 | 132-136 179-184 191-236 244 258-264 274-275 277-278 282 287-311 346-347 351-361 369-390 409-411 426-427 436-438 486-496 502-504 507-508 510-511 534-535 538-547 581-593 600-603 622-632\nℹ   ingest                            |        |          |         | \nℹ    CandleBuilder.js                 |  49.43 |    65.79 |   33.33 | 33-35 71-75 116-132 135-162 175-234 240-252 255-260 263-264\nℹ    DataHealthTracker.js             |  85.00 |    77.46 |   63.64 | 15-17 59-61 70-73 82-84 87-89 100 121-122 126-127 189-197\nℹ    GapDetector.js                   |  92.86 |    63.64 |  100.00 | 24-25 34-35\nℹ    Normalizer.js                    |  95.15 |    60.92 |  100.00 | 11 13-16\nℹ    pipeline.js                      |  57.28 |    67.74 |   35.71 | 34 40-46 51-53 77-81 93-94 112-149 162-163 176-191 194-205 208-212\nℹ    Sequencer.js                     |  65.28 |    71.43 |   75.00 | 33-34 42-59 64-68\nℹ    Validator.js                     |  91.50 |    55.36 |  100.00 | 18-20 44 59-61 73-74 108-109 115-116\nℹ   providers                         |        |          |         | \nℹ    BinanceProvider.js               |  29.34 |    38.46 |   20.00 | 34-51 54-61 64-80 83-116 119-147 150-199 203-224 271-290 294-313 316-333\nℹ    BybitProvider.js                 |  48.72 |    40.38 |   54.55 | 42-55 62-79 85-90 94-95 138-140 149-172 175-196 199-216 219-283 319-381 391-392 441-442 467-468\nℹ    CoinbaseProvider.js              |  35.47 |    22.22 |   25.00 | 33-38 97-111 114-150 153-166 169-189 192-211 214-224 227-280 283-295\nℹ    MarketDataProvider.js            |  84.62 |   100.00 |   16.67 | 30-31 39-40 47-48 55-56 63-64\nℹ    OandaProvider.js                 |  27.86 |    28.57 |   16.67 | 48-62 65-69 72-95 98-140 143-200\nℹ    ProviderRegistry.js              |  65.19 |    31.71 |   53.85 | 46-47 59-61 69-70 86-87 90-91 94-95 98-99 102-103 112-126 133-155\nℹ    SwissquoteProvider.js            |  46.55 |    42.31 |   33.33 | 86-88 91-105 108-110 120-134 148 155-161 164-168 171-195 198-223 226-260 263-274\nℹ    SyntheticProvider.js             |  32.22 |    75.00 |   22.22 | 9-16 25-29 32-35 69-83 86-87 90-133 136-179\nℹ    YahooProvider.js                 |  46.37 |    28.33 |   40.00 | 72 76-81 84-98 102-103 113-117 119-121 125-126 132-139 152-153 193-194 197-201 235-237 241-243 247-275 278-332 335-339 342-347 350-426\nℹ   routes                            |        |          |         | \nℹ    api.js                           |  64.19 |    50.89 |   55.83 | 120-123 126-140 154 160-165 205-206 209-216 258-273 277-288 299-305 318-319 337-339 351-353 357-365 375-377 385-386 396-398 402-406 410-415 421-422 447-448 472-477 488-496 505-506 519-524 533-546 550-559 563-570 574-580 585-600 605-611 615-620 706-707 720-737 749-773 777-791 809-813 822-823 826-827 852-853 866-867 924-936 940-942 947-951 959-960 966 970-971 975-977 1003-1004 1031 1035-1041 1045-1046 1051-1052 1056-1076 1080 1084-1089 1119-1120 1151 1167-1168 1190-1191 1195-1200 1209-1210 1219-1220 1224-1225 1242-1251 1268-1269 1273 1278-1377 1381-1383 1387-1389 1394 1430 1444-1445 1449-1450 1454-1459 1467-1468 1478-1482 1486-1489 1493-1499 1514-1535 1546 1548-1549 1558-1568 1620-1627 1634-1649 1657-1658 1662-1666 1672-1673 1675-1683 1689-1699 1703-1713 1717-1753 1803-1804 1817-1834 1857-1862 1866 1870-1872 1876-1878 1883-1892 1979-1981 1991-1992 2019-2020 2024-2025 2029-2034 2038-2039 2043-2044 2053-2054 2056-2057 2080-2081 2099-2100 2102-2103 2146-2147 2160-2161 2164-2165 2201-2210 2213-2222 2225-2230 2240-2241 2266-2267 2269-2270 2334-2335 2337-2338 2386-2387 2389-2390 2445-2503 2512-2513 2517-2522 2526-2531 2539-2540 2545-2552 2556-2564 2589-2590 2602-2603 2609-2610 2615-2616 2621-2622 2627-2628 2646-2664 2668 2672-2688 2692-2701 2705-2724 2728-2745 2749-2761 2765-2778 2782-2786 2790 2794-2796 2800-2802 2806-2817\nℹ   services                          |        |          |         | \nℹ    AiService.js                     |  64.90 |    38.89 |   71.43 | 57-85 142-147 154-159 162-175 178-183 186-191 212-241 244-275 287-300 328-329 340-347 389-394 415-417 424-425 427-428 434-435 437-438 440-442 454-457 485-486\nℹ    AlertService.js                  |  47.51 |    51.38 |   53.85 | 22-27 43-46 48-90 98 123-125 131-143 152-153 170-171 193-209 271-279 282-288 296-315 324-399 415-490 503-504 537-538 541-542\nℹ    AuthService.js                   |  67.16 |    27.91 |   82.61 | 45-51 55-60 72 78-82 142-143 147-152 158-164 168-184 192-196 198-202 204-208 210-214 278-283 298-302 306-310 312-316 327-346 353-359 385-389 405-408 411-415 417-421 439-456\nℹ    AutoTraderService.js             |  60.51 |    32.00 |   77.78 | 95-101 168-169 172-178 184-190 194-195 199-205 208-214 218-224 229-230 246-252 260-261 264-270 277-283 286-287 291-292 297-303 316-322 373-382 427-433 440-551\nℹ    CalendarService.js               |  89.57 |    65.00 |   66.67 | 18-19 50-52 78-79 86-88 156-162\nℹ    CongressTrackerService.js        |  20.92 |    66.67 |    7.69 | 43-51 54-66 73-134 137-185 188-236 246-268 271-281 284-324\nℹ    emaObserver                      |        |          |         | \nℹ     EmaMarketObserverService.js     |  14.16 |    50.00 |    8.33 | 61-64 67-91 94-118 121-141 144-155 158-198 204-511 514-535 538-547 550-578\nℹ     EmaNotificationService.js       |  25.00 |    40.00 |   12.50 | 19-72 75-81 84-90 93-102 105-109 112-115\nℹ     EventLifecycleManager.js        |  15.66 |    75.00 |   22.22 | 21-45 57-133 140-230 233-238 241-274 277-280\nℹ     SmartAlertFilter.js             |  14.91 |   100.00 |   25.00 | 28-29 32-49 56-92 95-102 105-147 156-157 160-184 187-213 223-408\nℹ     StrategyConfigurationService.js |  99.07 |    17.65 |  100.00 | 117-118\nℹ    ExecutionController.js           |  75.34 |    61.70 |   92.31 | 96-100 111-115 133-138 149 156-172 187-193 206-212 215-221\nℹ    FootprintService.js              |   8.29 |    66.67 |   12.50 | 14-26 28-31 41-60 63-130 133-221 224-361\nℹ    HelpService.js                   |  85.90 |    75.00 |   60.00 | 194-202 207-213 258-260 264-279 282-289\nℹ    JournalService.js                |  73.96 |    41.49 |   60.00 | 28-35 45-46 87-88 91-92 124-137 171-173 180-186 188-190 199-205 210-225 239-242 273-296 321-322\nℹ    KronosService.js                 |  18.69 |    33.33 |   12.50 | 53-56 59-73 76-136 139-215 218-224 227-336\nℹ    LiveAnalystService.js            |  69.65 |    36.00 |   85.71 | 40-43 46-47 59-62 66-70 90 92 94-95 100-101 110-112 136-137 205-206 251-293 296-303 309-333 347-348 350-355\nℹ    MacroService.js                  |  39.63 |    25.00 |   42.86 | 8-13 84-134 137-184 187-243 246-263 266-276 279-340 343-354 371-382 391-397 399-405 407-413 415-421 442-444 450-459 489-491 533-534\nℹ    NewsIntelService.js              |  51.74 |    42.42 |   81.82 | 35-62 94-96 108-110 114-115 128-138 181-258\nℹ    PaperBrokerService.js            |  84.29 |    63.11 |   85.37 | 41-44 70-72 80-82 87-88 99-103 111-112 266-270 272-276 278-282 326-329 389-393 399-400 424-442 463-467 471-481 751-753 799-827 838-839 845-848 850-869 873-875 893-897 988-995 1052-1053 1058-1062 1140-1156 1192-1202\nℹ    platformContainer.js             | 100.00 |    75.00 |   55.56 | \nℹ    RiskFirewallService.js           |  80.04 |    58.58 |   78.57 | 48 64-65 90-91 120-121 126-127 140-145 154-159 163-164 180-185 238-239 244-245 248-249 254 258-259 271-272 292-293 303-304 306-307 323-326 331-332 335-336 341-342 346-347 351-352 354-355 365-366 370 372-373 388-389 392-398 405-406 410-411 426-437 439-440 484-486 496-498\nℹ    ScannerService.js                |  15.52 |   100.00 |   50.00 | 18-115\nℹ    StrategyService.js               |  87.27 |    46.62 |   85.71 | 153 157 159-163 181-208 227-231 255-268 389-390 434-435 445-446 448-449\nℹ    VaultService.js                  |  75.27 |    44.74 |   92.86 | 29 34-54 61-67 72 78-79 100-101 141-144 175-181\nℹ   websocket                         |        |          |         | \nℹ    gateway.js                       |  70.43 |    50.68 |   62.50 | 43-58 60 86-87 94-95 97-107 133 148-149 153 166-167 174-177 179-186 197-198 254-255 260-272 280-292 296-297 308-317 321-322 346-347 358-371\nℹ packages                            |        |          |         | \nℹ  engine                             |        |          |         | \nℹ   src                               |        |          |         | \nℹ    backtest                         |        |          |         | \nℹ     BacktestEngine.js               |  83.65 |    76.56 |  100.00 | 20-25 116-118 142-143 189-220\nℹ     ConceptEdgeLab.js               |  12.06 |   100.00 |    0.00 | 11-128 130-135\nℹ     DriftDetector.js                |   7.76 |   100.00 |    0.00 | 6-11 15-115\nℹ     Metrics.js                      | 100.00 |    92.59 |  100.00 | \nℹ     MonteCarlo.js                   |  11.46 |   100.00 |    0.00 | 6-14 17-77 81-95\nℹ     TimeMachine.js                  |  89.70 |    63.33 |  100.00 | 37-38 54-62 101-108 124-133 174-175 178-179 181-182 229-231 366-368\nℹ    candles                          |        |          |         | \nℹ     CandlestickPatterns.js          |  82.80 |    80.95 |  100.00 | 38-45 49-56\nℹ    classical                        |        |          |         | \nℹ     ChartPatterns.js                |  14.78 |    66.67 |   25.00 | 17-114\nℹ     ORBScanner.js                   |  52.10 |    46.15 |   76.92 | 14-20 22-23 27-41 52-60 68-72 171-178 185-191 193-200 215-221 223-230 237-308\nℹ    confluence                       |        |          |         | \nℹ     Confluence.js                   | 100.00 |    90.32 |  100.00 | \nℹ    emaObserver                      |        |          |         | \nℹ     CandleBehaviourAnalyzer.js      |  95.45 |    73.33 |   75.00 | 9-10 95-96 126-127\nℹ     EMADetectors.js                 |  65.85 |    47.59 |   88.89 | 301-302 328-374 376-413 425-426 432-436 445-451 453-460 464-486 506-567\nℹ     EMAIndicatorService.js          |  87.66 |    23.33 |  100.00 | 21-22 32-34 44-46 63-71 80-81\nℹ     HistoricalValidationEngine.js   |  90.36 |    75.76 |  100.00 | 45-52 172-173 176-177 184-198\nℹ     index.js                        | 100.00 |   100.00 |  100.00 | \nℹ     SidewaysDetectionEngine.js      |  95.44 |    77.03 |   88.89 | 38-39 77-87 161-162 189-190 372-373 459-460\nℹ    index.js                         | 100.00 |   100.00 |  100.00 | \nℹ    indicators                       |        |          |         | \nℹ     ADX.js                          |  72.90 |    87.50 |   66.67 | 12-15 83-107\nℹ     ATR.js                          |  75.86 |    85.71 |   66.67 | 45-58\nℹ     Bollinger.js                    |  60.00 |    75.00 |   50.00 | 12-15 59-90\nℹ     EMA.js                          |  55.22 |    87.50 |   50.00 | 38-67\nℹ     ExtendedIndicators.js           |  96.24 |    81.92 |  100.00 | 37-38 40 306-318\nℹ     Ichimoku.js                     |  19.15 |   100.00 |    0.00 | 8-16 19-47\nℹ     MACD.js                         |  62.07 |    91.67 |   66.67 | 13-18 61-87\nℹ     RMA.js                          |  92.31 |    80.00 |  100.00 | 10-11\nℹ     RSI.js                          |  61.11 |    84.62 |   50.00 | 11-12 42 59-90\nℹ     SMA.js                          | 100.00 |    83.33 |  100.00 | \nℹ     StochRSI.js                     |  21.55 |   100.00 |    0.00 | 8-25 37-78 86-116\nℹ     VWAP.js                         |  86.89 |    66.67 |   50.00 | 54-61\nℹ    liquidity                        |        |          |         | \nℹ     Liquidity.js                    | 100.00 |    85.00 |  100.00 | \nℹ     Sweeps.js                       | 100.00 |    81.58 |  100.00 | \nℹ    pit                              |        |          |         | \nℹ     MarketClock.js                  |  65.91 |   100.00 |    0.00 | 11-15 22-23 30-34 41-43\nℹ     PITView.js                      |  80.85 |    80.00 |   57.14 | 45-47 64-65 81-93\nℹ    replay                           |        |          |         | \nℹ     ReplayEngine.js                 |  14.53 |   100.00 |    0.00 | 11-25 29-48 51-56 59-60 63-64 67-72 75-85 88-100 103-110 113-137 140-166 169-233\nℹ    risk                             |        |          |         | \nℹ     ExecutionRules.js               |  22.31 |   100.00 |    0.00 | 65-69 71-76 78-82 90-153 160-172 174-179 185-405 431-438 445-520\nℹ     RiskEngine.js                   |  95.74 |    76.19 |  100.00 | 28-29 70-71\nℹ    signals                          |        |          |         | \nℹ     AlgoAnalyzer.js                 |  84.22 |    56.15 |   85.00 | 74 129-172 439 441 458 460-461 466-473 503-509 524-525 544 546-555 564-598 619-621 623-625 627-629\nℹ     sha256.js                       | 100.00 |   100.00 |  100.00 | \nℹ     SignalEngine.js                 |  89.50 |    77.78 |  100.00 | 67-68 94-103 108 166-173\nℹ    smc                              |        |          |         | \nℹ     FVG.js                          | 100.00 |    92.31 |  100.00 | \nℹ     Killzones.js                    |  86.36 |    80.00 |  100.00 | 22-23 32-33 38-39\nℹ     OrderBlocks.js                  | 100.00 |    97.67 |  100.00 | \nℹ     PowerOfThree.js                 |  71.88 |    64.29 |  100.00 | 39-56\nℹ     PremiumDiscount.js              |  98.39 |    57.14 |  100.00 | 61\nℹ     SMTDivergence.js                |   7.23 |   100.00 |    0.00 | 7-83\nℹ    structure                        |        |          |         | \nℹ     BOS.js                          | 100.00 |    95.65 |  100.00 | \nℹ     Breakout.js                     |   8.26 |   100.00 |    0.00 | 10-109\nℹ     CHoCH.js                        | 100.00 |    85.71 |  100.00 | \nℹ     Structure.js                    |  92.00 |    96.43 |  100.00 | 12-17\nℹ     SupportResistance.js            | 100.00 |    95.00 |  100.00 | \nℹ     Swings.js                       | 100.00 |    73.33 |  100.00 | \nℹ    volume                           |        |          |         | \nℹ     Volume.js                       |  85.31 |    82.46 |   83.33 | 69-70 78-80 125-126 139-157\nℹ  shared                             |        |          |         | \nℹ   src                               |        |          |         | \nℹ    bannedWording.js                 |  88.68 |    57.14 |  100.00 | 35-36 49-52\nℹ    constants.js                     | 100.00 |   100.00 |  100.00 | \nℹ    index.js                         | 100.00 |   100.00 |  100.00 | \nℹ    schemas.js                       |  68.91 |    30.43 |   60.00 | 24-25 28-29 47-48 53 64-65 77 86-100 108-119\nℹ    symbolSpecs.js                   |  99.71 |    85.19 |  100.00 | 543-544\nℹ tests                               |        |          |         | \nℹ  test-config                        |        |          |         | \nℹ   environment-validation.js         |  82.46 |    33.33 |  100.00 | 12-13 17-18 20-21 26-27 34-35\nℹ all files                           |  63.51 |    58.81 |   62.10 | "
   },
   "securityAudit": {
-    "timestamp": "2026-12-22T10:00:48.290Z",
+    "timestamp": "2026-12-25T13:56:57.668Z",
     "vulnerabilities": {
       "info": 0,
       "low": 0,
@@ -28,107 +28,46 @@
   "performance": {
     "apiHealthz": {
       "requests": 100,
-      "throughputRps": 398.7,
-      "p50Ms": 24.75,
-      "p95Ms": 94.75,
-      "p99Ms": 104.63,
+      "throughputRps": 174.3,
+      "p50Ms": 67.84,
+      "p95Ms": 176.88,
+      "p99Ms": 197.67,
       "errorRatePct": 0
     },
     "apiAnalysis": {
       "requests": 25,
-      "throughputRps": 29.8,
-      "p50Ms": 2.22,
-      "p95Ms": 32,
-      "p99Ms": 704.49,
+      "throughputRps": 35.8,
+      "p50Ms": 2.85,
+      "p95Ms": 21.2,
+      "p99Ms": 580.04,
       "errorRatePct": 0
     },
     "websocketFanout": {
       "clients": 10,
       "framesBroadcast": 50,
       "totalFramesDelivered": 510,
-      "elapsedMs": 186.29
+      "elapsedMs": 149.8
     },
     "ingestion1000Ticks": {
       "ticks": 1000,
-      "elapsedMs": 44.45,
-      "ticksPerSec": 22498,
-      "heapDeltaMb": 0.74
+      "elapsedMs": 100.96,
+      "ticksPerSec": 9905,
+      "heapDeltaMb": 0.86
     },
     "backtest480Bars": {
       "bars": 480,
-      "elapsedMs": 116.05
+      "elapsedMs": 94.68
     }
   },
-  "criticalFailures": [
-    {
-      "suite": "integration",
-      "test": "not ok 1 - tests\\\\integration\\\\ai-analysis\\\\ai-officer-grounding.test.js"
-    },
-    {
-      "suite": "integration",
-      "test": "not ok 2 - tests\\\\integration\\\\api\\\\rest-endpoints.test.js"
-    },
-    {
-      "suite": "integration",
-      "test": "not ok 3 - tests\\\\integration\\\\authentication\\\\operator-auth-isolation.test.js"
-    },
-    {
-      "suite": "integration",
-      "test": "not ok 4 - tests\\\\integration\\\\backtesting\\\\backtest-walkforward-timemachine.test.js"
-    },
-    {
-      "suite": "integration",
-      "test": "not ok 6 - tests\\\\integration\\\\execution\\\\execution-controller-integration.test.js"
-    },
-    {
-      "suite": "integration",
-      "test": "not ok 8 - tests\\\\integration\\\\websocket\\\\ws-gateway-replay.test.js"
-    },
-    {
-      "suite": "e2e",
-      "test": "not ok 1 - tests\\\\e2e\\\\trading\\\\complete-workflows.test.js"
-    },
-    {
-      "suite": "security",
-      "test": "not ok 1 - tests\\\\security\\\\security-and-dependencies.test.js"
-    },
-    {
-      "suite": "performance",
-      "test": "not ok 1 - tests\\\\performance\\\\load-and-throughput.test.js"
-    },
-    {
-      "suite": "reliability",
-      "test": "not ok 1 - tests\\\\reliability\\\\failover-staleness-recovery.test.js"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 4 - Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing & FX cross conversion"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 6 - Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OCO bracket, RFC-4180 CSV & 8 new REST endpoints"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 7 - Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commission PnL, DataHealth STALE/CLOSED, Calendar Impact & Auth Redaction"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 8 - Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout & Grounded Visual Help Q&A"
-    },
-    {
-      "suite": "regression",
-      "test": "not ok 9 - Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation & Operator Backup/Restore"
-    }
-  ],
+  "criticalFailures": [],
   "blockedDetails": [
     {
       "suite": "integration",
       "detail": "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
+    },
+    {
+      "suite": "e2e",
+      "detail": "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
     }
   ],
   "suites": [
@@ -146,7 +85,7 @@
       ],
       "exitCode": 0,
       "ok": true,
-      "durationMs": 1919,
+      "durationMs": 2305,
       "total": 19,
       "passed": 19,
       "failed": 0,
@@ -163,7 +102,7 @@
       ],
       "exitCode": 0,
       "ok": true,
-      "durationMs": 456,
+      "durationMs": 1598,
       "total": 2,
       "passed": 2,
       "failed": 0,
@@ -185,22 +124,15 @@
         "tests\\integration\\market-data\\ingestion-pipeline.test.js",
         "tests\\integration\\websocket\\ws-gateway-replay.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 2260,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 8082,
       "total": 9,
-      "passed": 2,
-      "failed": 6,
+      "passed": 8,
+      "failed": 0,
       "blocked": 1,
       "skipped": 0,
-      "failures": [
-        "not ok 1 - tests\\\\integration\\\\ai-analysis\\\\ai-officer-grounding.test.js",
-        "not ok 2 - tests\\\\integration\\\\api\\\\rest-endpoints.test.js",
-        "not ok 3 - tests\\\\integration\\\\authentication\\\\operator-auth-isolation.test.js",
-        "not ok 4 - tests\\\\integration\\\\backtesting\\\\backtest-walkforward-timemachine.test.js",
-        "not ok 6 - tests\\\\integration\\\\execution\\\\execution-controller-integration.test.js",
-        "not ok 8 - tests\\\\integration\\\\websocket\\\\ws-gateway-replay.test.js"
-      ],
+      "failures": [],
       "blockedDetails": [
         "ok 6 - Integration DB: Live PostgreSQL app_snapshots roundtrip verification # SKIP BLOCKED: Live PostgreSQL roundtrip test requires TEST_DATABASE_URL or DATABASE_URL."
       ],
@@ -211,18 +143,18 @@
       "files": [
         "tests\\e2e\\trading\\complete-workflows.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 621,
-      "total": 1,
-      "passed": 0,
-      "failed": 1,
-      "blocked": 0,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 3605,
+      "total": 2,
+      "passed": 1,
+      "failed": 0,
+      "blocked": 1,
       "skipped": 0,
-      "failures": [
-        "not ok 1 - tests\\\\e2e\\\\trading\\\\complete-workflows.test.js"
+      "failures": [],
+      "blockedDetails": [
+        "ok 2 - E2E Workflow 2: Headless Browser DOM Visual E2E Suite (Playwright) # SKIP BLOCKED: Playwright package/browser not installed; core PWA HTML + full REST/WS workflows verified in E2E Workflow 1."
       ],
-      "blockedDetails": [],
       "coverage": null
     },
     {
@@ -230,17 +162,15 @@
       "files": [
         "tests\\security\\security-and-dependencies.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 522,
-      "total": 1,
-      "passed": 0,
-      "failed": 1,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 20703,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
       "blocked": 0,
       "skipped": 0,
-      "failures": [
-        "not ok 1 - tests\\\\security\\\\security-and-dependencies.test.js"
-      ],
+      "failures": [],
       "blockedDetails": [],
       "coverage": null
     },
@@ -249,17 +179,15 @@
       "files": [
         "tests\\performance\\load-and-throughput.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 565,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 6087,
       "total": 1,
-      "passed": 0,
-      "failed": 1,
+      "passed": 1,
+      "failed": 0,
       "blocked": 0,
       "skipped": 0,
-      "failures": [
-        "not ok 1 - tests\\\\performance\\\\load-and-throughput.test.js"
-      ],
+      "failures": [],
       "blockedDetails": [],
       "coverage": null
     },
@@ -268,17 +196,15 @@
       "files": [
         "tests\\reliability\\failover-staleness-recovery.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 491,
-      "total": 1,
-      "passed": 0,
-      "failed": 1,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 8603,
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
       "blocked": 0,
       "skipped": 0,
-      "failures": [
-        "not ok 1 - tests\\\\reliability\\\\failover-staleness-recovery.test.js"
-      ],
+      "failures": [],
       "blockedDetails": [],
       "coverage": null
     },
@@ -287,22 +213,15 @@
       "files": [
         "tests\\regression\\bug-regression.test.js"
       ],
-      "exitCode": 1,
-      "ok": false,
-      "durationMs": 1013,
+      "exitCode": 0,
+      "ok": true,
+      "durationMs": 10403,
       "total": 9,
-      "passed": 3,
-      "failed": 6,
+      "passed": 9,
+      "failed": 0,
       "blocked": 0,
       "skipped": 0,
-      "failures": [
-        "not ok 3 - Regression REG-07: Path-traversal strings in REST symbol params strictly return HTTP 400 INVALID_SYMBOL",
-        "not ok 4 - Regression REG-08..13: _forceFill blocked, server ask/bid fill, idempotency 409 conflict, SL trailing & FX cross conversion",
-        "not ok 6 - Regression REG-17..22: Pending cash reserve, STOP_MARKET slippage fill, OCO bracket, RFC-4180 CSV & 8 new REST endpoints",
-        "not ok 7 - Regression REG-23..27: Anti-exploit LIMIT/STOP_MARKET, net flip, commission PnL, DataHealth STALE/CLOSED, Calendar Impact & Auth Redaction",
-        "not ok 8 - Regression REG-28..30: User Registration/Login/Verification/Reset, Onboarding, Live Lockout & Grounded Visual Help Q&A",
-        "not ok 9 - Regression REG-31..35: Multi-asset Specs/3m, Strategy Duplicate/Validate, STOP_LIMIT, SHADOW Mode, Quant Comparison/Sensitivity/Correlation & Operator Backup/Restore"
-      ],
+      "failures": [],
       "blockedDetails": [],
       "coverage": null
     }
