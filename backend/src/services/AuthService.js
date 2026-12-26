@@ -200,8 +200,15 @@ export class AuthService {
       err.code = 'INVALID_NAME';
       throw err;
     }
-    if (rawPass.length < 8 || rawPass.length > 256) {
+    if (rawPass.trim().length < 8 || rawPass.length > 256) {
       const err = new Error('Password must be between 8 and 256 characters long.');
+      err.statusCode = 400;
+      err.code = 'WEAK_PASSWORD';
+      throw err;
+    }
+    const charClasses = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(rawPass)).length;
+    if (charClasses < 2) {
+      const err = new Error('Password must include at least two character types (letters, numbers, or symbols).');
       err.statusCode = 400;
       err.code = 'WEAK_PASSWORD';
       throw err;
@@ -330,6 +337,12 @@ export class AuthService {
       err.statusCode = 404;
       throw err;
     }
+    if (user.emailVerified) {
+      const err = new Error('Email address is already verified.');
+      err.statusCode = 400;
+      err.code = 'ALREADY_VERIFIED';
+      throw err;
+    }
     const verifyCode = crypto.randomBytes(4).toString('hex').toUpperCase();
     this.db.updateUser(user.id, {
       verifyTokenHash: hashToken(verifyCode),
@@ -401,9 +414,16 @@ export class AuthService {
     const cleanEmail = String(email || '').trim().toLowerCase();
     const cleanToken = String(token || '').trim().toUpperCase();
     const rawPass = String(newPassword || '');
-    if (rawPass.length < 8 || rawPass.length > 256) {
+    if (rawPass.trim().length < 8 || rawPass.length > 256) {
       const err = new Error('New password must be between 8 and 256 characters.');
       err.statusCode = 400;
+      throw err;
+    }
+    const charClasses = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((re) => re.test(rawPass)).length;
+    if (charClasses < 2) {
+      const err = new Error('New password must include at least two character types (letters, numbers, or symbols).');
+      err.statusCode = 400;
+      err.code = 'WEAK_PASSWORD';
       throw err;
     }
     const user = this.db.findUserByEmail(cleanEmail);

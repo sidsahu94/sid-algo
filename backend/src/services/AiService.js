@@ -346,6 +346,12 @@ export class AiService {
       parts.push(`Journal overview: ${journal.totalTrades} closed trades, win rate ${journal.winRate}%, net PnL $${journal.totalPnl}.`);
     }
 
+    if (q.includes('risk') || q.includes('portfolio') || q.includes('margin') || q.includes('exposure') || q.includes('kill') || q.includes('drawdown')) {
+      const audit = this.auditPortfolioRisk();
+      groundTruth.push(audit.cash, audit.openPositions, audit.dailyRealizedPnl, audit.maxDailyLossUsd, audit.remainingDailyLossUsd);
+      parts.push(`Risk desk posture: Cash $${audit.cash}, Open Positions ${audit.openPositions}/${audit.maxOpenPositions}, Daily PnL $${audit.dailyRealizedPnl}, Remaining Daily Loss Budget $${audit.remainingDailyLossUsd}, Kill Switch ${audit.killSwitchActive ? 'ACTIVE' : 'CLEAR'}.`);
+    }
+
     if (q.includes('macro') || q.includes('yield') || q.includes('dxy') || q.includes('gold') || targetSymbol === 'XAUUSD') {
       const macro = this.getMacroDashboard(targetSymbol);
       if (macro?.macroRegime) {
@@ -395,6 +401,34 @@ export class AiService {
       verified: verification.passed,
       groundedNumbersCount: verification.verifiedCount,
       timestamp: Date.now()
+    };
+  }
+
+  auditPortfolioRisk() {
+    const acct = this.db?.paperAccount || {};
+    const risk = this.db?.riskConfig || {};
+    const positions = Array.isArray(acct.positions) ? acct.positions : [];
+    const maxDailyLossUsd = Number(risk.max_daily_loss_usd || 750);
+    const dailyRealizedPnl = Number(acct.dailyRealizedPnl || 0);
+    const realizedLoss = dailyRealizedPnl < 0 ? Math.abs(dailyRealizedPnl) : 0;
+    const remainingDailyLossUsd = Number(Math.max(0, maxDailyLossUsd - realizedLoss).toFixed(2));
+    const totalMarginUsed = Number(positions.reduce((s, p) => s + Number(p.marginUsed || 0), 0).toFixed(2));
+    const embargo = this.calendarService ? this.calendarService.checkEmbargo(Date.now(), 'USD') : { active: false };
+    const findings = [];
+    if (risk.kill_switch_active) findings.push({ severity: 'CRITICAL', code: 'KILL_SWITCH_ACTIVE', detail: 'Emergency kill switch is engaged.' });
+    if (remainingDailyLossUsd <= maxDailyLossUsd * 0.2) findings.push({ severity: 'HIGH', code: 'DAILY_LOSS_NEAR_CAP', detail: `Only $${remainingDailyLossUsd} daily loss allowance remaining.` });
+    if (embargo.active) findings.push({ severity: 'HIGH', code: 'USD_EMBARGO_ACTIVE', detail: embargo.banner });
+    return {
+      cash: Number(Number(acct.cash || 25000).toFixed(2)),
+      openPositions: positions.length,
+      maxOpenPositions: Number(risk.max_open_positions || 8),
+      totalMarginUsed,
+      dailyRealizedPnl: Number(dailyRealizedPnl.toFixed(2)),
+      maxDailyLossUsd,
+      remainingDailyLossUsd,
+      killSwitchActive: Boolean(risk.kill_switch_active),
+      embargoActive: Boolean(embargo.active),
+      findings
     };
   }
 

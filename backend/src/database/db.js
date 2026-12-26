@@ -20,6 +20,7 @@ class MemoryStore {
     this.signalEvents = [];
     this.signalCheckpoints = {};
     this.trades = [];
+    this.tradesById = new Map();
     this.watchlists = [
       'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
       'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD',
@@ -28,6 +29,8 @@ class MemoryStore {
     this.auditLog = [];
     this.analyses = new Map();
     this.users = [];
+    this.usersById = new Map();
+    this.usersByEmail = new Map();
     this.strategies = [];
     this.alertRules = [];
     this.alertNotifications = [];
@@ -93,6 +96,7 @@ class MemoryStore {
     if (Array.isArray(raw.watchlists) && raw.watchlists.length > 0) this.watchlists = raw.watchlists.slice(0, 200);
     if (Array.isArray(raw.trades)) {
       this.trades = raw.trades.slice(-5000);
+      this.tradesById = new Map(this.trades.map(t => [Number(t.id), t]));
       this._nextTradeId = this.trades.reduce((m, t) => Math.max(m, Number(t.id) || 0), 0) + 1;
     }
     if (raw.paperAccount && typeof raw.paperAccount === 'object') {
@@ -120,7 +124,11 @@ class MemoryStore {
     if (Array.isArray(raw.shadowTrades)) this.shadowTrades = raw.shadowTrades.slice(0, 500);
     if (raw.executionConfig && typeof raw.executionConfig === 'object') this.executionConfig = raw.executionConfig;
     if (Array.isArray(raw.encryptedVault)) this.encryptedVault = raw.encryptedVault.slice(0, 50);
-    if (Array.isArray(raw.users)) this.users = raw.users.slice(0, 500);
+    if (Array.isArray(raw.users)) {
+      this.users = raw.users.slice(0, 500);
+      this.usersById = new Map(this.users.map(u => [u.id, u]));
+      this.usersByEmail = new Map(this.users.filter(u => u.email).map(u => [u.email.toLowerCase(), u]));
+    }
   }
 
   _buildSnapshotPayload() {
@@ -207,6 +215,25 @@ class MemoryStore {
           payload JSONB NOT NULL,
           updated_at TIMESTAMPTZ DEFAULT NOW()
         )
+      `);
+      await pool.query(`
+        CREATE TABLE IF NOT EXISTS indexed_users (
+          id TEXT PRIMARY KEY,
+          email TEXT UNIQUE NOT NULL,
+          role TEXT NOT NULL DEFAULT 'TRADER',
+          created_at BIGINT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS indexed_trades (
+          id BIGINT PRIMARY KEY,
+          owner_user_id TEXT,
+          symbol TEXT NOT NULL,
+          side TEXT NOT NULL,
+          pnl NUMERIC,
+          closed_at BIGINT,
+          created_at BIGINT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_indexed_trades_owner ON indexed_trades(owner_user_id);
+        CREATE INDEX IF NOT EXISTS idx_indexed_trades_symbol ON indexed_trades(symbol);
       `);
       const res = await pool.query("SELECT payload FROM app_snapshots WHERE id = 'primary' LIMIT 1");
       const cloudPayload = res.rows[0]?.payload;
@@ -554,16 +581,20 @@ class MemoryStore {
     const id = this._nextTradeId++;
     const record = { id, ...trade, createdAt: trade.createdAt || Date.now() };
     this.trades.push(record);
-    if (this.trades.length > 5000) this.trades.shift();
+    this.tradesById.set(id, record);
+    if (this.trades.length > 5000) {
+      const dropped = this.trades.shift();
+      if (dropped) this.tradesById.delete(Number(dropped.id));
+    }
     this.flushSnapshot();
     return record;
   }
 
   deleteTrade(id) {
     const numId = Number(id);
-    const index = this.trades.findIndex(t => t.id === numId && !t.deletedAt);
-    if (index === -1) return false;
-    this.trades[index].deletedAt = Date.now();
+    const trade = this.tradesById.get(numId);
+    if (!trade || trade.deletedAt) return false;
+    trade.deletedAt = Date.now();
     this.flushSnapshot();
     return true;
   }
@@ -574,7 +605,8 @@ class MemoryStore {
 
   getTrade(id) {
     const numId = Number(id);
-    return this.trades.find(t => t.id === numId && !t.deletedAt) || null;
+    const trade = this.tradesById.get(numId) || this.trades.find(t => t.id === numId) || null;
+    return trade && !trade.deletedAt ? trade : null;
   }
 
   updateTrade(id, updates) {
@@ -588,6 +620,7 @@ class MemoryStore {
       createdAt: this.trades[index].createdAt,
       updatedAt: Date.now()
     };
+    this.tradesById.set(numId, this.trades[index]);
     this._scheduleSnapshotSave();
     return this.trades[index];
   }
@@ -605,7 +638,7 @@ class MemoryStore {
   findUserByEmail(email) {
     if (typeof email !== 'string') return null;
     const norm = email.trim().toLowerCase();
-    return this.users.find(u => u.email === norm) || null;
+    return this.usersByEmail.get(norm) || this.users.find(u => u.email === norm) || null;
   }
 
   countUsers() {
@@ -614,7 +647,7 @@ class MemoryStore {
 
   findUserById(id) {
     if (!id) return null;
-    return this.users.find(u => u.id === id) || null;
+    return this.usersById.get(id) || this.users.find(u => u.id === id) || null;
   }
 
   createUser(user) {
@@ -628,9 +661,15 @@ class MemoryStore {
         err.code = 'USER_CAPACITY_REACHED';
         throw err;
       }
-      this.users.splice(evictIdx, 1);
+      const [evicted] = this.users.splice(evictIdx, 1);
+      if (evicted) {
+        this.usersById.delete(evicted.id);
+        if (evicted.email) this.usersByEmail.delete(evicted.email.toLowerCase());
+      }
     }
     this.users.push(user);
+    this.usersById.set(user.id, user);
+    if (user.email) this.usersByEmail.set(user.email.toLowerCase(), user);
     this.flushSnapshot();
     return user;
   }
@@ -644,6 +683,8 @@ class MemoryStore {
       id,
       updatedAt: Date.now()
     };
+    this.usersById.set(id, this.users[idx]);
+    if (this.users[idx].email) this.usersByEmail.set(this.users[idx].email.toLowerCase(), this.users[idx]);
     this.flushSnapshot();
     return this.users[idx];
   }

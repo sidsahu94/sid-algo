@@ -16,8 +16,8 @@ function loadPersistedDrawings() {
 }
 
 export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis = null, dataMode = 'LIVE', dataHealth = 100, chartPrefs = {}, activePositions = [], pendingOrders = [], tradeMarkers = [], compactToolbar = false, kronosForecast = null, footprintData = null }) {
-  const bullColor = chartPrefs.bullColor || '#10b981';
-  const bearColor = chartPrefs.bearColor || '#ef4444';
+  const bullColor = chartPrefs.bullColor || '#20C997';
+  const bearColor = chartPrefs.bearColor || '#E56B72';
   const showVolume = chartPrefs.showVolume !== false;
   const showGrid = chartPrefs.showGrid !== false;
   const containerRef = useRef(null);

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useEffect } from 'react';
+import React, { useMemo, useRef, useEffect, useState } from 'react';
 import { Icon } from './Icons.jsx';
 
 const QUICK_WORKSPACES = [
@@ -29,10 +29,12 @@ export function CommandPalette({
   onNavigate
 }) {
   const inputRef = useRef(null);
+  const [activeIdx, setActiveIdx] = useState(0);
   const q = query.trim().toUpperCase();
 
   useEffect(() => {
     if (open) {
+      setActiveIdx(0);
       setTimeout(() => inputRef.current?.focus(), 0);
     }
   }, [open]);
@@ -49,6 +51,16 @@ export function CommandPalette({
       !q || w.symbol.includes(q) || (w.name || '').toUpperCase().includes(q) || (w.assetClass || '').toUpperCase().includes(q)
     );
   }, [watchlist, q]);
+
+  const visibleInstruments = matchedInstruments.slice(0, 8);
+  const flatItems = useMemo(() => [
+    ...matchedWorkspaces.map((w) => ({ kind: 'WORKSPACE', data: w })),
+    ...visibleInstruments.map((inst) => ({ kind: 'INSTRUMENT', data: inst }))
+  ], [matchedWorkspaces, visibleInstruments]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query]);
 
   if (!open) return null;
 
@@ -104,23 +116,36 @@ export function CommandPalette({
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
           onKeyDown={async (e) => {
-            if (e.key === 'Enter' && query.trim()) {
-              const clean = query.trim().toUpperCase();
-              if (/^[A-Z0-9.=^_-]{2,14}$/.test(clean) && !watchlist.some((w) => w.symbol === clean)) {
-                await onAddSymbol?.(clean);
-                onSelectSymbol(clean);
-                onNavigate('/workspace');
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              if (flatItems.length > 0) setActiveIdx((prev) => (prev + 1) % flatItems.length);
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              if (flatItems.length > 0) setActiveIdx((prev) => (prev - 1 + flatItems.length) % flatItems.length);
+            } else if (e.key === 'Enter') {
+              const selected = flatItems[activeIdx];
+              if (selected?.kind === 'WORKSPACE') {
+                onNavigate(selected.data.path);
                 onQueryChange('');
                 onClose();
-              } else if (matchedInstruments.length > 0) {
-                onSelectSymbol(matchedInstruments[0].symbol);
-                onNavigate('/workspace');
+                return;
+              }
+              if (selected?.kind === 'INSTRUMENT') {
+                onSelectSymbol(selected.data.symbol);
+                onNavigate('/charts');
                 onQueryChange('');
                 onClose();
-              } else if (matchedWorkspaces.length > 0) {
-                onNavigate(matchedWorkspaces[0].path);
-                onQueryChange('');
-                onClose();
+                return;
+              }
+              if (query.trim()) {
+                const clean = query.trim().toUpperCase();
+                if (/^[A-Z0-9.=^_-]{2,14}$/.test(clean) && !watchlist.some((w) => w.symbol === clean)) {
+                  await onAddSymbol?.(clean);
+                  onSelectSymbol(clean);
+                  onNavigate('/charts');
+                  onQueryChange('');
+                  onClose();
+                }
               }
             }
           }}
@@ -134,7 +159,7 @@ export function CommandPalette({
               Workspaces &amp; quick actions
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {matchedWorkspaces.map((w) => (
+              {matchedWorkspaces.map((w, idx) => (
                 <button
                   key={w.path}
                   type="button"
@@ -143,7 +168,7 @@ export function CommandPalette({
                     onQueryChange('');
                     onClose();
                   }}
-                  style={{ padding: '8px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', textAlign: 'left', touchAction: 'manipulation' }}
+                  style={{ padding: '8px 12px', background: activeIdx === idx ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === idx ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '6px', cursor: 'pointer', textAlign: 'left', touchAction: 'manipulation' }}
                 >
                   <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-cyan)' }}>{w.label}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{w.desc}</div>
@@ -157,22 +182,25 @@ export function CommandPalette({
               Instruments ({matchedInstruments.length})
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              {matchedInstruments.slice(0, 8).map((w) => (
+              {visibleInstruments.map((w, idx) => {
+                const flatPos = matchedWorkspaces.length + idx;
+                return (
                 <button
                   key={w.symbol}
                   type="button"
                   onClick={() => {
                     onSelectSymbol(w.symbol);
-                    onNavigate('/workspace');
+                    onNavigate('/charts');
                     onQueryChange('');
                     onClose();
                   }}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '6px', cursor: 'pointer', fontSize: '12px', touchAction: 'manipulation' }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: activeIdx === flatPos ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === flatPos ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '6px', cursor: 'pointer', fontSize: '12px', touchAction: 'manipulation' }}
                 >
                   <span><strong style={{ fontWeight: 600 }}>{w.symbol}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>({w.assetClass})</span></span>
                   <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
                 </button>
-              ))}
+                );
+              })}
               {q && matchedInstruments.length === 0 && (
                 <button
                   type="button"

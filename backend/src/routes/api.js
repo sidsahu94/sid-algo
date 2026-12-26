@@ -157,10 +157,11 @@ function setAuthCookieHeader(res, req, cookieName, value, maxAgeMs) {
   }
 }
 
-function clearAuthCookies(res) {
+function clearAuthCookies(res, req = null) {
+  const sec = (process.env.NODE_ENV === 'production' || req?.secure) ? '; Secure' : '';
   res.setHeader('Set-Cookie', [
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
-    `${USER_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${sec}`,
+    `${USER_SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${sec}`
   ]);
 }
 
@@ -247,6 +248,53 @@ function requireStrictOperatorAuth(req, res, next) {
       message: 'Valid operator API_AUTH_TOKEN or operator session required.'
     }
   });
+}
+
+function isAdminOrOperator(req) {
+  if (hasStrictOperatorAuth(req)) return true;
+  const u = getAuthenticatedUser(req);
+  return Boolean(u && u.role === 'ADMIN');
+}
+
+function requireAdminOrOperator(req, res, next) {
+  if (isAdminOrOperator(req)) {
+    req.authUser = getAuthenticatedUser(req);
+    req.isAdminOperator = true;
+    return next();
+  }
+  return res.status(403).json({
+    error: {
+      code: 'ADMIN_OR_OPERATOR_REQUIRED',
+      message: 'Administrator role or operator session required for this action.'
+    }
+  });
+}
+
+const computeBuckets = new Map();
+function enforceComputeBudget(req, res, next) {
+  if (isOperatorAuthenticated(req)) return next();
+  const key = `${req.ip || 'local'}:compute`;
+  const now = Date.now();
+  const winMs = 60000;
+  let b = computeBuckets.get(key);
+  if (!b || now - b.start > winMs) {
+    b = { start: now, count: 0 };
+    computeBuckets.set(key, b);
+    if (computeBuckets.size > 1500) {
+      for (const [k, v] of computeBuckets.entries()) {
+        if (now - v.start > winMs) computeBuckets.delete(k);
+        if (computeBuckets.size <= 1200) break;
+      }
+    }
+  }
+  b.count += 1;
+  if (b.count > 25) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((b.start + winMs - now) / 1000))));
+    return res.status(429).json({
+      error: { code: 'COMPUTE_RATE_LIMITED', message: 'Public compute quota exceeded; sign in or retry in 60s.' }
+    });
+  }
+  return next();
 }
 
 function canAccessTrade(req, trade) {
@@ -492,7 +540,7 @@ apiRouter.post('/auth/logout', (req, res) => {
   if (process.env.API_AUTH_TOKEN && hasValidSessionCookie(req, process.env.API_AUTH_TOKEN)) {
     operatorSessionGen += 1;
   }
-  clearAuthCookies(res);
+  clearAuthCookies(res, req);
   res.json({ data: { authenticated: false, operatorUnlocked: false, user: null } });
 });
 
@@ -829,7 +877,7 @@ apiRouter.get('/analysis/:symbol', asyncHandler(async (req, res) => {
   res.json({ data: analysis });
 }));
 
-apiRouter.get('/analysis/:symbol/mtf-matrix', asyncHandler(async (req, res) => {
+apiRouter.get('/analysis/:symbol/mtf-matrix', enforceComputeBudget, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.params.symbol);
   if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
   const tfs = ['5m', '15m', '1H', '4H', '1D'];
@@ -858,7 +906,7 @@ apiRouter.get('/analysis/:symbol/mtf-matrix', asyncHandler(async (req, res) => {
   res.json({ data: { symbol: sym, consensus, matrix, timestamp: Date.now() } });
 }));
 
-apiRouter.get('/analysis/:symbol/ai-brief', asyncHandler(async (req, res) => {
+apiRouter.get('/analysis/:symbol/ai-brief', enforceComputeBudget, asyncHandler(async (req, res) => {
   const sym = validateSymbolParam(req.params.symbol);
   if (!sym) return res.status(400).json({ error: { code: 'INVALID_SYMBOL', message: 'Invalid symbol' } });
   const timeframe = String(req.query.timeframe || '5m');
@@ -943,7 +991,7 @@ apiRouter.get('/ledger/verify', (req, res) => {
 });
 
 // 4B. Multi-Asset Algo Scanner
-apiRouter.get('/scanner/scan', asyncHandler(async (req, res) => {
+apiRouter.get('/scanner/scan', enforceComputeBudget, asyncHandler(async (req, res) => {
   const { assetClass = 'ALL', timeframe = '5m', symbols } = req.query;
   const tf = VALID_TIMEFRAMES.has(String(timeframe)) ? String(timeframe) : '5m';
   const symbolList = symbols ? String(symbols).split(',').map(validateSymbolParam).filter(Boolean).slice(0, 25) : null;
@@ -1225,7 +1273,7 @@ apiRouter.post('/paper/reconcile', requireOperatorAuth, (req, res) => {
   res.json({ data: report });
 });
 
-apiRouter.post('/paper/reset', requireOperatorAuth, (req, res) => {
+apiRouter.post('/paper/reset', requireAdminOrOperator, (req, res) => {
   const initialCash = req.body?.initialCash !== undefined ? Number(req.body.initialCash) : undefined;
   const portfolio = paperBroker.resetAccount({ initialCash });
   res.json({ data: portfolio });
@@ -1469,6 +1517,10 @@ apiRouter.patch('/strategies/:id', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.delete('/strategies/:id', requireOperatorAuth, (req, res) => {
+  const builtinProtected = new Set(['strat-shubham-personal', 'strat-smc-mtf', 'strat-orb-daytrader', 'strat-supertrend-adx', 'strat-mean-reversion-vwap']);
+  if (builtinProtected.has(req.params.id) && !isAdminOrOperator(req)) {
+    return res.status(403).json({ error: { code: 'BUILTIN_STRATEGY_PROTECTED', message: 'Built-in system strategies cannot be deleted by non-admin users.' } });
+  }
   const deleted = strategyService.deleteStrategy(req.params.id);
   res.json({ success: deleted });
 });
@@ -1733,6 +1785,12 @@ apiRouter.post('/trades/:id/attachments', requireOperatorAuth, (req, res) => {
         return res.status(413).json({ error: { code: 'ATTACHMENT_TOO_LARGE', message: 'Image attachment exceeds 250KB limit' } });
       }
       fs.mkdirSync(attachmentsDir, { recursive: true });
+      try {
+        const files = fs.readdirSync(attachmentsDir);
+        if (files.length >= 500) {
+          return res.status(413).json({ error: { code: 'ATTACHMENT_QUOTA_EXCEEDED', message: 'Instance attachment storage limit reached.' } });
+        }
+      } catch {}
       const diskName = `${crypto.randomUUID()}.${ext}`;
       fs.writeFileSync(path.join(attachmentsDir, diskName), buf);
       storedUrl = `/api/trades/attachments/${diskName}`;
@@ -2552,6 +2610,14 @@ apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
   }
 });
 
+apiRouter.post('/ai/portfolio-audit', requireOperatorAuth, (req, res) => {
+  try {
+    res.json({ data: aiService.auditPortfolioRisk() });
+  } catch (err) {
+    res.status(400).json({ error: { code: 'AUDIT_ERROR', message: err.message } });
+  }
+});
+
 // 10b. Kronos Foundation Model K-Line Forecasting (shiyu-coder/Kronos)
 apiRouter.get('/ai/kronos/status', async (req, res) => {
   try {
@@ -2757,7 +2823,7 @@ apiRouter.get('/ema-observer/regime/:symbol', asyncHandler(async (req, res) => {
   });
 }));
 
-apiRouter.get('/ema-observer/validate', asyncHandler(async (req, res) => {
+apiRouter.get('/ema-observer/validate', enforceComputeBudget, asyncHandler(async (req, res) => {
   const rawSym = validateSymbolParam(req.query.symbol || 'XAUUSD');
   const timeframe = String(req.query.timeframe || '5m');
   if (!rawSym || !VALID_TIMEFRAMES.has(timeframe)) {

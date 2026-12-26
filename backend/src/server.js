@@ -79,9 +79,10 @@ app.use((req, res, next) => {
   const extraConnect = process.env.ALLOWED_ORIGINS
     ? process.env.ALLOWED_ORIGINS.split(',').map(s => s.trim()).filter(Boolean).join(' ')
     : '';
+  const prodDirective = process.env.NODE_ENV === 'production' ? '; upgrade-insecure-requests' : '';
   res.setHeader(
     'Content-Security-Policy',
-    `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:${extraConnect ? ` ${extraConnect}` : ''}; object-src 'none'; base-uri 'self'; frame-ancestors 'self'`
+    `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:${extraConnect ? ` ${extraConnect}` : ''}; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'${prodDirective}`
   );
   next();
 });
@@ -178,30 +179,53 @@ app.use((req, res, next) => {
   next();
 });
 
-// Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + GET reads (300/min)
+// Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + global per-IP cap (450/min)
 const rateBuckets = new Map();
 app.use('/api', (req, res, next) => {
   if (req.path === '/healthz' || req.path === '/readyz') return next();
-  const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/');
-  const limit = expensive ? 120 : 300;
-  const scope = expensive ? req.path.split('/').slice(0, 3).join('/') : 'GET_ALL';
-  const key = `${req.ip || 'local'}:${scope}`;
   const now = Date.now();
   const winMs = 60000;
+  const ip = req.ip || 'local';
+
+  // Global per-IP envelope so rotating paths can never bypass throttling
+  const ipGlobalKey = `${ip}:__GLOBAL__`;
+  let globalBucket = rateBuckets.get(ipGlobalKey);
+  if (!globalBucket || now - globalBucket.start > winMs) {
+    globalBucket = { start: now, count: 0 };
+    rateBuckets.set(ipGlobalKey, globalBucket);
+  }
+  globalBucket.count += 1;
+  if (globalBucket.count > 450) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((globalBucket.start + winMs - now) / 1000))));
+    return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Global rate limit exceeded; retry shortly.' } });
+  }
+
+  const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/');
+  const limit = expensive ? 120 : 300;
+  const segs = req.path.split('/').filter(Boolean);
+  const scope = expensive ? (segs.slice(0, Math.min(2, segs.length)).join('/') || 'root') : 'GET_ALL';
+  const key = `${ip}:${scope}`;
   let bucket = rateBuckets.get(key);
   if (!bucket || now - bucket.start > winMs) {
     bucket = { start: now, count: 0 };
     rateBuckets.set(key, bucket);
     if (rateBuckets.size > 2000) {
-      let evict = 200;
-      for (const oldKey of rateBuckets.keys()) {
-        rateBuckets.delete(oldKey);
-        if (--evict <= 0) break;
+      for (const [oldKey, oldVal] of rateBuckets.entries()) {
+        if (now - oldVal.start > winMs) rateBuckets.delete(oldKey);
+        if (rateBuckets.size <= 1600) break;
+      }
+      if (rateBuckets.size > 2000) {
+        let evict = 200;
+        for (const oldKey of rateBuckets.keys()) {
+          rateBuckets.delete(oldKey);
+          if (--evict <= 0) break;
+        }
       }
     }
   }
   bucket.count += 1;
   if (bucket.count > limit) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((bucket.start + winMs - now) / 1000))));
     return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Rate limit exceeded; retry shortly.' } });
   }
   next();

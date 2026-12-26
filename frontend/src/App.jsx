@@ -238,10 +238,16 @@ export function App() {
     };
 
     fetchLiveDetails();
-    const timer = setInterval(fetchLiveDetails, 15000);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      fetchLiveDetails();
+    }, 15000);
+    const onVis = () => { if (!document.hidden) fetchLiveDetails(); };
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       active = false;
       clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [selectedSymbol, currentRoute.view]);
 

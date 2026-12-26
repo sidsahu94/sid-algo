@@ -525,6 +525,34 @@ test('APEX-PERSONAS: Simulates New, Regular, Strategy, Admin, Unauthorized, Conc
     assert.equal(csvTrade.status, 201);
     const csvExport = await (await fetch(`${srv.baseUrl}/api/trades/export?format=csv`, { headers: { Cookie: newCookie } })).text();
     assert.ok(csvExport.includes("'=CMD"), 'Formula injection in CSV export must be neutralized with leading single quote');
+
+    // 7. Devil's Lawyer Hardening: TRADER blocked from resetting paper desk or deleting built-in strategy; weak passwords rejected
+    const resetBlock = await fetch(`${srv.baseUrl}/api/paper/reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: newCookie },
+      body: JSON.stringify({ initialCash: 100000 })
+    });
+    assert.equal(resetBlock.status, 403);
+
+    const delBuiltin = await fetch(`${srv.baseUrl}/api/strategies/strat-shubham-personal`, {
+      method: 'DELETE',
+      headers: { Cookie: newCookie }
+    });
+    assert.equal(delBuiltin.status, 403);
+
+    const weakPwd = await fetch(`${srv.baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer apex_persona_master' },
+      body: JSON.stringify({ email: 'weak@apex.test', name: 'Weak Pass', password: '        ' })
+    });
+    assert.equal(weakPwd.status, 400);
+
+    const auditRes = await fetch(`${srv.baseUrl}/api/ai/portfolio-audit`, {
+      method: 'POST',
+      headers: { Cookie: newCookie }
+    });
+    assert.equal(auditRes.status, 200);
+    assert.equal((await auditRes.json()).data.cash, 25000);
   } finally {
     await srv.close();
   }
