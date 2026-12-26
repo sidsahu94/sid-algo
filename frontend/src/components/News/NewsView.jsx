@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { AssetEmblem, SidCgiGraphic } from '../Shell/Icons.jsx';
 
 function isSafeHttpUrl(raw) {
   if (typeof raw !== 'string') return false;
   return /^https?:\/\/[^\s]+$/i.test(raw.trim());
 }
 
-export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice }) {
+export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAlert = null, onOpenObserver, onNotice }) {
   const [headlines, setHeadlines] = useState([]);
   const [calendar, setCalendar] = useState([]);
   const [calSource, setCalSource] = useState('');
@@ -91,14 +92,17 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '18px 22px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-        <div>
-          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
-            Live News, SEC EDGAR Filings &amp; Economic Calendar
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            RSS headline stream, US 10-Q/10-K XBRL fundamentals, and live weekly calendar embargoes
-          </span>
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', flexWrap: 'wrap', gap: '10px', background: 'var(--bg-secondary)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <SidCgiGraphic variant="globe" width={116} height={58} />
+          <div>
+            <h2 style={{ fontSize: '17px', fontWeight: 600, margin: 0 }}>
+              Live News, SEC EDGAR Filings &amp; Economic Calendar
+            </h2>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              RSS headline stream, US 10-Q/10-K XBRL fundamentals, House PTRs &amp; weekly calendar embargoes
+            </span>
+          </div>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input
@@ -212,29 +216,32 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
             </div>
           )}
           {filteredHeadlines.map((h) => (
-            <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
-                <span className="badge" style={{ background: 'rgba(31, 168, 139, 0.14)', color: 'var(--accent-cyan)', fontSize: '10px' }}>{h.ticker}</span>
-                <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
-                  {new Date(h.timestamp).toLocaleString()}
-                </span>
-              </div>
-              {isSafeHttpUrl(h.link) ? (
-                <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
-                  {h.title}
-                </a>
-              ) : (
-                <span style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
-                  {h.title}
-                </span>
-              )}
-              {h.tags && h.tags.length > 0 && (
-                <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                  {h.tags.map(t => (
-                    <span key={t} className="badge" style={{ fontSize: '10px', background: 'rgba(214,180,106,0.14)', color: 'var(--accent-gold)' }}>{t}</span>
-                  ))}
+            <div key={h.id} style={{ padding: '10px 12px', background: 'var(--bg-secondary)', borderRadius: '3px', border: '1px solid var(--border-color)', display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
+              <AssetEmblem symbol={h.ticker || selectedSymbol} size={28} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '6px' }}>
+                  <span className="badge" style={{ background: 'rgba(31, 168, 139, 0.14)', color: 'var(--accent-cyan)', fontSize: '10px' }}>{h.ticker}</span>
+                  <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                    {new Date(h.timestamp).toLocaleString()}
+                  </span>
                 </div>
-              )}
+                {isSafeHttpUrl(h.link) ? (
+                  <a href={h.link.trim()} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', textDecoration: 'none', display: 'block', marginBottom: '4px' }}>
+                    {h.title}
+                  </a>
+                ) : (
+                  <span style={{ color: 'var(--text-main)', fontWeight: 600, fontSize: '13px', display: 'block', marginBottom: '4px' }}>
+                    {h.title}
+                  </span>
+                )}
+                {h.tags && h.tags.length > 0 && (
+                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    {h.tags.map(t => (
+                      <span key={t} className="badge" style={{ fontSize: '10px', background: 'rgba(214,180,106,0.14)', color: 'var(--accent-gold)' }}>{t}</span>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ))}
         </div>
@@ -360,6 +367,18 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], onNotice })
           </div>
         )}
       </div>
+      )}
+      {lastEmaAlert?.symbol && (
+        <div style={{ padding: '8px 12px', background: 'var(--bg-secondary)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
+          <span>
+            <strong style={{ color: 'var(--accent-cyan)' }}>{lastEmaAlert.symbol} ({lastEmaAlert.timeframe})</strong> · {String(lastEmaAlert.eventType || '').replaceAll('_', ' ')}
+          </span>
+          {onOpenObserver && (
+            <button type="button" onClick={onOpenObserver} className="btn" style={{ minHeight: '26px', padding: '2px 8px', fontSize: '11px' }}>
+              Inspect Observer
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

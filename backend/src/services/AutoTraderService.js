@@ -71,7 +71,7 @@ export class AutoTraderService {
   updateConfig(updates = {}) {
     const numericBounds = {
       minScore: [40, 100],
-      minConfidence: [0.1, 1],
+      minConfidence: [10, 100],
       minRRR: [0.5, 10],
       minHealthScore: [20, 100],
       maxOpenBotPositions: [1, 20],
@@ -389,14 +389,15 @@ export class AutoTraderService {
         confirmed: true
       });
 
+      const fillPrice = submitted?.position?.entryPrice ?? submitted?.order?.fillPrice ?? plan.entry;
       this.lastTradeBySymbol.set(symbol, Date.now());
       this.stats.executedOrders += 1;
       this._recordAudit('AUTO_ORDER_EXECUTED', {
-        orderId: submitted.order.id,
+        orderId: submitted?.order?.id || null,
         symbol,
         side: plan.side,
         qty,
-        fillPrice: submitted.position.entryPrice,
+        fillPrice,
         stopLoss: plan.stopLoss,
         takeProfit: plan.takeProfit,
         score: signal.score,
@@ -406,13 +407,14 @@ export class AutoTraderService {
         signalHash: signal.eventHash
       });
 
+      const outcomeAction = submitted?.order?.status === 'RESTING' ? 'RESTING' : 'EXECUTED';
       return this._recordDecision({
         symbol,
         timeframe,
-        action: 'EXECUTED',
+        action: outcomeAction,
         side: plan.side,
         qty,
-        entry: submitted.position.entryPrice,
+        entry: fillPrice,
         stopLoss: plan.stopLoss,
         takeProfit: plan.takeProfit,
         trend: structure?.trend,

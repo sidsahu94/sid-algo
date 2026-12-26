@@ -29,9 +29,35 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+class TerminalErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, message: error?.message || 'Unexpected workstation UI error' };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <main style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px', background: 'var(--bg-canvas, #090D12)', color: 'var(--text-main, #EDF2F5)', textAlign: 'center', gap: '12px' }}>
+          <h1 style={{ fontSize: '18px', fontWeight: 700 }}>Workstation View Recovery</h1>
+          <p style={{ fontSize: '13px', color: 'var(--text-muted, #7C8B98)', maxWidth: '460px' }}>{this.state.message}</p>
+          <button type="button" onClick={() => window.location.reload()} style={{ padding: '8px 16px', background: '#21C6A5', color: '#090D12', border: 'none', borderRadius: '4px', fontWeight: 600, cursor: 'pointer' }}>
+            Reload Workstation
+          </button>
+        </main>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <App />
+    <TerminalErrorBoundary>
+      <App />
+    </TerminalErrorBoundary>
   </React.StrictMode>
 );
 

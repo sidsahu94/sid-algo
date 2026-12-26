@@ -5,6 +5,7 @@ import { Sidebar, SIDEBAR_SECTIONS } from './components/Shell/Sidebar.jsx';
 import { PageHeader } from './components/Shell/PageHeader.jsx';
 import { CommandPalette } from './components/Shell/CommandPalette.jsx';
 import { Icon } from './components/Shell/Icons.jsx';
+import { TickerMarquee } from './components/Shell/TickerMarquee.jsx';
 import './styles/terminal.css';
 
 const LandingPage = lazy(() => import('./components/Landing/LandingPage.jsx').then(m => ({ default: m.LandingPage })));
@@ -868,7 +869,7 @@ export function App() {
               {currentRoute.view === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
               {currentRoute.view === 'JOURNAL' && <JournalView onNotice={pushToast} />}
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
-              {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} onNotice={pushToast} />}
+              {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} lastEmaAlert={lastEmaAlert} onOpenObserver={() => navigate('/ema-observer')} onNotice={pushToast} />}
               {currentRoute.view === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
               {currentRoute.view === 'EMA_OBSERVER' && (
                 <EmaObserverView
@@ -929,6 +930,14 @@ export function App() {
               )}
             </Suspense>
           </div>
+          <TickerMarquee
+            watchlist={watchlist}
+            selectedSymbol={selectedSymbol}
+            onSelectSymbol={(sym) => {
+              setSelectedSymbol(sym);
+              navigate('/charts');
+            }}
+          />
         </main>
       </div>
 

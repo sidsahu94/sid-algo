@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuites tests="50" failures="0" skipped="2">
-  <testsuite name="unit" tests="19" failures="0" skipped="0" time="2.305">
+  <testsuite name="unit" tests="19" failures="0" skipped="0" time="3.777">
 
   </testsuite>
-  <testsuite name="paper" tests="2" failures="0" skipped="0" time="1.598">
+  <testsuite name="paper" tests="2" failures="0" skipped="0" time="1.428">
 
   </testsuite>
-  <testsuite name="integration" tests="9" failures="0" skipped="1" time="8.082">
+  <testsuite name="integration" tests="9" failures="0" skipped="1" time="7.430">
 
   </testsuite>
-  <testsuite name="e2e" tests="2" failures="0" skipped="1" time="3.605">
+  <testsuite name="e2e" tests="2" failures="0" skipped="1" time="3.714">
 
   </testsuite>
-  <testsuite name="security" tests="4" failures="0" skipped="0" time="20.703">
+  <testsuite name="security" tests="4" failures="0" skipped="0" time="4.561">
 
   </testsuite>
-  <testsuite name="performance" tests="1" failures="0" skipped="0" time="6.087">
+  <testsuite name="performance" tests="1" failures="0" skipped="0" time="2.478">
 
   </testsuite>
-  <testsuite name="reliability" tests="4" failures="0" skipped="0" time="8.603">
+  <testsuite name="reliability" tests="4" failures="0" skipped="0" time="1.158">
 
   </testsuite>
-  <testsuite name="regression" tests="9" failures="0" skipped="0" time="10.403">
+  <testsuite name="regression" tests="9" failures="0" skipped="0" time="5.627">
 
   </testsuite>
 </testsuites>

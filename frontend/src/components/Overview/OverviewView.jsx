@@ -1,7 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
+import { AssetEmblem, SidCgiGraphic } from '../Shell/Icons.jsx';
 
-const DEFAULT_HOME_SYMBOLS = ['XAUUSD', 'BTCUSD', 'ETHUSD', 'EURUSD'];
+const DEFAULT_HOME_SYMBOLS = ['BTCUSD', 'ETHUSD', 'XAUUSD', 'EURUSD'];
+const HOME_CATEGORIES = [
+  { id: 'PINNED', label: 'Overview Cards' },
+  { id: 'CRYPTO', label: 'Crypto' },
+  { id: 'COMMODITIES', label: 'Commodities' },
+  { id: 'FOREX', label: 'Forex' },
+  { id: 'EQUITIES', label: 'Equities & Indices' }
+];
 
 function normalizeFeedSym(displaySym) {
   if (displaySym === 'BTCUSD') return 'BTCUSDT';
@@ -104,12 +112,21 @@ export function OverviewView({
   onNavigate
 }) {
   const [editingCards, setEditingCards] = useState(false);
+  const [assetCategory, setAssetCategory] = useState('PINNED');
   const [recentAlerts, setRecentAlerts] = useState([]);
   const [sparkCloses, setSparkCloses] = useState({});
 
   const homeSymbols = Array.isArray(userPrefs?.homeInstruments) && userPrefs.homeInstruments.length > 0
     ? userPrefs.homeInstruments.slice(0, 4)
     : DEFAULT_HOME_SYMBOLS;
+
+  const visibleSymbols = useMemo(() => {
+    if (assetCategory === 'PINNED') return homeSymbols;
+    if (assetCategory === 'CRYPTO') return ['BTCUSD', 'ETHUSD', 'SOLUSD', 'XRPUSDT'];
+    if (assetCategory === 'COMMODITIES') return ['XAUUSD', 'XAGUSD', 'USOIL', 'BRENT'];
+    if (assetCategory === 'FOREX') return ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'];
+    return ['TSLA', 'NVDA', 'AAPL', 'SPX500'];
+  }, [assetCategory, homeSymbols]);
 
   useEffect(() => {
     fetch('/api/alerts/notifications', { credentials: 'include' })
@@ -122,7 +139,7 @@ export function OverviewView({
 
   useEffect(() => {
     let active = true;
-    const feeds = homeSymbols.map(normalizeFeedSym);
+    const feeds = visibleSymbols.map(normalizeFeedSym);
     Promise.all(
       feeds.map(async (sym) => {
         try {
@@ -146,27 +163,28 @@ export function OverviewView({
       setSparkCloses((prev) => ({ ...prev, ...next }));
     });
     return () => { active = false; };
-  }, [homeSymbols.join(',')]);
+  }, [visibleSymbols.join(',')]);
 
   const cardsData = useMemo(() => {
-    return homeSymbols.map((dispSym) => {
+    return visibleSymbols.map((dispSym) => {
       const feedSym = normalizeFeedSym(dispSym);
       const item = watchlist.find((w) => w.symbol === feedSym || w.symbol === dispSym);
+      const spec = getSymbolSpec(feedSym);
       const health = item?.dataHealth ?? 0;
       const mode = item?.dataMode || 'OFFLINE';
       return {
         displaySymbol: dispSym,
         feedSymbol: feedSym,
-        name: item?.name || (dispSym === 'XAUUSD' ? 'Gold' : dispSym === 'BTCUSD' ? 'Bitcoin' : dispSym === 'ETHUSD' ? 'Ethereum' : dispSym),
+        name: item?.name || spec?.name || (dispSym === 'XAUUSD' ? 'Spot Gold / US Dollar' : dispSym === 'BTCUSD' ? 'Bitcoin / Tether USD' : dispSym === 'ETHUSD' ? 'Ethereum / Tether USD' : dispSym),
         price: item?.price ?? null,
-        precision: item?.pricePrecision ?? (dispSym === 'EURUSD' ? 5 : 2),
+        precision: item?.pricePrecision ?? spec?.pricePrecision ?? (dispSym === 'EURUSD' ? 5 : 2),
         changePct: item?.changePct ?? null,
         mode,
         health,
         isLive: mode === 'LIVE' && health >= 60
       };
     });
-  }, [homeSymbols, watchlist]);
+  }, [visibleSymbols, watchlist]);
 
   const decision = analysis?.decisionSummary?.tradeDecision;
   const market = analysis?.decisionSummary?.marketAnalysis;
@@ -198,24 +216,50 @@ export function OverviewView({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px 18px', overflowY: 'auto', height: '100%' }}>
-      {/* Slim Desk Telemetry Header (no duplicate Feed/Mode badges) */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
-        <div>
-          <h2 style={{ fontSize: '18px', fontWeight: 600, letterSpacing: '-0.015em', margin: 0 }}>
-            {user?.name ? `${user.name} · Execution Desk` : 'Execution Desk'}
-          </h2>
-          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '2px' }}>
-            Focus instrument <span className="mono" style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>{selectedSymbol}</span> · Updated <span className="mono">{updatedText}</span> · Feed health <span className="mono">{analysis?.dataHealth ?? dataHealth}/100</span>
-          </p>
+      {/* Institutional Command Centre Header with Vector CGI Market Lattice */}
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', padding: '12px 16px', background: 'var(--bg-secondary)', borderColor: 'var(--border-strong)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
+          <SidCgiGraphic variant="matrix" width={132} height={62} />
+          <div>
+            <div style={{ fontSize: '11px', color: 'var(--accent-gold)', fontWeight: 600, letterSpacing: '0.03em' }}>
+              SID ALGO QUANT WORKSTATION
+            </div>
+            <h2 style={{ fontSize: '18px', fontWeight: 600, letterSpacing: '-0.015em', margin: '2px 0' }}>
+              {user?.name ? `${user.name} · Execution Desk` : 'Execution Desk'}
+            </h2>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', margin: 0 }}>
+              Focus instrument <span className="mono" style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>{selectedSymbol}</span> · Updated <span className="mono">{updatedText}</span> · Feed health <span className="mono">{analysis?.dataHealth ?? dataHealth}/100</span>
+            </p>
+          </div>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px' }}>
+          <button type="button" onClick={() => setEditingCards((v) => !v)} className="btn" style={{ minHeight: '32px', padding: '4px 10px', fontSize: '11px' }}>
             {editingCards ? 'Done Editing' : 'Watchlist Slots'}
           </button>
-          <button type="button" onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ minHeight: '30px', padding: '4px 12px', fontSize: '11px' }}>
+          <button type="button" onClick={() => onNavigate('/workspace')} className="btn btn-primary" style={{ minHeight: '32px', padding: '4px 12px', fontSize: '11px' }}>
             Pro Workspace
           </button>
         </div>
+      </div>
+
+      {/* Asset Class Browser (Click any Crypto, Commodity, Forex, or Equity card to open its live chart) */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }} role="tablist" aria-label="Asset categories">
+          {HOME_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={assetCategory === cat.id}
+              onClick={() => setAssetCategory(cat.id)}
+              className={assetCategory === cat.id ? 'btn btn-primary' : 'btn'}
+              style={{ minHeight: '28px', padding: '3px 10px', fontSize: '11px' }}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Select any instrument card to open live chart</span>
       </div>
 
       {editingCards && (
@@ -237,7 +281,7 @@ export function OverviewView({
         </div>
       )}
 
-      {/* High-Density 4-Instrument Strip */}
+      {/* High-Density 4-Instrument Strip (Click redirects directly to that object's live Chart) */}
       <div className="responsive-4col" style={{ gap: '8px' }}>
         {cardsData.map((card) => {
           const isSelected = selectedSymbol === card.feedSymbol || selectedSymbol === card.displaySymbol;
@@ -247,14 +291,15 @@ export function OverviewView({
               key={card.displaySymbol}
               type="button"
               aria-pressed={isSelected}
-              onClick={() => onSelectInstrument(card.feedSymbol, false)}
+              title={`Open ${card.displaySymbol} live candlestick chart`}
+              onClick={() => onSelectInstrument(card.feedSymbol, true)}
               style={{
                 textAlign: 'left',
                 padding: '10px 12px',
                 background: isSelected ? 'var(--bg-hover)' : 'var(--bg-secondary)',
-                border: '1px solid var(--border-color)',
-                borderTop: `2px solid ${isSelected ? 'var(--accent-cyan)' : 'transparent'}`,
-                borderRadius: '3px',
+                border: `1px solid ${isSelected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                borderTop: `2px solid ${isSelected ? 'var(--accent-cyan)' : (card.displaySymbol.startsWith('XAU') ? 'var(--accent-gold)' : 'var(--border-strong)')}`,
+                borderRadius: '4px',
                 cursor: 'pointer',
                 display: 'flex',
                 flexDirection: 'column',
@@ -263,9 +308,15 @@ export function OverviewView({
                 touchAction: 'manipulation'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', width: '100%' }}>
-                <span style={{ fontSize: '13px', fontWeight: 600 }}>{card.displaySymbol}</span>
-                <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: card.isLive ? 'var(--accent-green)' : 'var(--text-muted)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  <AssetEmblem symbol={card.displaySymbol} size={24} />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '13px', fontWeight: 700, lineHeight: 1.15 }}>{card.displaySymbol}</div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{card.name}</div>
+                  </div>
+                </div>
+                <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: card.isLive ? 'var(--accent-green)' : 'var(--text-muted)', flexShrink: 0 }}>
                   {card.mode}
                 </span>
               </div>
@@ -278,7 +329,10 @@ export function OverviewView({
                 </span>
               </div>
               <MiniCardSparkline closes={sparkCloses[card.feedSymbol]} up={up} />
-              <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{card.name}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: 'var(--accent-cyan)' }}>
+                <span>Open Chart</span>
+                <span className="mono" style={{ color: 'var(--text-muted)' }}>H:{card.health}</span>
+              </div>
             </button>
           );
         })}

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { SidCgiGraphic } from '../Shell/Icons.jsx';
 
 export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice }) {
   const [catalog, setCatalog] = useState([]);
@@ -74,6 +75,21 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', overflowY: 'auto', background: 'var(--bg-primary)' }}>
+      {/* Marketplace CGI Header & Filter Controls */}
+      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', background: 'var(--bg-secondary)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <SidCgiGraphic variant="strategy" width={116} height={56} />
+          <div>
+            <span style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 600 }}>STRATEGY MARKETPLACE</span>
+            <h2 style={{ fontSize: '16px', fontWeight: 600, margin: '2px 0' }}>Verified Systematic &amp; Observation Engines</h2>
+            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Compare backtest metrics, risk drawdown, and live EMA regime diagnostics</span>
+          </div>
+        </div>
+        <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-gold" style={{ fontSize: '11px', padding: '5px 10px' }}>
+          + Create Custom in AI Backtesting
+        </button>
+      </div>
+
       {/* Marketplace Filter & Sort Header */}
       <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -113,9 +129,6 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
             <option value="MOST_TESTED">Sort: Most Tested</option>
             <option value="RECENT">Sort: Recently Updated</option>
           </select>
-          <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-gold" style={{ fontSize: '11px', padding: '5px 10px' }}>
-            + Create Custom in AI Backtesting
-          </button>
         </div>
       </div>
 
@@ -198,14 +211,23 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
                         <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
+                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
+                          <polyline fill="none" stroke="var(--accent-green)" strokeWidth="1.4" points="1,10 15,7 28,8 44,4 59,2" />
+                        </svg>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
                         <strong className="mono">{hasVerifiedStats ? perf.profitFactor : '--'}</strong>
+                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
+                          <polyline fill="none" stroke="var(--accent-cyan)" strokeWidth="1.4" points="1,9 18,8 33,5 48,4 59,1" />
+                        </svg>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
                         <strong className="mono" style={{ color: 'var(--accent-red)' }}>{perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--'}</strong>
+                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
+                          <polyline fill="none" stroke="var(--accent-red)" strokeWidth="1.4" points="1,2 18,4 35,7 48,9 59,10" />
+                        </svg>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>

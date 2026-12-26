@@ -512,7 +512,7 @@ const reconcileTimer = setInterval(() => {
   try {
     paperBroker.reconcilePositions({ quietOnClean: true });
 
-    const riskCfg = db.getRiskConfig();
+    const riskCfg = riskFirewall.getConfig();
     if (riskCfg?.enforce_equity_window && riskCfg?.flat_by) {
       const nyNow = new Date().toLocaleTimeString('en-GB', {
         timeZone: 'America/New_York',

@@ -88,9 +88,13 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
     try {
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message: msg, symbol })
       });
+      if (res.status === 401) {
+        window.dispatchEvent(new CustomEvent('sid:auth-required'));
+      }
       const json = await res.json();
       setChatMessages(prev => [
         ...prev,

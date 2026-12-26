@@ -1232,7 +1232,7 @@ apiRouter.post('/paper/reset', requireOperatorAuth, (req, res) => {
 });
 
 apiRouter.get('/portfolio/exposure', requireOperatorAuth, (req, res) => {
-  const portfolio = isOperatorAuthenticated(req) ? paperBroker.getPortfolio() : null;
+  const portfolio = paperBroker.getPortfolio();
   const positions = portfolio.positions || [];
   let grossNotional = 0;
   let netLongNotional = 0;
@@ -2524,6 +2524,12 @@ apiRouter.post('/ai/explain-signal', requireOperatorAuth, (req, res) => {
 
 apiRouter.post('/ai/post-mortem', requireOperatorAuth, (req, res) => {
   try {
+    if (req.body?.id !== undefined) {
+      const existingTrade = db.getTrade(req.body.id);
+      if (existingTrade && !canAccessTrade(req, existingTrade)) {
+        return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Trade not found' } });
+      }
+    }
     const postMortem = aiService.conductPostMortem(req.body || {});
     res.json({ data: postMortem });
   } catch (err) {
@@ -2533,7 +2539,13 @@ apiRouter.post('/ai/post-mortem', requireOperatorAuth, (req, res) => {
 
 apiRouter.post('/ai/chat', requireOperatorAuth, (req, res) => {
   try {
-    const result = aiService.chat(req.body || {});
+    const result = aiService.chat({
+      ...(req.body || {}),
+      scope: {
+        ownerUserId: req.authUser?.id || null,
+        isAdminOperator: Boolean(req.isAdminOperator)
+      }
+    });
     res.json({ data: result });
   } catch (err) {
     res.status(400).json({ error: { code: 'CHAT_ERROR', message: err.message } });

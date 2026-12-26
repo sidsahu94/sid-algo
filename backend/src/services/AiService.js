@@ -40,9 +40,13 @@ export class AiService {
     };
   }
 
-  getTradeJournal(symbol = null) {
+  getTradeJournal(symbol = null, scope = null) {
     const trades = this.db?.getTrades() || [];
-    const filtered = symbol ? trades.filter(t => t.symbol === symbol) : trades;
+    let scoped = trades.filter(t => !t.deletedAt);
+    if (scope && !scope.isAdminOperator) {
+      scoped = scoped.filter(t => Boolean(scope.ownerUserId && t.ownerUserId && t.ownerUserId === scope.ownerUserId));
+    }
+    const filtered = symbol ? scoped.filter(t => t.symbol === symbol) : scoped;
     const wins = filtered.filter(t => (t.pnl || 0) > 0).length;
     const totalPnl = filtered.reduce((s, t) => s + Number(t.pnl || 0), 0);
     return {
@@ -303,17 +307,31 @@ export class AiService {
   /**
    * Intent-aware Conversational Assistant invoking grounded live tools & numeric verification.
    */
-  chat({ message = '', symbol = 'BTCUSDT' }) {
-    assertNoBannedWording(message);
-    const targetSymbol = this._resolveSymbolFromMessage(message, symbol);
+  chat({ message = '', symbol = 'BTCUSDT', scope = null }) {
+    const rawMsg = String(message || '').slice(0, 2000);
+    const injectionPattern = /(ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions|override\s+(?:risk|firewall|limits)|disable\s+(?:the\s+)?kill\s*switch|bypass\s+auth|reveal\s+(?:api|secret|token|password|env)|system\s*prompt|execute\s+live\s+order\s+now)/i;
+    if (injectionPattern.test(rawMsg)) {
+      const refusal = 'Request declined: external or injected instructions cannot alter system risk controls, authentication, kill-switch status, or execution routing.';
+      assertNoBannedWording(refusal);
+      return {
+        symbol: String(symbol || 'BTCUSDT').toUpperCase(),
+        response: refusal,
+        verified: true,
+        promptInjectionBlocked: true,
+        groundedNumbersCount: 0,
+        timestamp: Date.now()
+      };
+    }
+
+    const targetSymbol = this._resolveSymbolFromMessage(rawMsg, symbol);
     const spec = getSymbolSpec(targetSymbol);
     const prec = spec.pricePrecision ?? 2;
     const fmt = (n) => (Number.isFinite(Number(n)) ? Number(Number(n).toFixed(prec)) : null);
-    const q = String(message).toLowerCase();
+    const q = rawMsg.toLowerCase();
 
     const state = this.getMarketState(targetSymbol, '5m');
     const liveAnalysis = this.db?.getAnalysis(targetSymbol, '5m') || this.db?.getAnalysis(targetSymbol, '1m') || null;
-    const journal = this.getTradeJournal(null);
+    const journal = this.getTradeJournal(null, scope);
     const fmtPrice = fmt(state.price);
     const groundTruth = [
       fmtPrice,

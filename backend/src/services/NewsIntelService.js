@@ -151,10 +151,13 @@ export class NewsIntelService {
       const block = match[1];
       const getTag = (tag) => {
         const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-        return m ? decodeXmlEntities(m[1]) : '';
+        return m
+          ? decodeXmlEntities(m[1]).replace(/<[^>]*>/g, ' ').replace(/[\u0000-\u001F\u007F]/g, ' ').replace(/\s+/g, ' ').trim()
+          : '';
       };
       const title = getTag('title');
-      const link = getTag('link');
+      const rawLink = getTag('link');
+      const link = /^https?:\/\//i.test(rawLink) ? rawLink : '';
       const pubDate = getTag('pubDate');
       const description = getTag('description');
       const parsedTs = pubDate ? Date.parse(pubDate) : NaN;

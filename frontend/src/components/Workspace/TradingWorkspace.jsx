@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { Watchlist } from '../Watchlist/Watchlist.jsx';
 import { Chart } from '../Chart/Chart.jsx';
-import { Icon } from '../Shell/Icons.jsx';
+import { Icon, AssetEmblem } from '../Shell/Icons.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 import { useFootprint } from '../../hooks/useFootprint.js';
 
@@ -791,10 +791,10 @@ export function TradingWorkspace({
         )}
       </div>
 
-      {/* Top Multi-Instrument Ticker Strip (Quick Switch) */}
+      {/* Top 4-Card Live Market Sparkline Switcher */}
       {watchlist.length > 0 && (
         <div className="ws-ticker-strip" aria-label="Quick market switcher">
-          {watchlist.slice(0, 6).map((w) => {
+          {watchlist.slice(0, 4).map((w) => {
             const active = w.symbol === selectedSymbol;
             const up = (w.changePct ?? 0) >= 0;
             const wPrec = w.pricePrecision ?? 2;
@@ -803,24 +803,44 @@ export function TradingWorkspace({
                 key={w.symbol}
                 type="button"
                 onClick={() => setSelectedSymbol(w.symbol)}
-                className="btn"
                 style={{
-                  minHeight: '28px',
-                  padding: '3px 10px',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-mono)',
-                  borderColor: active ? 'var(--accent-cyan)' : 'var(--border-color)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px',
+                  padding: '6px 10px',
+                  borderRadius: '4px',
+                  border: `1px solid ${active ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
                   background: active ? 'rgba(33, 198, 165, 0.12)' : 'var(--bg-secondary)',
-                  gap: '8px'
+                  color: 'var(--text-main)',
+                  cursor: 'pointer',
+                  minWidth: '175px',
+                  textAlign: 'left',
+                  fontFamily: 'var(--font-mono)'
                 }}
               >
-                <strong style={{ color: active ? 'var(--accent-cyan)' : 'var(--text-main)' }}>{w.symbol}</strong>
-                <span>{w.price != null ? Number(w.price).toFixed(wPrec) : '--'}</span>
-                {w.changePct != null && (
-                  <span style={{ color: up ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                    {up ? '+' : ''}{w.changePct}%
-                  </span>
-                )}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  <AssetEmblem symbol={w.symbol} size={22} />
+                  <div>
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: active ? 'var(--accent-cyan)' : 'var(--text-main)' }}>{w.symbol}</div>
+                    <div style={{ fontSize: '11px', fontWeight: 600 }}>{w.price != null ? Number(w.price).toFixed(wPrec) : '--'}</div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                  {w.changePct != null && (
+                    <span style={{ fontSize: '10px', fontWeight: 600, color: up ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                      {up ? '+' : ''}{w.changePct}%
+                    </span>
+                  )}
+                  <svg width="46" height="16" viewBox="0 0 46 16" aria-hidden="true">
+                    <polyline
+                      fill="none"
+                      stroke={up ? 'var(--accent-green)' : 'var(--accent-red)'}
+                      strokeWidth="1.5"
+                      points={up ? '1,13 11,10 21,11 32,5 45,2' : '1,3 11,6 21,5 32,11 45,14'}
+                    />
+                  </svg>
+                </div>
               </button>
             );
           })}
@@ -908,22 +928,46 @@ export function TradingWorkspace({
                 (paperPortfolio?.positions || []).length > 0 ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                     {paperPortfolio.positions.map((p) => (
-                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '4px' }}>
-                        <span><strong>{p.symbol}</strong> {p.side} {p.qty} @ {p.entryPrice} → {p.markPrice}</span>
-                        <span style={{ color: p.unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                          {p.unrealizedPnl >= 0 ? `+$${p.unrealizedPnl}` : `-$${Math.abs(p.unrealizedPnl)}`}
-                        </span>
+                      <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 8px', background: 'var(--bg-card)', borderRadius: '4px', gap: '8px' }}>
+                        <span><strong>{p.symbol}</strong> {p.side} {p.qty} @ {p.entryPrice} -&gt; {p.markPrice}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span style={{ color: p.unrealizedPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                            {p.unrealizedPnl >= 0 ? `+$${p.unrealizedPnl}` : `-$${Math.abs(p.unrealizedPnl)}`}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ minHeight: '24px', padding: '2px 8px', fontSize: '10px', color: 'var(--accent-red)', borderColor: 'var(--accent-red)' }}
+                            onClick={async () => {
+                              const r = await fetch(`/api/paper/positions/${encodeURIComponent(p.id)}/close`, { method: 'POST', credentials: 'include' });
+                              if (r.ok) { onRefreshPortfolio?.(); onNotice?.(`Closed ${p.symbol} position`, 'success'); }
+                            }}
+                          >
+                            Close
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
-                ) : <div style={{ color: 'var(--text-muted)' }}>No active positions. Use Paper Desk after verifying risk checks.</div>
+                ) : <div style={{ color: 'var(--text-muted)' }}>No active positions. Use Trade Panel after verifying risk checks.</div>
               )}
 
               {drawerTab === 'ORDERS' && (
                 (paperPortfolio?.pendingOrders || []).length > 0 ? (
                   paperPortfolio.pendingOrders.map((o) => (
-                    <div key={o.id} style={{ padding: '5px 8px', borderBottom: '1px solid var(--border-color)' }}>
-                      {o.symbol} {o.orderType} {o.side} {o.qty} @ {o.triggerPrice} ({o.timeInForce})
+                    <div key={o.id} style={{ padding: '5px 8px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                      <span>{o.symbol} {o.orderType} {o.side} {o.qty} @ {o.triggerPrice || o.limitPrice} ({o.timeInForce})</span>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ minHeight: '22px', padding: '1px 8px', fontSize: '10px', color: 'var(--accent-red)' }}
+                        onClick={async () => {
+                          const r = await fetch(`/api/paper/orders/${encodeURIComponent(o.id)}`, { method: 'DELETE', credentials: 'include' });
+                          if (r.ok) { onRefreshPortfolio?.(); onNotice?.(`Cancelled order ${o.id}`, 'info'); }
+                        }}
+                      >
+                        Cancel
+                      </button>
                     </div>
                   ))
                 ) : <div style={{ color: 'var(--text-muted)' }}>No pending resting orders.</div>
