@@ -193,8 +193,8 @@ export function HelpCentreView({ onNavigate, initialTopicId = null, onReplayOnbo
             </div>
 
             {qaResult.imageUrl && (
-              <div style={{ background: '#101316', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '8px' }}>
-                <img src={qaResult.imageUrl} alt={qaResult.imageAlt || qaResult.title} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '4px' }} />
+              <div style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px' }}>
+                <img src={qaResult.imageUrl} alt={qaResult.imageAlt || qaResult.title} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '3px' }} />
               </div>
             )}
           </div>
@@ -261,8 +261,8 @@ export function HelpCentreView({ onNavigate, initialTopicId = null, onReplayOnbo
                 Go to Feature →
               </button>
             </div>
-            <div style={{ background: '#101316', border: '1px solid var(--border-color)', borderRadius: '6px', padding: '8px' }}>
-              <img src={activeTopic.imageUrl} alt={activeTopic.imageAlt} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '4px' }} />
+            <div style={{ background: 'var(--bg-canvas)', border: '1px solid var(--border-color)', borderRadius: '4px', padding: '8px' }}>
+              <img src={activeTopic.imageUrl} alt={activeTopic.imageAlt} style={{ width: '100%', height: 'auto', display: 'block', borderRadius: '3px' }} />
             </div>
             <div style={{ fontSize: '12px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>
               <strong>What it does:</strong> {activeTopic.whatItDoes}

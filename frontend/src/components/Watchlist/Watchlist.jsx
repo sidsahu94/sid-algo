@@ -126,9 +126,10 @@ export function Watchlist({ watchlist = [], selectedSymbol, onSelectSymbol, onAd
                 display: 'flex',
                 alignItems: 'stretch',
                 borderBottom: '1px solid var(--border-color)',
-                background: isSelected ? 'var(--bg-hover)' : 'transparent',
-                borderLeft: isSelected ? '2px solid var(--accent-cyan)' : '2px solid transparent',
-                transition: 'background-color 120ms ease-out'
+                background: isSelected ? 'var(--bg-petrol)' : 'transparent',
+                outline: isSelected ? '1px solid var(--accent-cyan)' : 'none',
+                outlineOffset: '-1px',
+                transition: 'background-color 140ms ease-out'
               }}
             >
               <button

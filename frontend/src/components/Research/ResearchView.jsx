@@ -253,7 +253,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
       ctx.beginPath(); ctx.moveTo(16, y); ctx.lineTo(w - 66, y); ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = color;
-      ctx.font = 'bold 10px JetBrains Mono, monospace';
+      ctx.font = 'bold 10px IBM Plex Mono, monospace';
       ctx.fillText(label, w - 62, y + 3);
     };
 

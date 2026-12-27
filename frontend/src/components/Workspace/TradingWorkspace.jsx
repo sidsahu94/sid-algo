@@ -619,13 +619,13 @@ export function TradingWorkspace({
               onClick={() => setSelectedTimeframe(tf)}
               style={{
                 padding: '3px 7px',
-                borderRadius: '4px',
+                borderRadius: '3px',
                 border: '1px solid var(--border-color)',
                 fontSize: '10px',
                 fontWeight: 700,
                 cursor: 'pointer',
                 background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                color: selectedTimeframe === tf ? '#101316' : 'var(--text-muted)'
+                color: selectedTimeframe === tf ? 'var(--on-accent)' : 'var(--text-muted)'
               }}
             >
               {tf}
@@ -910,7 +910,7 @@ export function TradingWorkspace({
                       cursor: 'pointer',
                       whiteSpace: 'nowrap',
                       background: drawerTab === t.id ? 'var(--accent-cyan)' : 'transparent',
-                      color: drawerTab === t.id ? '#101316' : 'var(--text-muted)'
+                      color: drawerTab === t.id ? 'var(--on-accent)' : 'var(--text-muted)'
                     }}
                   >
                     {t.label}

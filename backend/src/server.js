@@ -179,29 +179,30 @@ app.use((req, res, next) => {
   next();
 });
 
-// Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + global per-IP cap (450/min)
+// Lightweight Sliding-Window Rate Limiter on mutating/expensive routes (120/min) + global per-IP envelope (2400/min reads, 450/min writes/compute)
 const rateBuckets = new Map();
 app.use('/api', (req, res, next) => {
   if (req.path === '/healthz' || req.path === '/readyz') return next();
   const now = Date.now();
   const winMs = 60000;
   const ip = req.ip || 'local';
+  const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/') || req.path.startsWith('/auth/');
 
-  // Global per-IP envelope so rotating paths can never bypass throttling
-  const ipGlobalKey = `${ip}:__GLOBAL__`;
+  // Tighter per-IP envelope on mutating & compute endpoints (450/min); higher allowance on read-only cached feeds (2400/min)
+  const ipGlobalKey = `${ip}:${expensive ? '__WRITE_GLOBAL__' : '__READ_GLOBAL__'}`;
   let globalBucket = rateBuckets.get(ipGlobalKey);
   if (!globalBucket || now - globalBucket.start > winMs) {
     globalBucket = { start: now, count: 0 };
     rateBuckets.set(ipGlobalKey, globalBucket);
   }
   globalBucket.count += 1;
-  if (globalBucket.count > 450) {
+  const globalLimit = expensive ? 450 : 2400;
+  if (globalBucket.count > globalLimit) {
     res.setHeader('Retry-After', String(Math.max(1, Math.ceil((globalBucket.start + winMs - now) / 1000))));
     return res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'Global rate limit exceeded; retry shortly.' } });
   }
 
-  const expensive = req.method !== 'GET' || req.path.startsWith('/research/') || req.path.startsWith('/ai/');
-  const limit = expensive ? 120 : 300;
+  const limit = expensive ? 120 : 2000;
   const segs = req.path.split('/').filter(Boolean);
   const scope = expensive ? (segs.slice(0, Math.min(2, segs.length)).join('/') || 'root') : 'GET_ALL';
   const key = `${ip}:${scope}`;

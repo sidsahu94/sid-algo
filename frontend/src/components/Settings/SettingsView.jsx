@@ -92,7 +92,7 @@ export function SettingsView({
 
       <div className="responsive-2col">
         {/* Appearance & Chart Styling */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-cyan)' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
             Appearance &amp; chart preferences
           </h3>
@@ -187,7 +187,7 @@ export function SettingsView({
         </div>
 
         {/* Analysis Profile & Execution Safety */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-gold)' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
             Analysis profile &amp; execution environment
           </h3>
@@ -309,7 +309,7 @@ export function SettingsView({
       </div>
 
       {/* Encrypted Broker Credential Vault (AES-256-GCM at rest) */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-violet)' }}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-petrol)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
             <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-violet)' }}>

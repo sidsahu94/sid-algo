@@ -35,9 +35,23 @@ function loadInitialPrefs() {
   }
 }
 
+function loadInitialUrlMarket() {
+  if (typeof window === 'undefined') return { symbol: null, tf: null };
+  try {
+    const sp = new URLSearchParams(window.location.search || '');
+    const sym = sp.get('symbol')?.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '') || null;
+    const tfRaw = sp.get('tf')?.trim();
+    const tf = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'].includes(tfRaw) ? tfRaw : null;
+    return { symbol: sym, tf };
+  } catch {
+    return { symbol: null, tf: null };
+  }
+}
+
 export function useMarketStore() {
-  const [selectedSymbol, setSelectedSymbol] = useState('BTCUSDT');
-  const [selectedTimeframe, setSelectedTimeframe] = useState('5m');
+  const initialUrl = loadInitialUrlMarket();
+  const [selectedSymbol, setSelectedSymbol] = useState(initialUrl.symbol || 'BTCUSDT');
+  const [selectedTimeframe, setSelectedTimeframe] = useState(initialUrl.tf || '5m');
   const [userPrefs, setUserPrefs] = useState(loadInitialPrefs);
   const [watchlist, setWatchlist] = useState([]);
   const [candles, setCandles] = useState([]);

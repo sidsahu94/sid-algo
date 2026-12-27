@@ -205,7 +205,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
       {(activeSection === 'ALL' || activeSection === 'HEADLINES' || activeSection === 'CALENDAR') && (
       <div className={activeSection === 'ALL' ? 'responsive-2col' : ''} style={{ display: activeSection === 'ALL' ? undefined : 'flex', flexDirection: 'column', flex: '1 1 340px', minHeight: '340px' }}>
         {(activeSection === 'ALL' || activeSection === 'HEADLINES') && (
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-cyan)', flex: 1 }}>
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-cyan)' }}>
             Breaking headlines ({filteredHeadlines.length})
           </h3>
@@ -248,7 +248,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
         )}
 
         {(activeSection === 'ALL' || activeSection === 'CALENDAR') && (
-        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--accent-gold)', flex: 1 }}>
+        <div className="card" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', flex: 1, background: 'var(--bg-secondary)' }}>
           <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
             Economic calendar &amp; historical reactions ({calSource || 'UNAVAILABLE'})
           </h3>
@@ -302,7 +302,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
 
       {/* Congressional STOCK Act PTR Disclosures (House Clerk Live Feed) */}
       {(activeSection === 'ALL' || activeSection === 'CONGRESS') && (
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px', borderTop: '2px solid var(--border-strong)' }}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
           <div>
             <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-main)' }}>

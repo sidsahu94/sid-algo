@@ -260,8 +260,29 @@ export function resolveRoute(rawPath) {
   return ROUTE_TABLE[aliased] || ROUTE_TABLE['/dashboard'];
 }
 
+export function parseUrlParams(search = (typeof window !== 'undefined' ? window.location.search : '')) {
+  try {
+    const sp = new URLSearchParams(search || '');
+    const sym = sp.get('symbol')?.trim().toUpperCase().replace(/[^A-Z0-9._-]/g, '');
+    const tfRaw = sp.get('tf')?.trim();
+    const validTf = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'].includes(tfRaw) ? tfRaw : null;
+    return { symbol: sym || null, tf: validTf };
+  } catch {
+    return { symbol: null, tf: null };
+  }
+}
+
+function buildTargetHref(resolvedPath, explicitSearch, symbol, tf) {
+  const sp = new URLSearchParams(explicitSearch || '');
+  if (symbol) sp.set('symbol', String(symbol).toUpperCase());
+  if (tf) sp.set('tf', String(tf));
+  const qs = sp.toString();
+  return qs ? `${resolvedPath}?${qs}` : resolvedPath;
+}
+
 export function useAppRouter() {
   const [pathname, setPathname] = useState(() => resolveRoute(window.location.pathname).path);
+  const [urlQuery, setUrlQuery] = useState(() => parseUrlParams(window.location.search));
   const [historyStack, setHistoryStack] = useState([resolveRoute(window.location.pathname).path]);
   const [intendedPath, setIntendedPath] = useState(null);
 
@@ -269,26 +290,49 @@ export function useAppRouter() {
     const onPop = () => {
       const next = resolveRoute(window.location.pathname).path;
       setPathname(next);
+      setUrlQuery(parseUrlParams(window.location.search));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const navigate = useCallback((targetPath, { replace = false } = {}) => {
-    const resolved = resolveRoute(targetPath).path;
-    if (resolved !== window.location.pathname) {
+  const navigate = useCallback((targetPath, { replace = false, symbol = null, tf = null } = {}) => {
+    const raw = String(targetPath || '/');
+    const [pathPart, searchPart] = raw.split('?');
+    const resolved = resolveRoute(pathPart).path;
+    const href = buildTargetHref(resolved, searchPart, symbol, tf);
+    const currentHref = `${window.location.pathname}${window.location.search || ''}`;
+
+    if (href !== currentHref) {
       if (replace) {
-        window.history.replaceState({}, '', resolved);
+        window.history.replaceState({}, '', href);
       } else {
-        window.history.pushState({}, '', resolved);
+        window.history.pushState({}, '', href);
       }
     }
     setPathname(resolved);
+    setUrlQuery(parseUrlParams(href.includes('?') ? href.split('?')[1] : ''));
     setHistoryStack((prev) => {
       if (replace) return [...prev.slice(0, -1), resolved];
       if (prev[prev.length - 1] === resolved) return prev;
       return [...prev.slice(-19), resolved];
     });
+  }, []);
+
+  const syncUrlParams = useCallback(({ symbol = null, tf = null, push = false } = {}) => {
+    const resolved = resolveRoute(window.location.pathname).path;
+    if (!['/charts', '/workspace', '/replay', '/ai'].includes(resolved)) return;
+    const sp = new URLSearchParams(window.location.search || '');
+    if (symbol) sp.set('symbol', String(symbol).toUpperCase());
+    if (tf) sp.set('tf', String(tf));
+    const qs = sp.toString();
+    const href = qs ? `${resolved}?${qs}` : resolved;
+    const currentHref = `${window.location.pathname}${window.location.search || ''}`;
+    if (href !== currentHref) {
+      if (push) window.history.pushState({}, '', href);
+      else window.history.replaceState({}, '', href);
+      setUrlQuery(parseUrlParams(qs));
+    }
   }, []);
 
   const goBack = useCallback(() => {
@@ -308,8 +352,11 @@ export function useAppRouter() {
 
   return {
     pathname,
+    urlSymbol: urlQuery.symbol,
+    urlTimeframe: urlQuery.tf,
     currentRoute,
     navigate,
+    syncUrlParams,
     goBack,
     canGoBack: historyStack.length > 1 || Boolean(currentRoute.parentPath),
     intendedPath,

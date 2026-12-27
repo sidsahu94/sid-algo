@@ -207,33 +207,33 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                       </div>
                     </div>
                   ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '10px', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
                         <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
-                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
-                          <polyline fill="none" stroke="var(--accent-green)" strokeWidth="1.4" points="1,10 15,7 28,8 44,4 59,2" />
-                        </svg>
+                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
+                          <div className="progress-fill" style={{ width: `${hasVerifiedStats ? Math.min(100, Math.max(0, Number(perf.winRate) || 0)) : 0}%`, background: 'var(--accent-green)' }} />
+                        </div>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
                         <strong className="mono">{hasVerifiedStats ? perf.profitFactor : '--'}</strong>
-                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
-                          <polyline fill="none" stroke="var(--accent-cyan)" strokeWidth="1.4" points="1,9 18,8 33,5 48,4 59,1" />
-                        </svg>
+                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
+                          <div className="progress-fill" style={{ width: `${hasVerifiedStats ? Math.min(100, Math.max(0, (Number(perf.profitFactor) || 0) * 25)) : 0}%`, background: 'var(--accent-cyan)' }} />
+                        </div>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
                         <strong className="mono" style={{ color: 'var(--accent-red)' }}>{perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--'}</strong>
-                        <svg width="100%" height="12" viewBox="0 0 60 12" aria-hidden="true" style={{ display: 'block', marginTop: '3px' }}>
-                          <polyline fill="none" stroke="var(--accent-red)" strokeWidth="1.4" points="1,2 18,4 35,7 48,9 59,10" />
-                        </svg>
+                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
+                          <div className="progress-fill" style={{ width: `${perf.maxDrawdownPct != null ? Math.min(100, Math.max(0, Number(perf.maxDrawdownPct) * 4)) : 0}%`, background: 'var(--accent-red)' }} />
+                        </div>
                       </div>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>
                         <strong className="mono">{perf.totalTrades ?? 0} trades</strong>
                       </div>
-                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)' }}>
+                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '6px' }}>
                         Testing Period ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}
                       </div>
                     </div>

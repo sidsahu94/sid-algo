@@ -134,7 +134,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
 
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>
         {/* Left: Challenger */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-violet)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-violet)' }}>
               Adversarial Setup Challenger
@@ -191,7 +191,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
         </div>
 
         {/* Right: Chat */}
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '320px', borderTop: '2px solid var(--accent-cyan)' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%', minHeight: '320px', padding: '14px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px' }}>
           <h3 style={{ fontSize: '14px', fontWeight: 600, marginBottom: '10px', color: 'var(--accent-cyan)' }}>
             Live Tool-Grounded Research Dialogue ({symbol})
           </h3>
@@ -243,7 +243,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
       </div>
 
       {/* Kronos Foundation Model K-Line Forecast Panel */}
-      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '12px', borderTop: '2px solid var(--accent-gold)' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', background: 'var(--bg-petrol)', border: '1px solid var(--border-strong)', borderRadius: '3px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
           <div>
             <h3 style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-gold)' }}>

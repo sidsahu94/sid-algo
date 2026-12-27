@@ -1,10 +1,12 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
 import { Chart } from './Chart.jsx';
+import { AssetEmblem } from '../Shell/Icons.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 import { useFootprint } from '../../hooks/useFootprint.js';
 
 const TIMEFRAMES = ['1m', '3m', '5m', '15m', '30m', '1H', '4H', '1D', '1W'];
+const POPULAR_SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
 
 export function ChartsPage({
   selectedSymbol,
@@ -59,7 +61,7 @@ export function ChartsPage({
     if (!toolsExpanded && menuWrapRef.current) {
       const rect = menuWrapRef.current.getBoundingClientRect();
       const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
-      const menuWidth = Math.min(220, vw - 24);
+      const menuWidth = Math.min(236, vw - 24);
       if (rect.right - menuWidth >= 12) {
         setMenuStyle({ right: 0, left: 'auto', width: `${menuWidth}px` });
       } else {
@@ -70,54 +72,66 @@ export function ChartsPage({
     setToolsExpanded((v) => !v);
   };
 
-  const popular = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'SPX500', 'NAS100', 'TSLA', 'NVDA', 'AAPL'];
-  const symbolOptions = Array.from(new Set([selectedSymbol, ...popular, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
-  const liveQuote = activeTick?.symbol === selectedSymbol
-    ? activeTick
-    : watchlist.find((w) => w.symbol === selectedSymbol);
+  const symbolOptions = Array.from(new Set([selectedSymbol, ...POPULAR_SYMBOLS, ...watchlist.map((w) => w.symbol)])).filter(Boolean);
+  const wlMatch = watchlist.find((w) => w.symbol === selectedSymbol);
+  const liveQuote = activeTick?.symbol === selectedSymbol ? { ...wlMatch, ...activeTick } : wlMatch;
   const quotePrec = analysis?.precision ?? getSymbolSpec(selectedSymbol)?.pricePrecision ?? 2;
+  const pct = wlMatch?.changePct ?? null;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-primary)' }}>
-      {/* Clean Dedicated Chart Controls Strip */}
-      <div style={{ padding: '8px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <select
-            aria-label="Chart instrument"
-            value={selectedSymbol}
-            onChange={(e) => setSelectedSymbol(e.target.value)}
-            style={{ padding: '6px 10px', fontSize: '12px', fontWeight: 600, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px' }}
-          >
-            {symbolOptions.map((sym) => (
-              <option key={sym} value={sym}>{sym}</option>
-            ))}
-          </select>
+    <div className="sid-chart-shell">
+      {/* Tier 1: Instrument Selector, Live Quote & Overlay Controls */}
+      <div className="sid-chart-bar">
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <AssetEmblem symbol={selectedSymbol} size={22} />
+            <select
+              aria-label="Chart instrument"
+              value={selectedSymbol}
+              onChange={(e) => setSelectedSymbol(e.target.value)}
+              style={{ padding: '5px 10px', fontSize: '13px', fontWeight: 600, background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '3px' }}
+            >
+              {symbolOptions.map((sym) => (
+                <option key={sym} value={sym}>{sym}</option>
+              ))}
+            </select>
+          </div>
 
           {Number.isFinite(liveQuote?.price) && (
-            <div className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '4px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+            <div className="mono" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '4px 10px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', fontFamily: 'var(--font-mono)' }}>
               <strong style={{ color: 'var(--text-main)' }}>{Number(liveQuote.price).toFixed(quotePrec)}</strong>
+              {pct != null && (
+                <span style={{ color: pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontSize: '11px', fontWeight: 600 }}>
+                  {pct >= 0 ? `+${pct}%` : `${pct}%`}
+                </span>
+              )}
               {Number.isFinite(liveQuote?.bid) && Number.isFinite(liveQuote?.ask) && (
-                <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
+                <span className="hide-on-mobile" style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
                   B {Number(liveQuote.bid).toFixed(quotePrec)} / A {Number(liveQuote.ask).toFixed(quotePrec)}
                 </span>
               )}
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+          {/* Horizontally Scrollable Timeframe Strip (Safe at 360px Mobile) */}
+          <div className="sid-tab-strip" role="tablist" aria-label="Chart timeframe">
             {TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
                 type="button"
+                role="tab"
+                aria-selected={selectedTimeframe === tf}
                 onClick={() => setSelectedTimeframe(tf)}
                 style={{
-                  padding: '4px 8px',
-                  borderRadius: '4px',
+                  minHeight: '30px',
+                  padding: '4px 9px',
+                  borderRadius: '3px',
                   border: '1px solid var(--border-color)',
                   fontSize: '11px',
                   fontWeight: 600,
                   cursor: 'pointer',
                   touchAction: 'manipulation',
+                  flexShrink: 0,
                   background: selectedTimeframe === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
                   color: selectedTimeframe === tf ? 'var(--on-accent)' : 'var(--text-muted)'
                 }}
@@ -138,6 +152,7 @@ export function ChartsPage({
             }}
             className="btn"
             style={{
+              minHeight: '30px',
               padding: '4px 10px',
               fontSize: '11px',
               borderColor: overlays.kronos ? 'var(--accent-gold)' : undefined,
@@ -145,7 +160,7 @@ export function ChartsPage({
             }}
             title="Run Kronos foundation-model K-line continuation overlay"
           >
-            {kronosLoading ? 'Kronos Forecasting…' : 'Kronos Forecast'}
+            {kronosLoading ? 'Kronos Running…' : 'Kronos Forecast'}
           </button>
 
           <div ref={menuWrapRef} style={{ position: 'relative' }}>
@@ -154,20 +169,20 @@ export function ChartsPage({
               onClick={handleToggleTools}
               aria-expanded={toolsExpanded}
               className="btn"
-              style={{ padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
+              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', borderColor: toolsExpanded ? 'var(--accent-cyan)' : undefined }}
             >
-              Indicators &amp; Layers ({Object.values(overlays).filter(Boolean).length}) ▾
+              Indicators ({Object.values(overlays).filter(Boolean).length}) ▾
             </button>
 
             {toolsExpanded && (
-              <div style={{ position: 'absolute', ...menuStyle, top: '34px', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '4px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ position: 'absolute', ...menuStyle, top: '34px', boxSizing: 'border-box', padding: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: '3px', zIndex: 2200, display: 'flex', flexDirection: 'column', gap: '7px' }}>
                 {[
                   { key: 'ema', label: 'EMAs (10 / 20 / 50 / 200)' },
                   { key: 'sr', label: 'Support & Resistance' },
                   { key: 'bollinger', label: 'Bollinger Bands' },
                   { key: 'keltner', label: 'Keltner Channels' },
                   { key: 'rsi', label: 'RSI(14) Sub-Pane' },
-                  { key: 'smc', label: 'Market Structure / OB / FVG' },
+                  { key: 'smc', label: 'Structure / BOS / CHoCH / OB / FVG' },
                   { key: 'plan', label: 'Trade Entry / SL / TP' },
                   { key: 'footprint', label: 'Footprint (Bid x Ask)' },
                   { key: 'kronos', label: 'Kronos K-Line Forecast' }
@@ -190,6 +205,38 @@ export function ChartsPage({
               </div>
             )}
           </div>
+        </div>
+      </div>
+
+      {/* Tier 2: Quick Asset Jump Strip (Instant Cross-Instrument Switch synced with URL) */}
+      <div style={{ padding: '4px 14px', background: 'var(--bg-primary)', borderBottom: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+        <span style={{ fontSize: '10px', color: 'var(--text-muted)', fontWeight: 600, flexShrink: 0 }}>QUICK</span>
+        <div className="sid-tab-strip">
+          {['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD', 'GBPUSD', 'SPX500', 'NVDA'].map((qSym) => {
+            const act = selectedSymbol === qSym;
+            return (
+              <button
+                key={qSym}
+                type="button"
+                onClick={() => setSelectedSymbol(qSym)}
+                style={{
+                  minHeight: '24px',
+                  padding: '2px 8px',
+                  fontSize: '11px',
+                  fontFamily: 'var(--font-mono)',
+                  borderRadius: '2px',
+                  border: `1px solid ${act ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                  background: act ? 'var(--bg-petrol)' : 'transparent',
+                  color: act ? 'var(--accent-cyan)' : 'var(--text-muted)',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  touchAction: 'manipulation'
+                }}
+              >
+                {qSym}
+              </button>
+            );
+          })}
         </div>
       </div>
 

@@ -134,19 +134,21 @@ export function LandingPage({
 
       <main>
       {/* Hero Section */}
-      <section id="top" className="landing-container" style={{ paddingTop: '48px', paddingBottom: '48px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '32px', alignItems: 'center' }}>
+      <section id="top" style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-primary)' }}>
+      <div className="landing-container" style={{ paddingTop: '44px', paddingBottom: '44px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '32px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <h1 style={{ fontSize: 'clamp(30px, 4vw, 44px)', lineHeight: 1.12, fontWeight: 600, letterSpacing: '-0.025em' }}>
-            Disciplined market analysis, clear setups, and enforced risk limits
+          <div className="sid-eyebrow">SID ALGO · THE INSTITUTIONAL EDGE</div>
+          <h1 style={{ fontSize: 'clamp(28px, 4vw, 44px)', lineHeight: 1.1, fontWeight: 600, letterSpacing: '-0.025em' }}>
+            Disciplined market intelligence, structural clarity, and enforced risk limits
           </h1>
           <p style={{ fontSize: '15px', lineHeight: 1.6, color: 'var(--accent-silver)', maxWidth: '540px' }}>
-            Start with simple price cards, clean charts, and automated 10 EMA + 200 EMA Magnetic Line observation alerts. Unlock orderflow footprint, Kronos K-line forecasting, backtesting, and risk controls whenever you need them.
+            Monitor live crypto, metals, forex, and equity flows alongside automated 10 EMA + 200 EMA Magnetic Line observations. Inspect orderflow footprint, Kronos K-line continuation, point-in-time backtesting, and strict 13-gate risk controls in one unified terminal.
           </p>
-          <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap', paddingTop: '4px' }}>
-            <button type="button" onClick={onExplorePlatform} className="btn btn-primary" style={{ minHeight: '40px', padding: '8px 20px', fontSize: '13px' }}>
+          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', paddingTop: '4px' }}>
+            <button type="button" onClick={onExplorePlatform} className="btn btn-primary" style={{ minHeight: '42px', padding: '8px 20px', fontSize: '13px' }}>
               {authenticated && user ? 'Open Workstation' : 'Explore Live Workspace'}
             </button>
-            <button type="button" onClick={() => onNavigate(authenticated && user ? '/dashboard' : '/register')} className="btn" style={{ minHeight: '40px', padding: '8px 16px', fontSize: '13px' }}>
+            <button type="button" onClick={() => onNavigate(authenticated && user ? '/dashboard' : '/register')} className="btn" style={{ minHeight: '42px', padding: '8px 16px', fontSize: '13px' }}>
               {authenticated && user ? 'Control Centre' : 'Create Account'}
             </button>
           </div>
@@ -158,7 +160,7 @@ export function LandingPage({
         </div>
 
         {/* Live Product Preview Powered by Real Server Telemetry */}
-        <div className="card" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-secondary)', borderColor: 'var(--border-strong)' }}>
+        <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-petrol)', border: '1px solid var(--border-strong)', borderRadius: '4px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
             <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
               {PREVIEW_SYMBOLS.map((sym) => (
@@ -223,22 +225,30 @@ export function LandingPage({
             </>
           )}
         </div>
+      </div>
       </section>
 
-      {/* Capabilities */}
-      <section id="capabilities" className="landing-container" style={{ paddingTop: '24px', paddingBottom: '40px' }}>
-        <div style={{ marginBottom: '20px' }}>
-          <div style={{ fontSize: '12px', color: 'var(--accent-gold)', fontWeight: 500 }}>Platform capabilities</div>
-          <h2 style={{ fontSize: '24px', fontWeight: 600, letterSpacing: '-0.015em', marginTop: '4px' }}>Simple on the surface, institutional underneath</h2>
+      {/* Capabilities — Architectural Editorial Ledger */}
+      <section id="capabilities" className="landing-container" style={{ paddingTop: '36px', paddingBottom: '40px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '12px', marginBottom: '20px', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px' }}>
+          <div>
+            <div className="sid-eyebrow">Platform Architecture</div>
+            <h2 style={{ fontSize: 'clamp(20px, 2.4vw, 26px)', fontWeight: 600, letterSpacing: '-0.02em', marginTop: '4px' }}>Simple on the surface, institutional underneath</h2>
+          </div>
+          <span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>ZERO LOOKAHEAD · AES-256-GCM · SHA-256</span>
         </div>
-        <div className="responsive-2col">
+        <div className="responsive-2col" style={{ gap: '0', border: '1px solid var(--border-color)', borderRadius: '4px', background: 'var(--bg-secondary)', overflow: 'hidden' }}>
           {[
-            { title: 'Interactive Chart & Orderflow Footprint', desc: 'Clean candlestick workspace by default with optional overlays: Live Bid x Ask Footprint clusters, Kronos K-line continuation forecast, SMC/ORB levels, and drawing tools.' },
-            { title: '13-Gate Pre-Trade Risk Firewall', desc: 'Server-side USD position sizing, conservative fresh-quote risk checks, daily drawdown lockouts, economic blackout vetoes, and a global kill switch.' },
-            { title: 'Point-in-Time Backtesting & Time Machine', desc: 'Strict bar-by-bar replay with next-bar-open fills, spread/slippage modeling, 70/30 walk-forward validation, and CUSUM alpha drift monitoring.' },
-            { title: 'Macro, Filings & 10/200 EMA Observer', desc: 'Live FRED real yields, DXY, CFTC positioning, SEC filings, and automated 10 EMA rejection / 200 EMA magnetic line alerts.' }
-          ].map((c) => (
-            <div key={c.title} className="card" style={{ padding: '16px 20px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            { num: '01', tag: 'CHARTING & FLOW', title: 'Interactive Chart & Orderflow Footprint', desc: 'Clean candlestick workspace by default with optional overlays: Live Bid x Ask Footprint clusters, Kronos K-line continuation forecast, SMC/ORB levels, and persistent drawing tools.' },
+            { num: '02', tag: 'RISK ENGINE', title: '13-Gate Pre-Trade Risk Firewall', desc: 'Server-side USD position sizing, conservative fresh-quote risk checks, daily drawdown lockouts, economic blackout vetoes, and a global kill switch.' },
+            { num: '03', tag: 'VALIDATION', title: 'Point-in-Time Backtesting & Time Machine', desc: 'Strict bar-by-bar replay with next-bar-open fills, spread/slippage modeling, 70/30 walk-forward validation, and CUSUM alpha drift monitoring.' },
+            { num: '04', tag: 'INTELLIGENCE', title: 'Macro, Filings & 10/200 EMA Observer', desc: 'Live FRED real yields, DXY, CFTC positioning, SEC filings, and automated 10 EMA rejection / 200 EMA magnetic line alerts.' }
+          ].map((c, idx) => (
+            <div key={c.title} style={{ padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: '8px', background: idx % 2 === 0 ? 'var(--bg-primary)' : 'var(--bg-secondary)', borderBottom: idx < 2 ? '1px solid var(--border-color)' : 'none', borderRight: idx % 2 === 0 ? '1px solid var(--border-color)' : 'none' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                <span style={{ color: 'var(--accent-gold)', fontWeight: 600 }}>{c.num}</span>
+                <span style={{ color: 'var(--accent-cyan)', letterSpacing: '0.04em' }}>{c.tag}</span>
+              </div>
               <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--text-main)' }}>{c.title}</h3>
               <p style={{ fontSize: '13px', lineHeight: 1.55, color: 'var(--accent-silver)' }}>{c.desc}</p>
             </div>

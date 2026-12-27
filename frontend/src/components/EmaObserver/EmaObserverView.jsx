@@ -717,13 +717,13 @@ export function EmaObserverView({
                     onClick={() => setChartTf(tf)}
                     style={{
                       padding: '4px 8px',
-                      borderRadius: '4px',
+                      borderRadius: '3px',
                       border: '1px solid var(--border-color)',
                       fontSize: '11px',
                       fontWeight: 700,
                       cursor: 'pointer',
                       background: chartTf === tf ? 'var(--accent-cyan)' : 'var(--bg-card)',
-                      color: chartTf === tf ? '#101316' : 'var(--text-muted)'
+                      color: chartTf === tf ? 'var(--on-accent)' : 'var(--text-muted)'
                     }}
                   >
                     {tf}

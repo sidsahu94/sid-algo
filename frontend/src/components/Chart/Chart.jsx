@@ -194,7 +194,13 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    ctx.fillStyle = '#101316';
+    const rootStyles = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+    const themeCanvasBg = rootStyles?.getPropertyValue('--bg-canvas')?.trim() || '#070A0F';
+    const themeGridColor = rootStyles?.getPropertyValue('--border-color')?.trim() || '#1E2A38';
+    const themeMutedColor = rootStyles?.getPropertyValue('--text-muted')?.trim() || '#788695';
+    const themeEma200 = rootStyles?.getPropertyValue('--ema200-text')?.trim() || '#EDF2F6';
+
+    ctx.fillStyle = themeCanvasBg;
     ctx.fillRect(0, 0, width, height);
 
     if (!geometry || visibleCandles.length === 0) return;
@@ -213,7 +219,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
     // Price grid
     if (showGrid) {
-      ctx.strokeStyle = '#131926';
+      ctx.strokeStyle = themeGridColor;
       ctx.lineWidth = 1;
       for (let i = 0; i <= 5; i++) {
         const y = (chartHeight / 5) * i;
@@ -224,8 +230,8 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
         const priceVal = paddedMax - (paddedRange / 5) * i;
         const clampedLabelY = Math.max(12, Math.min(chartHeight - 4, y + 4));
-        ctx.fillStyle = '#64748b';
-        ctx.font = '11px JetBrains Mono, monospace';
+        ctx.fillStyle = themeMutedColor;
+        ctx.font = '11px IBM Plex Mono, monospace';
         ctx.fillText(priceVal.toFixed(precision), chartWidth + 6, clampedLabelY);
       }
     }
@@ -272,7 +278,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.setLineDash([]);
         const ly = reserveLeftY(y - 3);
         ctx.fillStyle = '#38bdf8';
-        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.font = 'bold 9px IBM Plex Mono, monospace';
         ctx.fillText(`H ${obj.p1.toFixed(precision)}`, 6, ly);
       } else if (obj.type === 'VLINE' && Number.isFinite(obj.t1)) {
         const xv = timeToX(obj.t1);
@@ -304,7 +310,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           const extRatios = [1.0, 1.272, 1.618, 2.0];
           const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
           const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 90));
-          ctx.font = '9px JetBrains Mono, monospace';
+          ctx.font = '9px IBM Plex Mono, monospace';
           for (const ratio of extRatios) {
             const lvlPrice = obj.p1 + dir * span * ratio;
             const y = priceToY(lvlPrice);
@@ -353,7 +359,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           const levels = [0, 0.382, 0.5, 0.618, 1];
           const xLeft = Math.max(0, Math.min(timeToX(obj.t1), timeToX(obj.t2)));
           const xRight = Math.min(chartWidth, Math.max(timeToX(obj.t1), timeToX(obj.t2), xLeft + 80));
-          ctx.font = '9px JetBrains Mono, monospace';
+          ctx.font = '9px IBM Plex Mono, monospace';
           for (const ratio of levels) {
             const lvlPrice = high - span * ratio;
             const y = priceToY(lvlPrice);
@@ -384,7 +390,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.lineTo(chartWidth, y);
         ctx.stroke();
         ctx.fillStyle = sr.type === 'RESISTANCE' ? '#f87171' : '#34d399';
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = '9px IBM Plex Mono, monospace';
         const ly = reserveLeftY(y - 3);
         ctx.fillText(`${sr.type === 'RESISTANCE' ? 'R' : 'S'} ${sr.level.toFixed(precision)}`, 6, ly);
       }
@@ -470,7 +476,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.lineTo(chartWidth, y);
         ctx.stroke();
         ctx.fillStyle = isEqh ? '#fbbf24' : '#22d3ee';
-        ctx.font = '9px JetBrains Mono, monospace';
+        ctx.font = '9px IBM Plex Mono, monospace';
         ctx.fillText(isEqh ? 'EQH' : 'EQL', chartWidth - 34, y - 3);
       }
       ctx.setLineDash([]);
@@ -523,7 +529,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.fillStyle = color;
         ctx.fillRect(chartWidth + 2, y - 8, paddingRight - 4, 16);
         ctx.fillStyle = '#030712';
-        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.font = 'bold 10px IBM Plex Mono, monospace';
         ctx.fillText(text, chartWidth + 6, y + 3);
       };
 
@@ -547,7 +553,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.stroke();
         const ly = reserveLeftY(y - 3);
         ctx.fillStyle = color;
-        ctx.font = 'bold 9px JetBrains Mono, monospace';
+        ctx.font = 'bold 9px IBM Plex Mono, monospace';
         ctx.fillText(label, 6, ly);
       };
       drawPosLine(pos.entryPrice, '#38bdf8', `POS ${pos.side} @ ${Number(pos.entryPrice).toFixed(precision)}`);
@@ -570,7 +576,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.setLineDash([]);
       const ly = reserveLeftY(y - 3);
       ctx.fillStyle = '#fbbf24';
-      ctx.font = 'bold 9px JetBrains Mono, monospace';
+      ctx.font = 'bold 9px IBM Plex Mono, monospace';
       ctx.fillText(`${ord.orderType} ${ord.side} @ ${trig.toFixed(precision)}`, 6, ly);
     }
 
@@ -582,7 +588,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           const x = idx * stepX + stepX / 2;
           const y = priceToY(Number(tm.entryPrice));
           ctx.fillStyle = tm.side === 'BUY' ? '#10b981' : '#ef4444';
-          ctx.font = 'bold 11px JetBrains Mono, monospace';
+          ctx.font = 'bold 11px IBM Plex Mono, monospace';
           ctx.fillText(tm.side === 'BUY' ? '▲' : '▼', x - 4, Math.min(chartHeight - 4, y + (tm.side === 'BUY' ? 12 : -4)));
         }
       }
@@ -740,7 +746,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       };
       drawSeries(indicatorsMemo.ema20, 'rgba(6, 182, 212, 0.45)', 1.1, [2, 3]);
       drawSeries(indicatorsMemo.ema50, 'rgba(214, 180, 106, 0.45)', 1.1, [4, 4]);
-      drawSeries(indicatorsMemo.ema200, '#EAE6DC', 2.2, [], '200 MAG');
+      drawSeries(indicatorsMemo.ema200, themeEma200, 2.2, [], '200 MAG');
       drawSeries(indicatorsMemo.ema10, '#EF4444', 1.7, [], '10 EMA');
     }
 
@@ -829,10 +835,10 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         ctx.fillStyle = liveColor;
         ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
         ctx.fillStyle = '#0b1120';
-        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.font = 'bold 10px IBM Plex Mono, monospace';
         ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, pillTop + 12);
         if (countdownLabel) {
-          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.font = '600 9px IBM Plex Mono, monospace';
           ctx.fillText(countdownLabel, chartWidth + 6, pillTop + 23);
         }
         ctx.restore();
@@ -978,14 +984,14 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       });
 
       ctx.fillStyle = '#d6b46a';
-      ctx.font = 'bold 10px JetBrains Mono, monospace';
+      ctx.font = 'bold 10px IBM Plex Mono, monospace';
       ctx.fillText(`KRONOS (${activeKronosBars.length}B)`, Math.min(chartWidth - 92, dividerX + 6), 14);
       ctx.restore();
     }
 
     // Time Axis Labels (width-aware spacing prevents overlapping timestamps on 375px mobile viewports)
-    ctx.fillStyle = '#64748b';
-    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.fillStyle = themeMutedColor;
+    ctx.font = '10px IBM Plex Mono, monospace';
     const maxLabels = Math.max(3, Math.floor(chartWidth / 64));
     const timeStep = Math.max(1, Math.floor(visibleCandles.length / maxLabels));
     let lastDrawnLabelX = -100;
@@ -1051,9 +1057,9 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           ctx.fillStyle = liveColor;
           ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
           ctx.fillStyle = '#0b1120';
-          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.font = 'bold 10px IBM Plex Mono, monospace';
           ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 6, pillTop + 12);
-          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.font = '600 9px IBM Plex Mono, monospace';
           ctx.fillText(countdownLabel, chartWidth + 6, pillTop + 23);
         }
       }
@@ -1079,7 +1085,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       ctx.fillStyle = '#334155';
       ctx.fillRect(chartWidth + 1, hoverState.pos.y - 9, paddingRight - 2, 18);
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '10px IBM Plex Mono, monospace';
       ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 6, hoverState.pos.y + 3);
     }
     ctx.setLineDash([]);
@@ -1175,7 +1181,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     <div
       ref={containerRef}
       style={isFullscreen
-        ? { position: 'fixed', inset: 0, zIndex: 8500, background: '#101316', display: 'flex', flexDirection: 'column' }
+        ? { position: 'fixed', inset: 0, zIndex: 8500, background: 'var(--bg-canvas)', display: 'flex', flexDirection: 'column' }
         : { position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }
       }
     >

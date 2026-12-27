@@ -92,7 +92,7 @@ export function CommandPalette({
                 type="button"
                 onClick={() => {
                   onSelectSymbol(f);
-                  onNavigate('/workspace');
+                  onNavigate('/charts', { symbol: f });
                   onClose();
                 }}
                 className="btn"
@@ -132,7 +132,7 @@ export function CommandPalette({
               }
               if (selected?.kind === 'INSTRUMENT') {
                 onSelectSymbol(selected.data.symbol);
-                onNavigate('/charts');
+                onNavigate('/charts', { symbol: selected.data.symbol });
                 onQueryChange('');
                 onClose();
                 return;
@@ -142,7 +142,7 @@ export function CommandPalette({
                 if (/^[A-Z0-9.=^_-]{2,14}$/.test(clean) && !watchlist.some((w) => w.symbol === clean)) {
                   await onAddSymbol?.(clean);
                   onSelectSymbol(clean);
-                  onNavigate('/charts');
+                  onNavigate('/charts', { symbol: clean });
                   onQueryChange('');
                   onClose();
                 }
@@ -150,7 +150,7 @@ export function CommandPalette({
             }
           }}
           placeholder="Search symbol (BTCUSDT, XAUUSD) or workspace…"
-          style={{ width: '100%', padding: '10px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '6px', marginBottom: '12px', fontSize: '13px' }}
+          style={{ width: '100%', padding: '10px 12px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--accent-cyan)', borderRadius: '4px', marginBottom: '12px', fontSize: '13px' }}
         />
 
         <div className="responsive-2col" style={{ gap: '12px', maxHeight: '340px', overflowY: 'auto' }}>
@@ -168,7 +168,7 @@ export function CommandPalette({
                     onQueryChange('');
                     onClose();
                   }}
-                  style={{ padding: '8px 12px', background: activeIdx === idx ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === idx ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '6px', cursor: 'pointer', textAlign: 'left', touchAction: 'manipulation' }}
+                  style={{ padding: '8px 12px', background: activeIdx === idx ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === idx ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '3px', cursor: 'pointer', textAlign: 'left', touchAction: 'manipulation' }}
                 >
                   <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--accent-cyan)' }}>{w.label}</div>
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>{w.desc}</div>
@@ -190,11 +190,11 @@ export function CommandPalette({
                   type="button"
                   onClick={() => {
                     onSelectSymbol(w.symbol);
-                    onNavigate('/charts');
+                    onNavigate('/charts', { symbol: w.symbol });
                     onQueryChange('');
                     onClose();
                   }}
-                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: activeIdx === flatPos ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === flatPos ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '6px', cursor: 'pointer', fontSize: '12px', touchAction: 'manipulation' }}
+                  style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', background: activeIdx === flatPos ? 'var(--bg-hover)' : 'var(--bg-card)', color: 'var(--text-main)', border: `1px solid ${activeIdx === flatPos ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '3px', cursor: 'pointer', fontSize: '12px', touchAction: 'manipulation' }}
                 >
                   <span><strong style={{ fontWeight: 600 }}>{w.symbol}</strong> <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>({w.assetClass})</span></span>
                   <span className="mono" style={{ fontFamily: 'var(--font-mono)' }}>{w.price ?? '--'}</span>
@@ -207,7 +207,7 @@ export function CommandPalette({
                   onClick={async () => {
                     await onAddSymbol?.(q);
                     onSelectSymbol(q);
-                    onNavigate('/workspace');
+                    onNavigate('/charts', { symbol: q });
                     onQueryChange('');
                     onClose();
                   }}

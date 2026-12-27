@@ -39,8 +39,11 @@ const TIMEFRAMES = ['1m', '5m', '15m', '30m', '1H', '4H', '1D'];
 export function App() {
   const {
     pathname,
+    urlSymbol,
+    urlTimeframe,
     currentRoute,
     navigate,
+    syncUrlParams,
     goBack,
     canGoBack,
     intendedPath,
@@ -126,6 +129,36 @@ export function App() {
     chatMessages,
     setChatMessages
   } = useMarketStore();
+
+  useEffect(() => {
+    if (urlSymbol && urlSymbol !== selectedSymbol) {
+      setSelectedSymbol(urlSymbol);
+    }
+  }, [urlSymbol]);
+
+  useEffect(() => {
+    if (urlTimeframe && urlTimeframe !== selectedTimeframe) {
+      setSelectedTimeframe(urlTimeframe);
+    }
+  }, [urlTimeframe]);
+
+  const handleSelectSymbolSynced = (sym, targetPath = null, { push = false } = {}) => {
+    const cleanSym = String(sym || '').trim().toUpperCase();
+    if (!cleanSym) return;
+    setSelectedSymbol(cleanSym);
+    if (targetPath) {
+      navigate(targetPath, { symbol: cleanSym, tf: selectedTimeframe });
+    } else if (['/charts', '/workspace', '/replay', '/ai'].includes(pathname)) {
+      syncUrlParams({ symbol: cleanSym, tf: selectedTimeframe, push });
+    }
+  };
+
+  const handleSelectTimeframeSynced = (tf) => {
+    setSelectedTimeframe(tf);
+    if (['/charts', '/workspace', '/replay', '/ai'].includes(pathname)) {
+      syncUrlParams({ symbol: selectedSymbol, tf, push: false });
+    }
+  };
 
   // PWA install, Service Worker update & online/offline listeners
   useEffect(() => {
@@ -675,7 +708,11 @@ export function App() {
                   key={item.path}
                   type="button"
                   onClick={() => {
-                    navigate(item.path);
+                    if (item.path === '/charts' || item.path === '/workspace') {
+                      navigate(item.path, { symbol: selectedSymbol, tf: selectedTimeframe });
+                    } else {
+                      navigate(item.path);
+                    }
                     setMobileNavOpen(false);
                     if (item.path === '/alerts') setUnreadAlerts(0);
                   }}
@@ -730,7 +767,11 @@ export function App() {
           experienceLevel={userPrefs?.experienceLevel || 'BEGINNER'}
           onToggleCollapse={() => updateUserPrefs({ sidebarCollapsed: !sidebarCollapsed })}
           onNavigate={(p) => {
-            navigate(p);
+            if (p === '/charts' || p === '/workspace') {
+              navigate(p, { symbol: selectedSymbol, tf: selectedTimeframe });
+            } else {
+              navigate(p);
+            }
             if (p === '/alerts') setUnreadAlerts(0);
           }}
           unreadAlerts={unreadAlerts}
@@ -768,19 +809,28 @@ export function App() {
                   user={authState.user}
                   onUpdatePrefs={updateUserPrefs}
                   onSelectInstrument={(sym, openChart = false) => {
-                    setSelectedSymbol(sym);
-                    if (openChart) navigate('/charts');
+                    if (openChart) {
+                      handleSelectSymbolSynced(sym, '/charts');
+                    } else {
+                      handleSelectSymbolSynced(sym);
+                    }
                   }}
-                  onNavigate={navigate}
+                  onNavigate={(p, opts) => {
+                    if ((p === '/charts' || p === '/workspace') && !String(p).includes('?') && !opts?.symbol) {
+                      navigate(p, { ...opts, symbol: selectedSymbol, tf: selectedTimeframe });
+                    } else {
+                      navigate(p, opts);
+                    }
+                  }}
                 />
               )}
 
               {currentRoute.view === 'CHARTS' && (
                 <ChartsPage
                   selectedSymbol={selectedSymbol}
-                  setSelectedSymbol={setSelectedSymbol}
+                  setSelectedSymbol={(sym) => handleSelectSymbolSynced(sym, null, { push: true })}
                   selectedTimeframe={selectedTimeframe}
-                  setSelectedTimeframe={setSelectedTimeframe}
+                  setSelectedTimeframe={handleSelectTimeframeSynced}
                   watchlist={watchlist}
                   candles={candles}
                   activeTick={activeTick}
@@ -797,7 +847,7 @@ export function App() {
 
               {currentRoute.view === 'STRATEGIES' && (
                 <StrategyMarketplaceView
-                  onNavigate={navigate}
+                  onNavigate={(p, opts) => navigate(p, opts)}
                   onSelectStrategy={(st) => {
                     if (st?.assets?.[0]) setSelectedSymbol(st.assets[0]);
                   }}
@@ -808,9 +858,9 @@ export function App() {
               {currentRoute.view === 'TERMINAL' && (
                 <TradingWorkspace
                   selectedSymbol={selectedSymbol}
-                  setSelectedSymbol={setSelectedSymbol}
+                  setSelectedSymbol={(sym) => handleSelectSymbolSynced(sym, null, { push: true })}
                   selectedTimeframe={selectedTimeframe}
-                  setSelectedTimeframe={setSelectedTimeframe}
+                  setSelectedTimeframe={handleSelectTimeframeSynced}
                   watchlist={watchlist}
                   candles={candles}
                   activeTick={activeTick}
@@ -854,7 +904,7 @@ export function App() {
                   onSelectSymbol={(sym, tf) => {
                     setSelectedSymbol(sym);
                     if (tf) setSelectedTimeframe(tf);
-                    navigate('/workspace');
+                    navigate('/workspace', { symbol: sym, tf: tf || selectedTimeframe });
                   }}
                   onOpenTimeMachine={(sym, planObj) => {
                     setSelectedSymbol(sym);
@@ -939,10 +989,7 @@ export function App() {
           <TickerMarquee
             watchlist={watchlist}
             selectedSymbol={selectedSymbol}
-            onSelectSymbol={(sym) => {
-              setSelectedSymbol(sym);
-              navigate('/charts');
-            }}
+            onSelectSymbol={(sym) => handleSelectSymbolSynced(sym, '/charts')}
           />
         </main>
       </div>
@@ -960,7 +1007,11 @@ export function App() {
             type="button"
             onClick={() => {
               setMobileNavOpen(false);
-              navigate(b.path);
+              if (b.path === '/charts') {
+                navigate('/charts', { symbol: selectedSymbol, tf: selectedTimeframe });
+              } else {
+                navigate(b.path);
+              }
             }}
             aria-current={pathname === b.path ? 'page' : undefined}
             className={`mobile-bottom-btn ${pathname === b.path ? 'active' : ''}`}

@@ -149,8 +149,13 @@ export function EmaObserverChart({
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
     }
+    const rootStyles = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
+    const themeCanvasBg = rootStyles?.getPropertyValue('--bg-canvas')?.trim() || '#070A0F';
+    const themeGridColor = rootStyles?.getPropertyValue('--border-color')?.trim() || '#1E2A38';
+    const themeMutedColor = rootStyles?.getPropertyValue('--text-muted')?.trim() || '#788695';
+
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#101316';
+    ctx.fillStyle = themeCanvasBg;
     ctx.fillRect(0, 0, width, height);
 
     if (!geometry || visibleCandles.length === 0) return;
@@ -165,9 +170,9 @@ export function EmaObserverChart({
     const candleWidth = Math.max(2, stepX * 0.68);
 
     // Subtle institutional grid
-    ctx.strokeStyle = '#131926';
+    ctx.strokeStyle = themeGridColor;
     ctx.lineWidth = 1;
-    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.font = '10px IBM Plex Mono, monospace';
     for (let i = 0; i <= 5; i++) {
       const y = (chartHeight / 5) * i;
       ctx.beginPath();
@@ -175,7 +180,7 @@ export function EmaObserverChart({
       ctx.lineTo(chartWidth, y);
       ctx.stroke();
       const val = paddedMax - (paddedRange / 5) * i;
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = themeMutedColor;
       ctx.fillText(val.toFixed(precision), chartWidth + 6, Math.max(11, Math.min(chartHeight - 4, y + 3)));
     }
 
@@ -307,10 +312,10 @@ export function EmaObserverChart({
         ctx.fillStyle = liveCol;
         ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
         ctx.fillStyle = '#0b1120';
-        ctx.font = 'bold 10px JetBrains Mono, monospace';
+        ctx.font = 'bold 10px IBM Plex Mono, monospace';
         ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 5, pillTop + 12);
         if (cd) {
-          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.font = '600 9px IBM Plex Mono, monospace';
           ctx.fillText(cd, chartWidth + 5, pillTop + 23);
         }
         ctx.restore();
@@ -319,7 +324,7 @@ export function EmaObserverChart({
 
     // Time Axis (width-aware minimum pixel spacing so 375px mobile labels never collide)
     ctx.fillStyle = '#64748b';
-    ctx.font = '10px JetBrains Mono, monospace';
+    ctx.font = '10px IBM Plex Mono, monospace';
     const maxLabels = Math.max(3, Math.floor(chartWidth / 64));
     const timeStep = Math.max(1, Math.floor(visibleCandles.length / maxLabels));
     let lastDrawnLabelX = -100;
@@ -379,9 +384,9 @@ export function EmaObserverChart({
           ctx.fillStyle = liveCol;
           ctx.fillRect(chartWidth + 1, pillTop, paddingRight - 2, pillH);
           ctx.fillStyle = '#0b1120';
-          ctx.font = 'bold 10px JetBrains Mono, monospace';
+          ctx.font = 'bold 10px IBM Plex Mono, monospace';
           ctx.fillText(liveCandle.close.toFixed(precision), chartWidth + 5, pillTop + 12);
-          ctx.font = '600 9px JetBrains Mono, monospace';
+          ctx.font = '600 9px IBM Plex Mono, monospace';
           ctx.fillText(cd, chartWidth + 5, pillTop + 23);
         }
       }
@@ -406,7 +411,7 @@ export function EmaObserverChart({
       ctx.fillStyle = '#334155';
       ctx.fillRect(chartWidth + 1, hoverState.pos.y - 9, paddingRight - 2, 18);
       ctx.fillStyle = '#f8fafc';
-      ctx.font = '10px JetBrains Mono, monospace';
+      ctx.font = '10px IBM Plex Mono, monospace';
       ctx.fillText(hoverPrice.toFixed(precision), chartWidth + 5, hoverState.pos.y + 3);
     }
     ctx.setLineDash([]);
@@ -491,7 +496,7 @@ export function EmaObserverChart({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: '#101316', borderRadius: '4px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', background: 'var(--bg-canvas)', borderRadius: '4px', border: '1px solid var(--border-color)', overflow: 'hidden' }}>
       {/* Live Readout + EMA Legend Strip */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '7px 12px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)' }}>
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>

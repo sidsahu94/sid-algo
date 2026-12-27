@@ -131,7 +131,7 @@ export function MacroView({ onNotice }) {
       </div>
 
       <div className="responsive-3col">
-        <div className="card" style={{ borderTop: '2px solid var(--accent-cyan)' }}>
+        <div className="card">
           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>10Y US real yield (DFII10)</div>
           <div className="mono" style={{ fontSize: '24px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
             {dashboard.keyDrivers.realYield10Y.current ?? '--'}%
@@ -144,7 +144,7 @@ export function MacroView({ onNotice }) {
           </div>
         </div>
 
-        <div className="card" style={{ borderTop: '2px solid var(--accent-violet)' }}>
+        <div className="card">
           <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Broad dollar (DTWEXBGS)</div>
           <div className="mono" style={{ fontSize: '24px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
             {dashboard.keyDrivers.dollarIndexDxy.current ?? '--'}
@@ -157,7 +157,7 @@ export function MacroView({ onNotice }) {
           </div>
         </div>
 
-        <div className="card" style={{ borderTop: '2px solid var(--accent-gold)' }}>
+        <div className="card">
           <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Gold / silver ratio ({dashboard.silverPrice != null ? dashboard.silverPrice.toFixed(2) : '--'})</div>
           <div className="mono" style={{ fontSize: '24px', fontWeight: 600, fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
             {dashboard.keyDrivers.goldSilverRatio.ratio}
