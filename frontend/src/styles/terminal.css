@@ -1,36 +1,36 @@
 :root {
   color-scheme: dark;
-  /* SID ALGO — THE INSTITUTIONAL EDGE · Dark Workstation Tokens */
-  --bg-canvas: #070A0F;
-  --bg-primary: #0D131B;
-  --bg-secondary: #121A24;
-  --bg-petrol: #101E28;
-  --bg-emerald: #0E231D;
-  --bg-card: #161F2A;
-  --bg-hover: #1D2936;
-  --border-color: #243240;
-  --border-strong: #344454;
-  --text-main: #EDF2F6;
-  --text-primary: #EDF2F6;
-  --text-muted: #8A97A5;
-  --accent-silver: #A9B6C2;
-  --accent-gold: #C9A45C;
-  --accent-cyan: #21C6A5;
-  --accent-cyan-hover: #2AD6B3;
-  --on-accent: #070A0F;
-  --accent-green: #20C997;
-  --accent-red: #E56B72;
-  --accent-amber: #E8B45A;
-  --accent-purple: #6D7EB8;
-  --accent-violet: #6D7EB8;
-  --accent-sky: #38BDF8;
-  --ema200-text: #EDF2F6;
-  --surface-pill: #141D27;
-  --surface-specular: rgba(237, 242, 246, 0.04);
+  /* SID ALGO — Institutional Fintech & Financial Terminal Palette */
+  --bg-canvas: #090C12;
+  --bg-primary: #0D131D;
+  --bg-secondary: #141A23;
+  --bg-petrol: #101827;
+  --bg-emerald: #0B201A;
+  --bg-card: #161F2C;
+  --bg-hover: #1E2939;
+  --border-color: #253344;
+  --border-strong: #35475E;
+  --text-main: #EAE5DA;
+  --text-primary: #EAE5DA;
+  --text-muted: #8E9AA8;
+  --accent-silver: #C5CBD4;
+  --accent-gold: #D6B36A;
+  --accent-cyan: #00C987;
+  --accent-cyan-hover: #16D99A;
+  --on-accent: #090C12;
+  --accent-green: #00C987;
+  --accent-red: #FF5D68;
+  --accent-amber: #D6B36A;
+  --accent-purple: #6F82BA;
+  --accent-violet: #6F82BA;
+  --accent-sky: #42C8E8;
+  --ema200-text: #EAE5DA;
+  --surface-pill: #141A23;
+  --surface-specular: rgba(234, 229, 218, 0.04);
   --radius-xs: 2px;
   --radius-sm: 4px;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
-  --font-sans: 'IBM Plex Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'IBM Plex Sans', 'Manrope', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ease-terminal: cubic-bezier(0.22, 1, 0.36, 1);
   --motion-fast: 140ms;
   --motion-panel: 200ms;
@@ -462,6 +462,17 @@ select {
   padding: 18px 20px;
   background: var(--bg-secondary);
   min-width: 0;
+}
+
+.sid-settings-grid {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  flex: 1;
+}
+@media (max-width: 900px) {
+  .sid-settings-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .sid-tape-table {

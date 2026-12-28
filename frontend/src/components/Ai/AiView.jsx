@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
+import { SidCgiGraphic } from '../Shell/Icons.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 
-export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null }) {
+export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null, onOpenChart }) {
   const plan = analysis?.signal?.tradePlan;
   const specPrec = getSymbolSpecFallback(selectedSymbol);
   const [symbol, setSymbol] = useState(selectedSymbol);
@@ -120,16 +121,30 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '12px', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ minWidth: '240px', flex: '1 1 300px' }}>
-          <h2 style={{ fontSize: '17px', fontWeight: 600 }}>
-            Grounded AI Risk Officer &amp; Research Assistant
-          </h2>
-          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-            Stress-tests setups against live price, R:R floor, macro regimes, and calendar embargoes
-          </span>
+      <div className="sid-band sid-band-petrol" style={{ border: '1px solid var(--border-strong)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', minWidth: '240px', flex: '1 1 320px' }}>
+          <SidCgiGraphic variant="regime" width={114} height={58} />
+          <div>
+            <div className="sid-eyebrow">Quantitative Regime &amp; Setup Challenge</div>
+            <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
+              Analytics, Adversarial Risk Officer &amp; Kronos
+            </h2>
+            <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+              <span>Focus: <strong style={{ color: 'var(--accent-cyan)' }}>{symbol}</strong></span>
+              <span>Regime: <strong style={{ color: 'var(--accent-gold)' }}>{analysis?.structure?.trend || '--'}</strong></span>
+              <span>ATR(14): <strong>{analysis?.indicators?.atr14 ?? '--'}</strong></span>
+              <span>ADX(14): <strong>{analysis?.indicators?.adx14 ?? '--'}</strong></span>
+            </div>
+          </div>
         </div>
-        <span className="badge badge-health-high">Numeric Verification Active</span>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {onOpenChart && (
+            <button type="button" onClick={() => onOpenChart(symbol)} className="btn btn-primary">
+              Inspect {symbol} Chart
+            </button>
+          )}
+          <span className="badge badge-health-high">Numeric Verification Active</span>
+        </div>
       </div>
 
       <div className="responsive-2col" style={{ flex: 1, minHeight: 0 }}>

@@ -517,14 +517,19 @@ export function OverviewView({
               </button>
             </div>
             {recentAlerts.length > 0 ? recentAlerts.map((al, idx) => (
-              <div key={al.id || idx} style={{ padding: '7px 10px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+              <button
+                key={al.id || idx}
+                type="button"
+                onClick={() => (al.symbol ? onSelectInstrument(al.symbol, true) : onNavigate('/alerts'))}
+                style={{ width: '100%', textAlign: 'left', padding: '7px 10px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', color: 'var(--text-main)', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: '8px', touchAction: 'manipulation' }}
+              >
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   <strong>{al.symbol}</strong>: {al.message || al.condition}
                 </span>
-                <span className="mono" style={{ color: 'var(--text-muted)', flexShrink: 0 }}>
-                  {al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : ''}
+                <span className="mono" style={{ color: 'var(--accent-cyan)', flexShrink: 0 }}>
+                  {al.timestamp ? new Date(al.timestamp).toLocaleTimeString() : 'Inspect'}
                 </span>
-              </div>
+              </button>
             )) : (
               <div style={{ padding: '8px 10px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '12px', color: 'var(--text-muted)' }}>
                 No alert triggers recorded yet for {selectedSymbol}.

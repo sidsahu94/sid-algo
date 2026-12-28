@@ -120,18 +120,43 @@ export function AssetEmblem({ symbol = 'BTCUSDT', size = 26 }) {
  * Architectural Vector CGI Graphics for Home, Strategies, and News panels (lightweight, crisp, GPU-friendly).
  */
 export function SidCgiGraphic({ variant = 'matrix', width = 160, height = 84 }) {
+  if (variant === 'vault') {
+    return (
+      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="#090C12" stroke="#253344" />
+        <polygon points="90,14 134,34 134,68 90,84 46,68 46,34" fill="#101827" stroke="#D6B36A" strokeWidth="1.4" />
+        <polygon points="90,14 134,34 90,52 46,34" fill="rgba(214,179,106,0.18)" stroke="#D6B36A" strokeWidth="1.1" />
+        <line x1="90" y1="52" x2="90" y2="84" stroke="#00C987" strokeWidth="1.4" />
+        <circle cx="90" cy="48" r="7" fill="#090C12" stroke="#42C8E8" strokeWidth="1.6" />
+        <circle cx="90" cy="48" r="2.5" fill="#00C987" />
+      </svg>
+    );
+  }
+  if (variant === 'regime') {
+    return (
+      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="#090C12" stroke="#253344" />
+        <circle cx="90" cy="48" r="34" fill="none" stroke="#253344" strokeDasharray="3 3" />
+        <circle cx="90" cy="48" r="22" fill="none" stroke="#42C8E8" strokeWidth="1.3" opacity="0.8" />
+        <path d="M90 12v72M54 48h72" stroke="#1E2939" strokeWidth="1" />
+        <polygon points="90,20 116,44 102,72 68,62" fill="rgba(0,201,135,0.16)" stroke="#00C987" strokeWidth="1.5" />
+        <circle cx="90" cy="20" r="2.5" fill="#D6B36A" />
+        <circle cx="116" cy="44" r="2.5" fill="#42C8E8" />
+      </svg>
+    );
+  }
   if (variant === 'globe') {
     return (
       <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="1" y="1" width="178" height="94" rx="4" fill="#0B1117" stroke="#293744" />
-        <circle cx="90" cy="48" r="34" fill="none" stroke="#21C6A5" strokeWidth="1.2" opacity="0.7" />
-        <ellipse cx="90" cy="48" rx="18" ry="34" fill="none" stroke="#38BDF8" strokeWidth="1" opacity="0.6" />
-        <ellipse cx="90" cy="48" rx="34" ry="12" fill="none" stroke="#C9A45C" strokeWidth="1" opacity="0.6" />
-        <line x1="20" y1="48" x2="160" y2="48" stroke="#293744" strokeDasharray="3 3" />
-        <circle cx="74" cy="36" r="3" fill="#21C6A5" />
-        <circle cx="108" cy="54" r="3" fill="#C9A45C" />
-        <circle cx="90" cy="22" r="2.5" fill="#38BDF8" />
-        <polyline points="22,78 46,66 72,70 100,44 128,50 158,28" fill="none" stroke="#20C997" strokeWidth="1.6" />
+        <rect x="1" y="1" width="178" height="94" rx="4" fill="#090C12" stroke="#253344" />
+        <circle cx="90" cy="48" r="34" fill="none" stroke="#00C987" strokeWidth="1.2" opacity="0.7" />
+        <ellipse cx="90" cy="48" rx="18" ry="34" fill="none" stroke="#42C8E8" strokeWidth="1" opacity="0.6" />
+        <ellipse cx="90" cy="48" rx="34" ry="12" fill="none" stroke="#D6B36A" strokeWidth="1" opacity="0.6" />
+        <line x1="20" y1="48" x2="160" y2="48" stroke="#253344" strokeDasharray="3 3" />
+        <circle cx="74" cy="36" r="3" fill="#00C987" />
+        <circle cx="108" cy="54" r="3" fill="#D6B36A" />
+        <circle cx="90" cy="22" r="2.5" fill="#42C8E8" />
+        <polyline points="22,78 46,66 72,70 100,44 128,50 158,28" fill="none" stroke="#00C987" strokeWidth="1.6" />
       </svg>
     );
   }

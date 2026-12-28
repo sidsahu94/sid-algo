@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
+import { AssetEmblem } from '../Shell/Icons.jsx';
 
-export function AlertsLedgerView({ onNotice }) {
+export function AlertsLedgerView({ onOpenChart, onNotice }) {
   const [rules, setRules] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [deliveryLogs, setDeliveryLogs] = useState([]);
@@ -11,6 +12,10 @@ export function AlertsLedgerView({ onNotice }) {
   const [auditLogs, setAuditLogs] = useState([]);
   const [checklist, setChecklist] = useState(null);
   const [explained, setExplained] = useState(null);
+  const [selectedAlert, setSelectedAlert] = useState(null);
+  const [soundChime, setSoundChime] = useState(() => {
+    try { return localStorage.getItem('sid_alert_sound_v1') !== '0'; } catch { return true; }
+  });
 
   const [newRule, setNewRule] = useState({
     name: 'Breakout Confluence Alert',
@@ -177,6 +182,18 @@ export function AlertsLedgerView({ onNotice }) {
           </span>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !soundChime;
+              setSoundChime(next);
+              try { localStorage.setItem('sid_alert_sound_v1', next ? '1' : '0'); } catch {}
+              onNotice?.(next ? 'Alert audio chimes enabled' : 'Alert audio chimes muted', 'info');
+            }}
+            className="btn"
+          >
+            Sound: {soundChime ? 'ON' : 'MUTED'}
+          </button>
           <button type="button" onClick={handleVerifyChain} className="btn btn-primary">Verify SHA-256 Ledger</button>
           <button type="button" onClick={handleDownloadBackup} className="btn">Export Backup JSON</button>
           <label className="btn" style={{ cursor: 'pointer' }}>
@@ -256,15 +273,39 @@ export function AlertsLedgerView({ onNotice }) {
 
       {/* Row 2: Notifications & Delivery Telemetry */}
       <div className="responsive-2col">
-        <div className="card" style={{ maxHeight: '240px', overflowY: 'auto' }}>
+        <div className="card" style={{ maxHeight: '260px', overflowY: 'auto' }}>
           <h4 style={{ fontSize: '12px', fontWeight: 700, textTransform: 'uppercase', marginBottom: '8px', color: 'var(--accent-amber)' }}>
             Fired Notifications ({notifications.length})
           </h4>
           {notifications.map(n => (
-            <div key={n.id} style={{ padding: '6px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', marginBottom: '5px', fontSize: '11px' }}>
-              <div style={{ fontWeight: 600 }}>{n.message}</div>
-              <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()} · {n.urgency}</div>
-            </div>
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => setSelectedAlert(n)}
+              style={{
+                width: '100%',
+                textAlign: 'left',
+                padding: '8px 10px',
+                background: 'var(--bg-secondary)',
+                border: '1px solid var(--border-color)',
+                borderRadius: '3px',
+                marginBottom: '6px',
+                fontSize: '11px',
+                color: 'var(--text-main)',
+                cursor: 'pointer',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                touchAction: 'manipulation'
+              }}
+            >
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontWeight: 600 }}>{n.message}</div>
+                <div className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)', marginTop: '2px' }}>{new Date(n.timestamp).toLocaleTimeString()} · {n.urgency || 'INFO'}</div>
+              </div>
+              <span style={{ fontSize: '10px', color: 'var(--accent-cyan)', flexShrink: 0 }}>Inspect →</span>
+            </button>
           ))}
           {notifications.length === 0 && <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>No notifications fired yet.</div>}
         </div>
@@ -388,6 +429,41 @@ export function AlertsLedgerView({ onNotice }) {
           ))}
         </div>
       </div>
+
+      {/* Alert Detail Inspection Modal */}
+      {selectedAlert && (
+        <div className="modal-backdrop" onClick={() => setSelectedAlert(null)}>
+          <div role="dialog" aria-modal="true" aria-labelledby="alert-detail-title" className="modal-panel" style={{ maxWidth: '480px', display: 'flex', flexDirection: 'column', gap: '12px' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {selectedAlert.symbol && <AssetEmblem symbol={selectedAlert.symbol} size={22} />}
+                <h3 id="alert-detail-title" style={{ fontSize: '15px', fontWeight: 600 }}>Alert Trigger Detail</h3>
+              </div>
+              <button type="button" onClick={() => setSelectedAlert(null)} className="btn" style={{ minHeight: '28px', padding: '4px 10px' }}>Close</button>
+            </div>
+            <div style={{ fontSize: '13px', fontWeight: 600 }}>{selectedAlert.message || selectedAlert.condition}</div>
+            <div className="mono" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', fontSize: '11px', background: 'var(--bg-card)', padding: '10px', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
+              <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>SYMBOL</span>{selectedAlert.symbol || '--'}</div>
+              <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>URGENCY</span>{selectedAlert.urgency || 'STANDARD'}</div>
+              <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>TRIGGERED AT</span>{selectedAlert.timestamp ? new Date(selectedAlert.timestamp).toLocaleString() : '--'}</div>
+              <div><span style={{ color: 'var(--text-muted)', display: 'block', fontSize: '10px' }}>RULE / CHANNEL</span>{selectedAlert.ruleId || 'IN_APP'}</div>
+            </div>
+            {onOpenChart && selectedAlert.symbol && (
+              <button
+                type="button"
+                onClick={() => {
+                  const sym = selectedAlert.symbol;
+                  setSelectedAlert(null);
+                  onOpenChart(sym);
+                }}
+                className="btn btn-primary"
+              >
+                Open {selectedAlert.symbol} Live Chart
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

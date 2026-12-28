@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
+import { AssetEmblem, SidCgiGraphic } from '../Shell/Icons.jsx';
 
 export function PaperDesk({
   selectedSymbol,
@@ -13,6 +14,7 @@ export function PaperDesk({
   onSetOperatingMode,
   onToggleAutoTrader,
   onRefreshPortfolio,
+  onOpenChart,
   onNotice
 }) {
   const plan = analysis?.signal?.tradePlan;
@@ -515,8 +517,53 @@ export function PaperDesk({
   const riskPctEstimate = currentBudget > 0 ? Number(((currentMaxLoss / currentBudget) * 100).toFixed(2)) : 1.0;
   const riskLevelLabel = riskPctEstimate <= 1.0 ? 'LOW' : (riskPctEstimate <= 2.5 ? 'MODERATE' : 'ELEVATED');
 
+  const equityVal = Number(portfolio?.equity ?? 25000);
+  const cashVal = Number(portfolio?.cash ?? equityVal);
+  const usedMarginVal = Number(exposure?.usedMargin ?? Math.max(0, equityVal - cashVal));
+  const openPnl = (portfolio?.positions || []).reduce((acc, p) => acc + Number(p.unrealizedPnl || 0), 0);
+  const cashPct = equityVal > 0 ? Math.min(100, Math.max(0, Math.round((cashVal / equityVal) * 100))) : 100;
+  const deployedPct = Math.max(0, 100 - cashPct);
+  const ringR = 26;
+  const ringC = 2 * Math.PI * ringR;
+  const deployedStroke = (deployedPct / 100) * ringC;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
+      {/* Wealth Management & Allocation Ring Header */}
+      <div className="sid-band sid-band-petrol" style={{ border: '1px solid var(--border-strong)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+          <svg width="68" height="68" viewBox="0 0 68 68" aria-label={`Cash ${cashPct}%, Allocated Margin ${deployedPct}%`} role="img" style={{ flexShrink: 0 }}>
+            <circle cx="34" cy="34" r={ringR} fill="none" stroke="var(--accent-cyan)" strokeWidth="7" opacity="0.28" />
+            <circle
+              cx="34"
+              cy="34"
+              r={ringR}
+              fill="none"
+              stroke="var(--accent-gold)"
+              strokeWidth="7"
+              strokeDasharray={`${deployedStroke} ${ringC}`}
+              transform="rotate(-90 34 34)"
+            />
+            <text x="34" y="37" textAnchor="middle" fill="var(--text-main)" fontSize="11" fontWeight="600" fontFamily="IBM Plex Mono, monospace">
+              {deployedPct}%
+            </text>
+          </svg>
+          <div>
+            <div className="sid-eyebrow">Wealth &amp; Risk Allocation</div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', flexWrap: 'wrap', marginTop: '2px' }}>
+              <span className="sid-price-hero">${equityVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+              <span className="mono" style={{ fontSize: '13px', fontWeight: 600, color: openPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                {openPnl >= 0 ? `+$${openPnl.toFixed(2)}` : `-$${Math.abs(openPnl).toFixed(2)}`} open P&amp;L
+              </span>
+            </div>
+            <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+              Available Cash: ${cashVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({cashPct}%) · Deployed Margin: ${usedMarginVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({deployedPct}%)
+            </div>
+          </div>
+        </div>
+        <SidCgiGraphic variant="vault" width={118} height={60} />
+      </div>
+
       {/* Clean Simple Strategy & Risk Summary Card */}
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
@@ -932,8 +979,18 @@ export function PaperDesk({
                   return (
                   <tr key={pos.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
                     <td style={{ padding: '8px' }}>
-                      <div style={{ fontWeight: 700 }}>{pos.symbol}</div>
-                      <span style={{ fontSize: '9px', color: 'var(--accent-cyan)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <AssetEmblem symbol={pos.symbol} size={18} />
+                        <button
+                          type="button"
+                          onClick={() => onOpenChart?.(pos.symbol)}
+                          style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', fontWeight: 700, cursor: 'pointer', padding: 0, textAlign: 'left' }}
+                          title={`Inspect ${pos.symbol} live chart`}
+                        >
+                          {pos.symbol}
+                        </button>
+                      </div>
+                      <span style={{ fontSize: '9px', color: 'var(--text-muted)' }}>
                         {pos.source || 'PAPER'} {pos.breakevenLocked ? '• PROFIT LOCKED' : ''} {trailEnabled ? '• AUTO TRAIL' : ''}
                       </span>
                     </td>

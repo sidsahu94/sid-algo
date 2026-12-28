@@ -650,10 +650,21 @@ export function App() {
               <button type="button" onClick={() => { setNotifMenuOpen(false); navigate('/alerts'); }} style={{ background: 'none', border: 'none', color: 'var(--accent-cyan)', cursor: 'pointer', fontSize: '11px' }}>Open Alerts</button>
             </div>
             {recentNotifications.length > 0 ? recentNotifications.slice(0, 5).map((n) => (
-              <div key={n.id} style={{ padding: '8px', background: 'var(--bg-card)', borderRadius: '3px' }}>
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => {
+                  setNotifMenuOpen(false);
+                  if (n.symbol) handleSelectSymbolSynced(n.symbol, '/charts');
+                  else navigate('/alerts');
+                }}
+                style={{ width: '100%', textAlign: 'left', padding: '8px', background: 'var(--bg-card)', border: '1px solid var(--border-color)', borderRadius: '3px', color: 'var(--text-main)', cursor: 'pointer' }}
+              >
                 <div style={{ fontWeight: 500 }}>{n.message}</div>
-                <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{new Date(n.timestamp).toLocaleTimeString()}</div>
-              </div>
+                <div className="mono" style={{ fontSize: '11px', color: 'var(--accent-cyan)', marginTop: '2px' }}>
+                  {new Date(n.timestamp).toLocaleTimeString()}{n.symbol ? ` · Open ${n.symbol} Chart →` : ''}
+                </div>
+              </button>
             )) : <div style={{ color: 'var(--text-muted)' }}>No notifications triggered yet.</div>}
           </div>
         )}
@@ -901,6 +912,11 @@ export function App() {
 
               {currentRoute.view === 'SCANNER' && (
                 <ScannerView
+                  onOpenChart={(sym, tf) => {
+                    setSelectedSymbol(sym);
+                    if (tf) setSelectedTimeframe(tf);
+                    navigate('/charts', { symbol: sym, tf: tf || selectedTimeframe });
+                  }}
                   onSelectSymbol={(sym, tf) => {
                     setSelectedSymbol(sym);
                     if (tf) setSelectedTimeframe(tf);
@@ -921,12 +937,12 @@ export function App() {
               )}
 
               {currentRoute.view === 'RESEARCH' && <ResearchView candles={candles} symbol={selectedSymbol} analysis={analysis} prefillPlan={tmPrefill} onNotice={pushToast} />}
-              {currentRoute.view === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={lastMessageTs} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onNotice={pushToast} />}
+              {currentRoute.view === 'PAPER' && <PaperDesk selectedSymbol={selectedSymbol} analysis={analysis} portfolio={paperPortfolio} autoTraderStatus={autoTraderStatus} executionState={executionState} wsStatus={wsStatus} lastMessageTs={lastMessageTs} prefillTicket={paperPrefill} onSetOperatingMode={setOperatingMode} onToggleAutoTrader={toggleAutoTrader} onRefreshPortfolio={refreshPortfolio} onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
               {currentRoute.view === 'REPLAY' && <ReplayView candles={candles} symbol={selectedSymbol} timeframe={selectedTimeframe} onNotice={pushToast} />}
               {currentRoute.view === 'JOURNAL' && <JournalView onNotice={pushToast} />}
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
-              {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} lastEmaAlert={lastEmaAlert} onOpenObserver={() => navigate('/ema-observer')} onNotice={pushToast} />}
-              {currentRoute.view === 'ALERTS' && <AlertsLedgerView onNotice={pushToast} />}
+              {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} lastEmaAlert={lastEmaAlert} onOpenObserver={() => navigate('/ema-observer')} onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
+              {currentRoute.view === 'ALERTS' && <AlertsLedgerView onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
               {currentRoute.view === 'EMA_OBSERVER' && (
                 <EmaObserverView
                   watchlist={watchlist}
@@ -938,7 +954,7 @@ export function App() {
                   onNotice={pushToast}
                 />
               )}
-              {currentRoute.view === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} />}
+              {currentRoute.view === 'AI_OFFICER' && <AiView selectedSymbol={selectedSymbol} analysis={analysis} chatMessages={chatMessages} setChatMessages={setChatMessages} onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} />}
               {currentRoute.view === 'HELP' && <HelpCentreView onNavigate={navigate} initialTopicId={helpTopicId} onReplayOnboarding={() => navigate('/onboarding')} />}
               {currentRoute.view === 'SETTINGS' && (
                 <SettingsView
