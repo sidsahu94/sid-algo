@@ -10,6 +10,7 @@ const SETTINGS_SECTIONS = [
 ];
 
 export function SettingsView({
+  authenticated = true,
   theme,
   onToggleTheme,
   userPrefs,
@@ -30,6 +31,7 @@ export function SettingsView({
   });
 
   const loadVault = async () => {
+    if (!authenticated) return;
     try {
       const res = await fetch('/api/vault/brokers', { credentials: 'include' });
       if (res.status === 401) {
@@ -44,7 +46,7 @@ export function SettingsView({
 
   useEffect(() => {
     loadVault();
-  }, []);
+  }, [authenticated]);
 
   const handleSaveVaultBroker = async (e) => {
     e.preventDefault();

@@ -153,6 +153,7 @@ export function EmaObserverChart({
     const themeCanvasBg = rootStyles?.getPropertyValue('--bg-canvas')?.trim() || '#070A0F';
     const themeGridColor = rootStyles?.getPropertyValue('--border-color')?.trim() || '#1E2A38';
     const themeMutedColor = rootStyles?.getPropertyValue('--text-muted')?.trim() || '#788695';
+    const themeEma200 = rootStyles?.getPropertyValue('--ema200-text')?.trim() || '#FFFFFF';
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = themeCanvasBg;
@@ -206,8 +207,8 @@ export function EmaObserverChart({
       ctx.fillRect(x - candleWidth / 2, top, candleWidth, bodyH);
     }
 
-    // 200 EMA: Warm Platinum-Gold Official MAGNETIC LINE
-    ctx.strokeStyle = '#EAE6DC';
+    // 200 EMA: High-Contrast MAGNETIC LINE (#FFFFFF dark mode / #10151B light mode)
+    ctx.strokeStyle = themeEma200;
     ctx.lineWidth = 2.2;
     ctx.beginPath();
     let started200 = false;
@@ -224,9 +225,14 @@ export function EmaObserverChart({
     }
     ctx.stroke();
     if (last200X != null && last200Y != null && last200Y > 12 && last200Y < chartHeight - 8) {
-      ctx.fillStyle = '#EAE6DC';
       ctx.font = 'bold 9px IBM Plex Mono, monospace';
-      ctx.fillText('200 MAG', Math.min(chartWidth - 48, last200X + 4), last200Y - 4);
+      const magLabel = 'MAGNETIC LINE';
+      const tw = ctx.measureText(magLabel).width;
+      const tx = Math.min(chartWidth - tw - 8, last200X + 4);
+      ctx.fillStyle = themeCanvasBg;
+      ctx.fillRect(tx - 2, last200Y - 12, tw + 4, 11);
+      ctx.fillStyle = themeEma200;
+      ctx.fillText(magLabel, tx, last200Y - 4);
     }
 
     // 10 EMA: Crisp Crimson-Amber Official 10 EMA

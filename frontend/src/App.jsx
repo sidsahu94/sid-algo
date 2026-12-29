@@ -246,6 +246,7 @@ export function App() {
     const item = watchlistRef.current.find((w) => w.symbol === selectedSymbol);
     const isCrypto = item?.assetClass === 'CRYPTO' || /USDT$|BTC|ETH|SOL|XRP|BNB|DOGE|AVAX|ADA|LINK|SUI/i.test(selectedSymbol);
 
+    const isAuth = Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired);
     const fetchLiveDetails = () => {
       if (isCrypto) {
         fetch(`/api/market/${encodeURIComponent(selectedSymbol)}/microstructure`)
@@ -264,10 +265,14 @@ export function App() {
         .then((r) => (r.ok ? r.json() : null))
         .then((j) => { if (active && j) setMtfMatrix(j.data || null); })
         .catch(() => {});
-      fetch(`/api/trades/chart-markers/${encodeURIComponent(selectedSymbol)}`, { credentials: 'include' })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((j) => { if (active) setTradeMarkers(j?.data || null); })
-        .catch(() => {});
+      if (isAuth) {
+        fetch(`/api/trades/chart-markers/${encodeURIComponent(selectedSymbol)}`, { credentials: 'include' })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => { if (active) setTradeMarkers(j?.data || null); })
+          .catch(() => {});
+      } else {
+        setTradeMarkers(null);
+      }
     };
 
     fetchLiveDetails();
@@ -282,7 +287,7 @@ export function App() {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [selectedSymbol, currentRoute.view]);
+  }, [selectedSymbol, currentRoute.view, authState.user, authState.operatorUnlocked, authState.authRequired]);
 
   // Redirect authenticated users away from login/register pages automatically
   useEffect(() => {
@@ -340,8 +345,10 @@ export function App() {
   const loadNotificationsPopover = async () => {
     setNotifMenuOpen((prev) => !prev);
     setUnreadAlerts(0);
+    const isAuth = Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired);
+    if (!isAuth) return;
     try {
-      const r = await fetch('/api/alerts/notifications?limit=8');
+      const r = await fetch('/api/alerts/notifications?limit=8', { credentials: 'include' });
       const j = await r.json();
       if (j.data) setRecentNotifications(j.data);
     } catch {}
@@ -816,6 +823,7 @@ export function App() {
                   lastEmaSnapshot={lastEmaSnapshot}
                   wsStatus={wsStatus}
                   dataHealth={dataHealth}
+                  authenticated={Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired)}
                   userPrefs={userPrefs}
                   user={authState.user}
                   onUpdatePrefs={updateUserPrefs}
@@ -888,6 +896,7 @@ export function App() {
                   paperPortfolio={paperPortfolio}
                   executionState={executionState}
                   wsStatus={wsStatus}
+                  authenticated={Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired)}
                   onSetOperatingMode={setOperatingMode}
                   onRefreshPortfolio={refreshPortfolio}
                   loadAnalysis={loadAnalysis}
@@ -942,7 +951,7 @@ export function App() {
               {currentRoute.view === 'JOURNAL' && <JournalView onNotice={pushToast} />}
               {currentRoute.view === 'MACRO' && <MacroView onNotice={pushToast} />}
               {currentRoute.view === 'NEWS' && <NewsView selectedSymbol={selectedSymbol} candles={candles} lastEmaAlert={lastEmaAlert} onOpenObserver={() => navigate('/ema-observer')} onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
-              {currentRoute.view === 'ALERTS' && <AlertsLedgerView onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
+              {currentRoute.view === 'ALERTS' && <AlertsLedgerView authenticated={Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired)} onOpenChart={(sym) => handleSelectSymbolSynced(sym, '/charts')} onNotice={pushToast} />}
               {currentRoute.view === 'EMA_OBSERVER' && (
                 <EmaObserverView
                   watchlist={watchlist}
@@ -958,6 +967,7 @@ export function App() {
               {currentRoute.view === 'HELP' && <HelpCentreView onNavigate={navigate} initialTopicId={helpTopicId} onReplayOnboarding={() => navigate('/onboarding')} />}
               {currentRoute.view === 'SETTINGS' && (
                 <SettingsView
+                  authenticated={Boolean(authState.user || authState.operatorUnlocked || !authState.authRequired)}
                   theme={theme}
                   onToggleTheme={toggleTheme}
                   userPrefs={userPrefs}

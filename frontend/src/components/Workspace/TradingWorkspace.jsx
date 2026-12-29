@@ -37,6 +37,7 @@ export function TradingWorkspace({
   paperPortfolio,
   executionState,
   wsStatus = 'connected',
+  authenticated = true,
   onSetOperatingMode,
   onRefreshPortfolio,
   loadAnalysis,
@@ -190,12 +191,12 @@ export function TradingWorkspace({
   }, [splitChartMode, secondarySymbol, selectedTimeframe]);
 
   useEffect(() => {
-    if (!drawerOpen || drawerTab !== 'PERFORMANCE') return;
+    if (!authenticated || !drawerOpen || drawerTab !== 'PERFORMANCE') return;
     fetch('/api/strategies/performance', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j?.data) setStratPerf(j.data); })
       .catch(() => {});
-  }, [drawerOpen, drawerTab]);
+  }, [authenticated, drawerOpen, drawerTab]);
 
   const startColResize = (side) => (e) => {
     e.preventDefault();

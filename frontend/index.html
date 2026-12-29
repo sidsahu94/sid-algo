@@ -22,7 +22,12 @@
         padding: 24px; text-align: center;
       }
       #sid-boot-splash img { width: min(216px, 58vw); height: auto; object-fit: contain; margin-bottom: 16px; border-radius: 3px; }
-      #sid-boot-splash .tagline { font-size: 12px; letter-spacing: 0.04em; color: #788695; margin-bottom: 16px; }
+      #sid-boot-splash .tagline { font-size: 12px; letter-spacing: 0.04em; color: #788695; margin-bottom: 16px; position: relative; min-height: 18px; }
+      #sid-boot-splash .tagline-slow {
+        display: block; font-size: 11px; color: #94A3B8; margin-top: 6px;
+        opacity: 0; animation: sidSlowWarmup 0.4s ease 3.5s forwards;
+      }
+      @keyframes sidSlowWarmup { to { opacity: 1; } }
       #sid-boot-splash .bar { width: 160px; height: 2px; background: #121A24; overflow: hidden; border-radius: 2px; }
       #sid-boot-splash .bar::after {
         content: ""; display: block; width: 48%; height: 100%;
@@ -32,13 +37,17 @@
       @keyframes sidSplash { 0% { transform: translateX(-100%); } 100% { transform: translateX(220%); } }
       @media (prefers-reduced-motion: reduce) {
         #sid-boot-splash .bar::after { animation: none; transform: translateX(0); width: 100%; }
+        #sid-boot-splash .tagline-slow { animation: none; opacity: 1; }
       }
     </style>
   </head>
   <body>
     <div id="sid-boot-splash" role="status" aria-label="Loading SID ALGO" style="position:fixed;inset:0;z-index:9999;">
       <img src="/logo-sid-algo.png" width="216" height="96" alt="SID ALGO Quantitative Intelligence" />
-      <div class="tagline">Initializing workstation…</div>
+      <div class="tagline" id="sid-boot-status">
+        Initializing workstation…
+        <span class="tagline-slow">Waking quantitative feed server &amp; syncing live bars…</span>
+      </div>
       <div class="bar"></div>
     </div>
     <div id="root"></div>

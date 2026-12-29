@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Icon } from '../Shell/Icons.jsx';
 
-const PREVIEW_SYMBOLS = ['BTCUSDT', 'XAUUSD', 'ETHUSDT', 'EURUSD'];
+const PREVIEW_SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'XAGUSD', 'EURUSD'];
 
 const MARKET_ROWS = [
   { group: 'Crypto Spot & Perp', symbols: 'BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT, XRPUSDT', math: '1.0x multiplier, L2 depth, live exchange Bid x Ask footprint' },
@@ -40,7 +40,7 @@ export function LandingPage({
   canInstallPwa
 }) {
   const [openFaq, setOpenFaq] = useState(0);
-  const [previewSymbol, setPreviewSymbol] = useState('BTCUSDT');
+  const [previewSymbol, setPreviewSymbol] = useState('XAUUSD');
   const [watchlistRows, setWatchlistRows] = useState([]);
   const [liveAnalysis, setLiveAnalysis] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(true);

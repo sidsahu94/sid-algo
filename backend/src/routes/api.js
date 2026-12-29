@@ -800,15 +800,31 @@ apiRouter.get('/watchlist', (req, res) => {
     const spec = getSymbolSpec(symbol);
     const diag = dataHealthTracker.getSymbolDiagnostics(symbol);
     const analysis = db.getAnalysis(symbol, '5m') || db.getAnalysis(symbol, '1m');
+    const bars5m = db.getCandles(symbol, '5m', 30);
+    const currentPrice = tick ? tick.price : (analysis?.currentPrice || (bars5m.length ? bars5m[bars5m.length - 1].close : null));
+
+    let computedChangePct = tick?.changePct ?? analysis?.changePct ?? null;
+    if (computedChangePct == null && bars5m.length >= 2 && bars5m[0].open > 0 && Number.isFinite(currentPrice)) {
+      computedChangePct = Number((((currentPrice - bars5m[0].open) / bars5m[0].open) * 100).toFixed(2));
+    }
+
+    let volatilityPct = null;
+    if (bars5m.length >= 4 && Number.isFinite(currentPrice) && currentPrice > 0) {
+      const hi = Math.max(...bars5m.map(b => b.high));
+      const lo = Math.min(...bars5m.map(b => b.low));
+      volatilityPct = Number((((hi - lo) / currentPrice) * 100).toFixed(2));
+    }
 
     return {
       symbol,
       name: spec.name,
       assetClass: spec.assetClass,
       pricePrecision: spec.pricePrecision,
-      price: tick ? tick.price : (analysis?.currentPrice || null),
-      changePct: tick?.changePct ?? analysis?.changePct ?? null,
-      timestamp: tick ? tick.timestamp : null,
+      price: currentPrice,
+      changePct: computedChangePct,
+      volatilityPct,
+      trend: analysis?.structure?.trend || null,
+      timestamp: tick ? tick.timestamp : (bars5m.length ? bars5m[bars5m.length - 1].timestamp : null),
       dataHealth: diag.known ? diag.score : (analysis?.dataHealth ?? 0),
       dataMode: diag.known ? diag.dataMode : (tick?.dataMode || analysis?.dataMode || (tick ? 'LIVE' : 'OFFLINE')),
       feed: tick?.feed || analysis?.feed || null,

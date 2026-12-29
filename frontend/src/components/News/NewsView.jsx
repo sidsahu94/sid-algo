@@ -234,7 +234,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
       {(activeSection === 'ALL' || activeSection === 'SEC') && secFacts && (
         <section className="sid-band" style={{ padding: '12px 20px', background: 'var(--bg-card)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: secFacts.available ? '10px' : '4px' }}>
-            <strong style={{ fontSize: '13px', color: 'var(--accent-sky)' }}>SEC EDGAR XBRL Fundamentals ({secFacts.symbol})</strong>
+            <strong style={{ fontSize: '13px', color: 'var(--accent-sky)' }}>SEC EDGAR XBRL Fundamentals ({secFacts.symbol || selectedSymbol})</strong>
             <span className="badge" style={{ fontSize: '10px', background: secFacts.available ? 'rgba(0, 201, 135, 0.14)' : 'var(--bg-secondary)', color: secFacts.available ? 'var(--accent-green)' : 'var(--text-muted)' }}>
               {secFacts.available ? `CIK ${secFacts.cik}` : 'NON-SEC / UNAVAILABLE'}
             </span>
@@ -379,9 +379,16 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
 
           {(activeSection === 'ALL' || activeSection === 'CALENDAR') && (
             <div className="sid-split-right" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
-                Economic Calendar &amp; Market Reactions ({calSource || 'UNAVAILABLE'})
-              </h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <h3 style={{ fontSize: '13px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+                  Economic Calendar &amp; Market Reactions ({calSource || 'UNAVAILABLE'})
+                </h3>
+                {!loading && (calSource === 'UNAVAILABLE' || filteredCalendar.length === 0) && (
+                  <button type="button" onClick={loadFeed} className="btn" style={{ minHeight: '26px', padding: '3px 9px', fontSize: '11px' }}>
+                    Retry Calendar
+                  </button>
+                )}
+              </div>
               {loading && filteredCalendar.length === 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <div className="skeleton" style={{ height: '64px' }} />
@@ -398,28 +405,66 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                       }
                     : computeObservedEventMove(evt.scheduledTime);
                   const isFuture = evt.scheduledTime > Date.now();
+                  const horizonBars = iw
+                    ? [
+                        { label: '+15m', val: iw.move15mPct },
+                        { label: '+30m', val: iw.move30mPct },
+                        { label: '+60m', val: iw.move60mPct }
+                      ]
+                    : [];
+                  const maxHorizonMag = Math.max(
+                    0.15,
+                    ...horizonBars.map((b) => (Number.isFinite(Number(b.val)) ? Math.abs(Number(b.val)) : 0))
+                  );
                   return (
-                    <div key={evt.id} style={{ padding: '10px 12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '3px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '13px' }}>{evt.event}</div>
-                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                          {evt.currency} · {new Date(evt.scheduledTime).toLocaleString()} · Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
-                          {evt.surprise != null && (
-                            <span style={{ marginLeft: '6px', color: evt.surprise >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
-                              (Surprise: {evt.surprise >= 0 ? '+' : ''}{evt.surprise})
-                            </span>
-                          )}
+                    <div key={evt.id} style={{ padding: '10px 12px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '3px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: '13px' }}>{evt.event}</div>
+                          <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                            {evt.currency} · {new Date(evt.scheduledTime).toLocaleString()} · Actual: <strong>{evt.actual || (isFuture ? 'Pending' : '--')}</strong> | Forecast: {evt.forecast || '--'} | Prev: {evt.previous || '--'}
+                            {evt.surprise != null && (
+                              <span style={{ marginLeft: '6px', color: evt.surprise >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontWeight: 600 }}>
+                                (Surprise: {evt.surprise >= 0 ? '+' : ''}{evt.surprise})
+                              </span>
+                            )}
+                          </div>
+                          <div className="mono" style={{ fontSize: '11px', color: obs.pct != null ? (obs.pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--text-muted)', marginTop: '4px' }}>
+                            {obs.label}
+                          </div>
                         </div>
-                        <div className="mono" style={{ fontSize: '11px', color: obs.pct != null ? (obs.pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)') : 'var(--text-muted)', marginTop: '4px' }}>
-                          {obs.label}
-                        </div>
+                        <span className="badge" style={{
+                          background: evt.impact === 'RED' ? 'rgba(255, 93, 104, 0.16)' : 'rgba(214, 179, 106, 0.16)',
+                          color: evt.impact === 'RED' ? 'var(--accent-red)' : 'var(--accent-gold)'
+                        }}>
+                          {evt.impact}
+                        </span>
                       </div>
-                      <span className="badge" style={{
-                        background: evt.impact === 'RED' ? 'rgba(255, 93, 104, 0.16)' : 'rgba(214, 179, 106, 0.16)',
-                        color: evt.impact === 'RED' ? 'var(--accent-red)' : 'var(--accent-gold)'
-                      }}>
-                        {evt.impact}
-                      </span>
+                      {horizonBars.some((b) => Number.isFinite(Number(b.val))) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px', paddingTop: '6px', borderTop: '1px solid var(--border-color)' }}>
+                          {horizonBars.map((b) => {
+                            const num = Number(b.val);
+                            const valid = Number.isFinite(num);
+                            const widthPct = valid ? Math.min(100, Math.max(8, (Math.abs(num) / maxHorizonMag) * 100)) : 0;
+                            const barColor = !valid ? 'var(--text-muted)' : (num >= 0 ? 'var(--accent-green)' : 'var(--accent-red)');
+                            return (
+                              <div key={b.label} style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', fontVariantNumeric: 'tabular-nums' }}>
+                                  <span style={{ color: 'var(--text-muted)' }}>{b.label}</span>
+                                  <span style={{ color: barColor, fontWeight: 700 }}>
+                                    {valid ? `${num >= 0 ? '+' : ''}${num}%` : '--'}
+                                  </span>
+                                </div>
+                                <div style={{ height: '4px', width: '100%', background: 'var(--bg-secondary)', borderRadius: '2px', overflow: 'hidden' }}>
+                                  {valid && (
+                                    <div style={{ height: '100%', width: `${widthPct}%`, background: barColor }} />
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
                   );
                 })}

@@ -166,6 +166,11 @@ export function EmaObserverView({
 
   const loadAlerts = useCallback(async () => {
     setAlertsError(null);
+    if (!authenticated) {
+      setAlertsAuthRequired(true);
+      setAlertsList([]);
+      return;
+    }
     try {
       const params = new URLSearchParams();
       if (alertSymbolFilter !== 'ALL') params.set('symbol', alertSymbolFilter);
@@ -197,7 +202,7 @@ export function EmaObserverView({
     } catch (err) {
       setAlertsError(err?.message || 'Unable to load alert history');
     }
-  }, [alertSymbolFilter, alertTfFilter, alertCategory, alertEmaFilter, alertRegimeFilter, alertDeliveryFilter, alertStateFilter, alertDateFilter]);
+  }, [authenticated, alertSymbolFilter, alertTfFilter, alertCategory, alertEmaFilter, alertRegimeFilter, alertDeliveryFilter, alertStateFilter, alertDateFilter]);
 
   useEffect(() => {
     loadStatus();
@@ -428,7 +433,7 @@ export function EmaObserverView({
             { label: 'Candle Behaviour Scanner', active: cfg?.active && cfg.enableCandlePatterns !== false },
             { label: 'Multi-Timeframe Alerts', active: cfg?.active && (cfg?.timeframes?.length || 0) > 0, detail: (cfg?.timeframes || []).join(', ') }
           ].map((mod) => (
-            <div key={mod.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
+            <div key={mod.label} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 10px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)', fontSize: '11px' }}>
               <div>
                 <div style={{ fontWeight: 600, color: 'var(--text-main)' }}>{mod.label}</div>
                 {mod.detail && <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{mod.detail}</div>}
@@ -439,6 +444,61 @@ export function EmaObserverView({
             </div>
           ))}
         </div>
+
+        {/* 7-Stage Magnetic Line Lifecycle Strip */}
+        {(() => {
+          const activeSnaps = cards.map((c) => c.primary).filter(Boolean);
+          const signalTexts = [
+            lastEmaAlert?.title || '',
+            lastEmaAlert?.category || '',
+            ...alertsList.slice(0, 8).map((a) => `${a.category || ''} ${a.title || ''}`),
+            ...activeSnaps.map((s) => `${s.proximityStatus || ''} ${s.interactionState?.ema200?.lifecycleState || ''} ${s.emaRelationship?.alignment || ''}`)
+          ].join(' ').toUpperCase();
+          const stages = [
+            { id: 'EMA10_APPROACH_200', label: '1. EMA 10 Approaching 200', hit: signalTexts.includes('CONVERGING') || signalTexts.includes('EMA10_APPROACHING_200') || activeSnaps.some((s) => s.emaRelationship?.available && Math.abs(s.emaRelationship.spreadPct) < 0.2) },
+            { id: 'PRICE_APPROACH_200', label: '2. Price Approaching 200', hit: signalTexts.includes('APPROACHING') || signalTexts.includes('NEAR_MAGNETIC') || activeSnaps.some((s) => Number.isFinite(s.ema200?.distance?.pctDistance) && Math.abs(s.ema200.distance.pctDistance) <= 0.35) },
+            { id: 'TOUCH_200', label: '3. Touch', hit: signalTexts.includes('TOUCH_200') || signalTexts.includes('TOUCHED') },
+            { id: 'REJECTION_200', label: '4. Rejection', hit: signalTexts.includes('REJECTION_200') || signalTexts.includes('REJECTION') },
+            { id: 'CROSS_200', label: '5. Cross', hit: signalTexts.includes('CROSS_200') || signalTexts.includes('CROSSOVER') },
+            { id: 'BREAK_SUSTAIN', label: '6. Break & Sustain', hit: signalTexts.includes('SUSTAIN') || signalTexts.includes('BREAK_AND_SUSTAIN') },
+            { id: 'FAILED_SUSTAIN', label: '7. Failed Sustain', hit: signalTexts.includes('FAILED_SUSTAIN') || signalTexts.includes('FAILED SUSTAIN') }
+          ];
+          return (
+            <div style={{ marginTop: '8px', padding: '8px 10px', background: 'var(--bg-primary)', border: '1px solid var(--border-color)', borderRadius: '4px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.06em', color: 'var(--ema200-text)' }}>
+                  200 EMA MAGNETIC LINE LIFECYCLE
+                </span>
+                <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                  Red 10 EMA + Magnetic 200 EMA live telemetry states
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '6px' }}>
+                {stages.map((st) => (
+                  <div
+                    key={st.id}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '3px',
+                      border: `1px solid ${st.hit ? 'var(--ema200-text)' : 'var(--border-color)'}`,
+                      background: st.hit ? 'rgba(234, 229, 218, 0.08)' : 'var(--bg-secondary)',
+                      fontSize: '10px',
+                      fontWeight: st.hit ? 700 : 500,
+                      color: st.hit ? 'var(--ema200-text)' : 'var(--text-muted)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '4px'
+                    }}
+                  >
+                    <span>{st.label}</span>
+                    {st.hit && <span style={{ fontSize: '9px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)' }}>LIVE</span>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Plain-English Beginner Orientation Accordion */}
         <details open={isBeginner} style={{ marginTop: '10px', padding: '8px 12px', background: 'var(--bg-secondary)', borderRadius: '6px', border: '1px solid var(--border-color)', fontSize: '12px' }}>

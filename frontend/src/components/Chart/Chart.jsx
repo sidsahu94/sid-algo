@@ -196,9 +196,10 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
 
     const rootStyles = typeof document !== 'undefined' ? getComputedStyle(document.documentElement) : null;
     const themeCanvasBg = rootStyles?.getPropertyValue('--bg-canvas')?.trim() || '#070A0F';
+    const themeSubBg = rootStyles?.getPropertyValue('--bg-secondary')?.trim() || '#141A23';
     const themeGridColor = rootStyles?.getPropertyValue('--border-color')?.trim() || '#1E2A38';
     const themeMutedColor = rootStyles?.getPropertyValue('--text-muted')?.trim() || '#788695';
-    const themeEma200 = rootStyles?.getPropertyValue('--ema200-text')?.trim() || '#EDF2F6';
+    const themeEma200 = rootStyles?.getPropertyValue('--ema200-text')?.trim() || '#FFFFFF';
 
     ctx.fillStyle = themeCanvasBg;
     ctx.fillRect(0, 0, width, height);
@@ -738,7 +739,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           const tw = ctx.measureText(tag).width;
           const tx = Math.min(chartWidth - tw - 6, lastX + 6);
           const ty = lastY - 3;
-          ctx.fillStyle = 'rgba(9, 13, 18, 0.88)';
+          ctx.fillStyle = themeCanvasBg;
           ctx.fillRect(tx - 2, ty - 9, tw + 4, 12);
           ctx.fillStyle = color;
           ctx.fillText(tag, tx, ty);
@@ -746,7 +747,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       };
       drawSeries(indicatorsMemo.ema20, 'rgba(6, 182, 212, 0.45)', 1.1, [2, 3]);
       drawSeries(indicatorsMemo.ema50, 'rgba(214, 180, 106, 0.45)', 1.1, [4, 4]);
-      drawSeries(indicatorsMemo.ema200, themeEma200, 2.2, [], '200 MAG');
+      drawSeries(indicatorsMemo.ema200, themeEma200, 2.2, [], 'MAGNETIC LINE');
       drawSeries(indicatorsMemo.ema10, '#EF4444', 1.7, [], '10 EMA');
     }
 
@@ -894,9 +895,9 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
     // RSI Sub-Panel
     if (showRsi) {
       const rsiTop = chartHeight + rsiGap;
-      ctx.fillStyle = '#14181D';
+      ctx.fillStyle = themeSubBg;
       ctx.fillRect(0, rsiTop, chartWidth, rsiHeight);
-      ctx.strokeStyle = '#252C35';
+      ctx.strokeStyle = themeGridColor;
       ctx.strokeRect(0, rsiTop, chartWidth, rsiHeight);
 
       const rsiToY = (r) => rsiTop + rsiHeight - (r / 100) * rsiHeight;

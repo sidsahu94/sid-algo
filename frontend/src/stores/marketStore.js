@@ -22,8 +22,8 @@ const DEFAULT_USER_PREFS = {
   showGrid: true,
   showVolume: true,
   sidebarCollapsed: false,
-  favoriteSymbols: ['BTCUSDT', 'XAUUSD', 'XAGUSD', 'EURUSD'],
-  recentSymbols: ['BTCUSDT']
+  favoriteSymbols: ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAGUSD', 'EURUSD', 'GBPUSD'],
+  recentSymbols: ['XAUUSD']
 };
 
 function loadInitialPrefs() {
@@ -50,7 +50,7 @@ function loadInitialUrlMarket() {
 
 export function useMarketStore() {
   const initialUrl = loadInitialUrlMarket();
-  const [selectedSymbol, setSelectedSymbol] = useState(initialUrl.symbol || 'BTCUSDT');
+  const [selectedSymbol, setSelectedSymbol] = useState(initialUrl.symbol || 'XAUUSD');
   const [selectedTimeframe, setSelectedTimeframe] = useState(initialUrl.tf || '5m');
   const [userPrefs, setUserPrefs] = useState(loadInitialPrefs);
   const [watchlist, setWatchlist] = useState([]);
@@ -61,8 +61,8 @@ export function useMarketStore() {
   const [autoTraderStatus, setAutoTraderStatus] = useState(null);
   const [executionState, setExecutionState] = useState(null);
   const [authState, setAuthState] = useState({
-    authRequired: false,
-    authenticated: true,
+    authRequired: true,
+    authenticated: false,
     operatorUnlocked: false,
     user: null,
     sessionLoaded: false,
@@ -100,15 +100,17 @@ export function useMarketStore() {
   const updateUserPrefs = useCallback((patch) => {
     setUserPrefs((prev) => {
       const next = { ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) };
-      fetch('/api/account/preferences', {
-        method: 'PUT',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next)
-      }).catch(() => {});
+      if (authState.user || authState.operatorUnlocked || !authState.authRequired) {
+        fetch('/api/account/preferences', {
+          method: 'PUT',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(next)
+        }).catch(() => {});
+      }
       return next;
     });
-  }, []);
+  }, [authState.user, authState.operatorUnlocked, authState.authRequired]);
 
   const selectInstrument = useCallback((sym) => {
     const clean = String(sym || '').toUpperCase().trim();
@@ -538,7 +540,7 @@ export function useMarketStore() {
       const session = await refreshAuthSession();
       refreshWatchlist();
       refreshExecutionState();
-      if (!session?.authRequired || session?.authenticated) {
+      if (session && (!session.authRequired || session.authenticated)) {
         refreshPortfolio();
         refreshAutoTrader();
       }
@@ -605,7 +607,7 @@ export function useMarketStore() {
             wasDisconnectedRef.current = false;
             loadCandles(selectedSymbolRef.current, selectedTimeframeRef.current);
             loadAnalysis(selectedSymbolRef.current, selectedTimeframeRef.current);
-            refreshPortfolio();
+            if (!authState.authRequired || authState.authenticated) refreshPortfolio();
           }
         };
 
@@ -619,7 +621,7 @@ export function useMarketStore() {
               if (payload.epoch) epochRef.current = payload.epoch;
               loadCandles(selectedSymbolRef.current, selectedTimeframeRef.current);
               loadAnalysis(selectedSymbolRef.current, selectedTimeframeRef.current);
-              refreshPortfolio();
+              if (!authState.authRequired || authState.authenticated) refreshPortfolio();
               return;
             }
             if (payload.epoch && epochRef.current && payload.epoch !== epochRef.current) {

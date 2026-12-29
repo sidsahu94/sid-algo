@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AssetEmblem } from '../Shell/Icons.jsx';
 
-export function AlertsLedgerView({ onOpenChart, onNotice }) {
+export function AlertsLedgerView({ authenticated = true, onOpenChart, onNotice }) {
   const [rules, setRules] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [deliveryLogs, setDeliveryLogs] = useState([]);
@@ -28,27 +28,28 @@ export function AlertsLedgerView({ onOpenChart, onNotice }) {
 
   const loadAll = async () => {
     try {
-      const [rRes, nRes, dRes, sRes] = await Promise.all([
-        fetch('/api/alerts/rules'),
-        fetch('/api/alerts/notifications?limit=30'),
-        fetch('/api/alerts/delivery-logs?limit=30'),
-        fetch('/api/signals')
-      ]);
-      const [rJson, nJson, dJson, sJson] = await Promise.all([
-        rRes.json(), nRes.json(), dRes.json(), sRes.json()
-      ]);
-      if (rJson.data) setRules(rJson.data);
-      if (nJson.data) setNotifications(nJson.data);
-      if (dJson.data) setDeliveryLogs(dJson.data);
+      const sRes = await fetch('/api/signals');
+      const sJson = await sRes.json();
       if (sJson.data) setSignals(sJson.data);
       if (sJson.ledgerEvents) setLedgerEvents(sJson.ledgerEvents);
+
+      if (authenticated) {
+        const [rRes, nRes, dRes] = await Promise.all([
+          fetch('/api/alerts/rules', { credentials: 'include' }),
+          fetch('/api/alerts/notifications?limit=30', { credentials: 'include' }),
+          fetch('/api/alerts/delivery-logs?limit=30', { credentials: 'include' })
+        ]);
+        const [rJson, nJson, dJson] = await Promise.all([rRes.json(), nRes.json(), dRes.json()]);
+        if (rJson?.data) setRules(rJson.data);
+        if (nJson?.data) setNotifications(nJson.data);
+        if (dJson?.data) setDeliveryLogs(dJson.data);
+      }
     } catch (err) {
       onNotice?.(`Failed loading Alerts & Ledger: ${err.message}`, 'error');
     }
-    // Load provider diagnostics, audit logs & 51-point readiness checklist cleanly
     Promise.all([
       fetch('/api/status/providers').then(r => r.json()).catch(() => null),
-      fetch('/api/audit-logs?limit=30').then(r => r.json()).catch(() => null),
+      authenticated ? fetch('/api/audit-logs?limit=30', { credentials: 'include' }).then(r => r.json()).catch(() => null) : Promise.resolve(null),
       fetch('/api/system/checklist').then(r => r.json()).catch(() => null)
     ]).then(([pJson, aJson, cJson]) => {
       if (pJson?.data) setProviders(pJson.data);
