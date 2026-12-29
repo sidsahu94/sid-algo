@@ -74,24 +74,24 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
   }, [catalog, filterCat, sortBy]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', overflowY: 'auto', background: 'var(--bg-primary)' }}>
-      {/* Marketplace CGI Header & Filter Controls */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', background: 'var(--bg-secondary)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+    <div className="sid-stage-scroll sid-constrained-view">
+      {/* Marketplace Editorial Header */}
+      <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
           <SidCgiGraphic variant="strategy" width={116} height={56} />
-          <div>
-            <span style={{ fontSize: '10px', color: 'var(--accent-gold)', fontWeight: 600 }}>STRATEGY MARKETPLACE</span>
-            <h2 style={{ fontSize: '16px', fontWeight: 600, margin: '2px 0' }}>Verified Systematic &amp; Observation Engines</h2>
-            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Compare backtest metrics, risk drawdown, and live EMA regime diagnostics</span>
+          <div style={{ minWidth: 0 }}>
+            <span className="sid-eyebrow">STRATEGY MARKETPLACE</span>
+            <h2 className="sid-editorial-title" style={{ fontSize: 'clamp(16px, 2vw, 21px)', margin: '2px 0' }}>Verified Systematic &amp; Observation Engines</h2>
+            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Compare backtest metrics, risk drawdown, and live EMA regime diagnostics</span>
           </div>
         </div>
         <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-gold" style={{ fontSize: '11px', padding: '5px 10px' }}>
           + Create Custom in AI Backtesting
         </button>
-      </div>
+      </section>
 
-      {/* Marketplace Filter & Sort Header */}
-      <div className="card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+      {/* Marketplace Filter & Sort Band */}
+      <section className="sid-band" style={{ padding: '10px 20px', background: 'var(--bg-secondary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           {[
             { id: 'ALL', label: 'All' },
@@ -121,7 +121,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
             aria-label="Sort strategies"
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value)}
-            style={{ padding: '5px 8px', background: 'var(--bg-secondary)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '5px', fontSize: '11px' }}
+            style={{ padding: '5px 8px', background: 'var(--bg-card)', color: 'var(--text-main)', border: '1px solid var(--border-color)', borderRadius: '3px', fontSize: '11px' }}
           >
             <option value="PROFIT_FACTOR">Sort: Profit Factor</option>
             <option value="LOW_DD">Sort: Lowest Drawdown</option>
@@ -130,9 +130,10 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
             <option value="RECENT">Sort: Recently Updated</option>
           </select>
         </div>
-      </div>
+      </section>
 
       {/* Strategy Marketplace Grid */}
+      <div style={{ padding: '16px 20px' }}>
       {loading ? (
         <div className="responsive-2col">
           <div className="skeleton" style={{ height: '180px' }} />
@@ -180,7 +181,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                       Awaiting explicit entry/exit rules &amp; verification. No metrics or win rates are fabricated.
                     </div>
                   ) : st.observationOnly || st.category === 'EMA_OBSERVER' ? (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', padding: '10px 0', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)' }}>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RETAINED ALERTS</span>
                         <strong className="mono" style={{ color: 'var(--accent-cyan)' }}>{perf.totalTrades ?? 0}</strong>
@@ -207,7 +208,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
                       </div>
                     </div>
                   ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', background: 'var(--bg-secondary)', padding: '10px', borderRadius: '3px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', padding: '10px 0', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)' }}>
                       <div>
                         <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
                         <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
@@ -286,6 +287,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
           })}
         </div>
       )}
+      </div>
 
       {/* Strategy Details Modal */}
           {detailStrat && (

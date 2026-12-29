@@ -29,6 +29,12 @@
   --surface-specular: rgba(234, 229, 218, 0.04);
   --radius-xs: 2px;
   --radius-sm: 4px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
   --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
   --font-sans: 'IBM Plex Sans', 'Manrope', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --ease-terminal: cubic-bezier(0.22, 1, 0.36, 1);
@@ -107,11 +113,14 @@ html, body, #root {
 
 h1, h2, h3 {
   text-wrap: balance;
+  overflow-wrap: break-word;
 }
 
 select, input, textarea {
   font-family: inherit;
   touch-action: manipulation;
+  scroll-margin-top: 72px;
+  scroll-margin-bottom: 120px;
 }
 
 select {
@@ -247,6 +256,10 @@ select {
 .sid-nav-item:hover {
   background: var(--bg-hover);
   color: var(--text-main);
+}
+.sid-nav-item:active {
+  transform: translateY(1px);
+  background: var(--bg-petrol);
 }
 .sid-nav-item.active {
   background: rgba(33, 198, 165, 0.11);
@@ -498,6 +511,10 @@ select {
 .sid-tape-row:hover {
   background: var(--bg-hover);
 }
+.sid-tape-row:active {
+  background: var(--bg-petrol);
+  transform: translateY(1px);
+}
 .sid-tape-row.active {
   background: var(--bg-petrol);
   outline: 1px solid var(--accent-cyan);
@@ -604,11 +621,14 @@ select {
   padding: 12px 16px;
 }
 .card-interactive {
-  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
 }
 .card-interactive:hover {
   border-color: var(--accent-cyan);
   background: var(--bg-hover);
+}
+.card-interactive:active {
+  transform: translateY(1px);
 }
 
 .btn {
@@ -633,6 +653,14 @@ select {
 .btn:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--accent-silver);
+}
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+  filter: brightness(0.95);
+}
+.btn[aria-busy="true"] {
+  opacity: 0.72;
+  cursor: progress;
 }
 .btn:disabled {
   opacity: 0.45;
@@ -945,6 +973,15 @@ html[data-density="COMPACT"] .btn { min-height: 28px; padding: 4px 10px; font-si
   .mobile-bottom-btn.active {
     color: var(--accent-cyan);
   }
+  .mobile-bottom-btn:active,
+  .mobile-pane-btn:active,
+  .sid-marquee-item:active {
+    transform: translateY(1px);
+  }
+  html[data-keyboard-open="true"] .mobile-bottom-nav,
+  html[data-keyboard-open="true"] .sid-ticker-marquee {
+    display: none !important;
+  }
   .terminal-layout, .replay-layout, .workspace-columns {
     display: block;
     height: 100%;
@@ -966,5 +1003,31 @@ html[data-density="COMPACT"] .btn { min-height: 28px; padding: 4px 10px; font-si
 @media (max-width: 540px) {
   .responsive-4col {
     grid-template-columns: 1fr !important;
+  }
+}
+
+/* Narrow Smartphone Safety (320px–420px) */
+@media (max-width: 420px) {
+  .terminal-header {
+    padding: 5px 8px;
+    gap: 5px;
+  }
+  .sid-band, .sid-split-left, .sid-split-right {
+    padding: 12px 10px;
+  }
+  .sid-chart-bar {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .sid-editorial-title {
+    font-size: clamp(17px, 5.2vw, 22px);
+  }
+  .mobile-bottom-btn {
+    font-size: 10px;
+    min-height: 44px;
+  }
+  .modal-panel {
+    padding: 14px 12px;
+    max-height: 84dvh;
   }
 }

@@ -616,7 +616,7 @@ export function EmaObserverView({
                   </div>
 
                   {/* Red 10 EMA & White 200 EMA MAGNETIC LINE */}
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', background: 'var(--bg-secondary)', padding: '8px', borderRadius: '6px', border: '1px solid var(--border-color)', fontFamily: 'var(--font-mono)' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', padding: '8px 0', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)', fontFamily: 'var(--font-mono)' }}>
                     <div>
                       <div style={{ fontSize: '10px', color: '#ef4444', fontWeight: 700 }}>10 EMA (Red)</div>
                       <div style={{ fontSize: '13px', fontWeight: 700, color: '#ef4444' }}>
@@ -645,7 +645,7 @@ export function EmaObserverView({
 
                   {/* 10 EMA vs 200 EMA Magnetic Line Relationship */}
                   {rel?.available && (
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px', padding: '4px 8px', background: 'var(--bg-secondary)', borderRadius: '4px', border: '1px solid var(--border-color)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px', padding: '2px 0' }}>
                       <span style={{ color: rel.alignment === 'BULLISH_STACK' ? 'var(--accent-green)' : (rel.alignment === 'BEARISH_STACK' ? 'var(--accent-red)' : 'var(--accent-gold)'), fontWeight: 600 }}>
                         {rel.alignment === 'CONVERGING_AT_MAGNETIC' ? '10 & 200 Converging' : (rel.alignment === 'BULLISH_STACK' ? '10 EMA > 200 Magnetic' : '10 EMA < 200 Magnetic')}
                       </span>
@@ -674,7 +674,7 @@ export function EmaObserverView({
                     const rStyle = regimeBadgeStyle(snap.marketRegime.currentRegime || snap.marketRegime.regime);
                     const regName = snap.marketRegime.currentRegime || snap.marketRegime.regime;
                     return (
-                      <div style={{ padding: '6px 8px', borderRadius: '5px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', fontSize: '10px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                      <div style={{ paddingTop: '6px', borderTop: '1px solid var(--border-color)', fontSize: '10px', display: 'flex', flexDirection: 'column', gap: '3px' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                           <span style={{ fontWeight: 700, padding: '1px 6px', borderRadius: '4px', background: rStyle.bg, color: rStyle.color, border: `1px solid ${rStyle.border}` }}>
                             REGIME: {regName}

@@ -607,7 +607,7 @@ export function ResearchView({ candles = [], symbol = 'BTCUSDT', analysis = null
             </div>
 
             {!aiResult ? (
-              <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: '12px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', borderRadius: '6px' }}>
+              <div style={{ padding: '16px 14px', textAlign: 'left', fontSize: '12px', color: 'var(--text-muted)', background: 'var(--bg-secondary)', borderLeft: '2px solid var(--accent-gold)', borderRadius: '2px', lineHeight: 1.5 }}>
                 Extract rules on the left, confirm parameters, and run the historical engine to inspect real trade statistics here. AI explains rules; BacktestEngine computes every metric from real candles.
               </div>
             ) : (

@@ -117,28 +117,28 @@ export function AssetEmblem({ symbol = 'BTCUSDT', size = 26 }) {
 }
 
 /**
- * Architectural Vector CGI Graphics for Home, Strategies, and News panels (lightweight, crisp, GPU-friendly).
+ * Architectural Vector CGI Graphics for Home, Strategies, and News panels (lightweight, theme-aware, crisp).
  */
 export function SidCgiGraphic({ variant = 'matrix', width = 160, height = 84 }) {
   if (variant === 'vault') {
     return (
-      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="1" y="1" width="178" height="94" rx="3" fill="#090C12" stroke="#253344" />
-        <polygon points="90,14 134,34 134,68 90,84 46,68 46,34" fill="#101827" stroke="#D6B36A" strokeWidth="1.4" />
+      <svg width={width} height={height} viewBox="0 0 180 96" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="var(--bg-canvas)" stroke="var(--border-color)" />
+        <polygon points="90,14 134,34 134,68 90,84 46,68 46,34" fill="var(--bg-petrol)" stroke="#D6B36A" strokeWidth="1.4" />
         <polygon points="90,14 134,34 90,52 46,34" fill="rgba(214,179,106,0.18)" stroke="#D6B36A" strokeWidth="1.1" />
         <line x1="90" y1="52" x2="90" y2="84" stroke="#00C987" strokeWidth="1.4" />
-        <circle cx="90" cy="48" r="7" fill="#090C12" stroke="#42C8E8" strokeWidth="1.6" />
+        <circle cx="90" cy="48" r="7" fill="var(--bg-canvas)" stroke="#42C8E8" strokeWidth="1.6" />
         <circle cx="90" cy="48" r="2.5" fill="#00C987" />
       </svg>
     );
   }
   if (variant === 'regime') {
     return (
-      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="1" y="1" width="178" height="94" rx="3" fill="#090C12" stroke="#253344" />
-        <circle cx="90" cy="48" r="34" fill="none" stroke="#253344" strokeDasharray="3 3" />
+      <svg width={width} height={height} viewBox="0 0 180 96" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="var(--bg-canvas)" stroke="var(--border-color)" />
+        <circle cx="90" cy="48" r="34" fill="none" stroke="var(--border-color)" strokeDasharray="3 3" />
         <circle cx="90" cy="48" r="22" fill="none" stroke="#42C8E8" strokeWidth="1.3" opacity="0.8" />
-        <path d="M90 12v72M54 48h72" stroke="#1E2939" strokeWidth="1" />
+        <path d="M90 12v72M54 48h72" stroke="var(--border-color)" strokeWidth="1" opacity="0.55" />
         <polygon points="90,20 116,44 102,72 68,62" fill="rgba(0,201,135,0.16)" stroke="#00C987" strokeWidth="1.5" />
         <circle cx="90" cy="20" r="2.5" fill="#D6B36A" />
         <circle cx="116" cy="44" r="2.5" fill="#42C8E8" />
@@ -147,12 +147,12 @@ export function SidCgiGraphic({ variant = 'matrix', width = 160, height = 84 }) 
   }
   if (variant === 'globe') {
     return (
-      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="1" y="1" width="178" height="94" rx="4" fill="#090C12" stroke="#253344" />
+      <svg width={width} height={height} viewBox="0 0 180 96" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="var(--bg-canvas)" stroke="var(--border-color)" />
         <circle cx="90" cy="48" r="34" fill="none" stroke="#00C987" strokeWidth="1.2" opacity="0.7" />
         <ellipse cx="90" cy="48" rx="18" ry="34" fill="none" stroke="#42C8E8" strokeWidth="1" opacity="0.6" />
         <ellipse cx="90" cy="48" rx="34" ry="12" fill="none" stroke="#D6B36A" strokeWidth="1" opacity="0.6" />
-        <line x1="20" y1="48" x2="160" y2="48" stroke="#253344" strokeDasharray="3 3" />
+        <line x1="20" y1="48" x2="160" y2="48" stroke="var(--border-color)" strokeDasharray="3 3" />
         <circle cx="74" cy="36" r="3" fill="#00C987" />
         <circle cx="108" cy="54" r="3" fill="#D6B36A" />
         <circle cx="90" cy="22" r="2.5" fill="#42C8E8" />
@@ -162,9 +162,9 @@ export function SidCgiGraphic({ variant = 'matrix', width = 160, height = 84 }) 
   }
   if (variant === 'strategy') {
     return (
-      <svg width={width} height={height} viewBox="0 0 180 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-        <rect x="1" y="1" width="178" height="94" rx="4" fill="#0B1117" stroke="#293744" />
-        <path d="M18 76h144M18 56h144M18 36h144" stroke="#1C2630" strokeWidth="1" />
+      <svg width={width} height={height} viewBox="0 0 180 96" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+        <rect x="1" y="1" width="178" height="94" rx="3" fill="var(--bg-canvas)" stroke="var(--border-color)" />
+        <path d="M18 76h144M18 56h144M18 36h144" stroke="var(--border-color)" strokeWidth="1" opacity="0.5" />
         <path d="M36 74V50M48 74V42M60 74V58M72 74V34M84 74V26M96 74V46M108 74V30" stroke="#21C6A5" strokeWidth="3.5" strokeLinecap="round" opacity="0.7" />
         <path d="M126 74l10-30 14-12 6 10-8 14 4 18Z" fill="rgba(201,164,92,0.22)" stroke="#C9A45C" strokeWidth="1.6" strokeLinejoin="round" />
         <circle cx="144" cy="38" r="2" fill="#E8B45A" />
@@ -172,10 +172,10 @@ export function SidCgiGraphic({ variant = 'matrix', width = 160, height = 84 }) 
     );
   }
   return (
-    <svg width={width} height={height} viewBox="0 0 220 96" aria-hidden="true" style={{ flexShrink: 0 }}>
-      <rect x="1" y="1" width="218" height="94" rx="4" fill="#0B1117" stroke="#293744" />
-      <path d="M14 78h192M14 58h192M14 38h192M14 18h192" stroke="#1A242E" strokeWidth="1" />
-      <path d="M50 10v76M100 10v76M150 10v76M200 10v76" stroke="#1A242E" strokeWidth="1" />
+    <svg width={width} height={height} viewBox="0 0 220 96" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <rect x="1" y="1" width="218" height="94" rx="3" fill="var(--bg-canvas)" stroke="var(--border-color)" />
+      <path d="M14 78h192M14 58h192M14 38h192M14 18h192" stroke="var(--border-color)" strokeWidth="1" opacity="0.45" />
+      <path d="M50 10v76M100 10v76M150 10v76M200 10v76" stroke="var(--border-color)" strokeWidth="1" opacity="0.45" />
       <g strokeWidth="1.5">
         <line x1="34" y1="54" x2="34" y2="76" stroke="#20C997" /><rect x="30" y="60" width="8" height="10" fill="#20C997" />
         <line x1="56" y1="44" x2="56" y2="68" stroke="#20C997" /><rect x="52" y="50" width="8" height="12" fill="#20C997" />

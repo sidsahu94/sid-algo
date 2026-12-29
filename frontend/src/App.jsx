@@ -188,7 +188,47 @@ export function App() {
     window.addEventListener('sid:sw-update', onSwUpdate);
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+
+    // Mobile virtual keyboard handler: prevent bottom nav/ticker from obstructing focused inputs
+    let keyboardTimer = null;
+    const updateKeyboardState = () => {
+      if (typeof window === 'undefined' || window.innerWidth > 900) {
+        document.documentElement.removeAttribute('data-keyboard-open');
+        return;
+      }
+      const activeEl = document.activeElement;
+      const isField = activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName) && activeEl.type !== 'checkbox' && activeEl.type !== 'radio';
+      const vv = window.visualViewport;
+      const heightReduced = vv && window.innerHeight && vv.height < window.innerHeight * 0.78;
+      if (isField || heightReduced) {
+        document.documentElement.setAttribute('data-keyboard-open', 'true');
+        if (isField) {
+          requestAnimationFrame(() => {
+            try { activeEl.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch {}
+          });
+        }
+      } else {
+        document.documentElement.removeAttribute('data-keyboard-open');
+      }
+    };
+    const onFocusIn = () => {
+      clearTimeout(keyboardTimer);
+      updateKeyboardState();
+    };
+    const onFocusOut = () => {
+      clearTimeout(keyboardTimer);
+      keyboardTimer = setTimeout(updateKeyboardState, 120);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    window.visualViewport?.addEventListener('resize', updateKeyboardState);
+
     return () => {
+      clearTimeout(keyboardTimer);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      window.visualViewport?.removeEventListener('resize', updateKeyboardState);
+      document.documentElement.removeAttribute('data-keyboard-open');
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onAppInstalled);
       window.removeEventListener('sid:sw-update', onSwUpdate);

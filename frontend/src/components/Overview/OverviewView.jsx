@@ -421,19 +421,18 @@ export function OverviewView({
               </span>
             </div>
 
-            <div className="responsive-4col" style={{ gap: 0, border: '1px solid var(--border-color)', borderRadius: '3px', background: 'var(--bg-primary)' }}>
+            <div className="responsive-4col" style={{ gap: '8px', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)', padding: '10px 0' }}>
               {[
                 { label: 'Structure Trend', value: market?.trend || analysis?.structure?.trend || '--', color: 'var(--text-main)' },
                 { label: 'RSI (14)', value: market?.rsi ?? analysis?.indicators?.rsi14 ?? '--', color: 'var(--accent-sky)' },
                 { label: 'Key Support', value: market?.keySupport ?? '--', color: 'var(--accent-green)' },
                 { label: 'Key Resistance', value: market?.keyResistance ?? '--', color: 'var(--accent-red)' }
-              ].map((cell, idx) => (
+              ].map((cell) => (
                 <div
                   key={cell.label}
                   style={{
-                    padding: '9px 11px',
-                    borderRight: idx < 3 ? '1px solid var(--border-color)' : 'none',
-                    borderBottom: '1px solid var(--border-color)',
+                    padding: '4px 8px',
+                    borderLeft: '2px solid var(--border-color)',
                     fontFamily: 'var(--font-mono)'
                   }}
                 >
