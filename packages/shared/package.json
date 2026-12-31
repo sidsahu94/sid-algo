@@ -1,0 +1,11 @@
+{
+  "name": "@trading-platform/shared",
+  "version": "1.0.0",
+  "description": "Shared constants, schemas, symbol specs, and verification rules",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {}
+}

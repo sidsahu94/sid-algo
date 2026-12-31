@@ -1,0 +1,28 @@
+{
+  "highImpactEmbargoEvents": [
+    {
+      "title": "US Non-Farm Payrolls",
+      "country": "USD",
+      "impact": "High",
+      "dateOffsetMinutes": 10
+    },
+    {
+      "title": "ECB Main Refinancing Rate",
+      "country": "EUR",
+      "impact": "High",
+      "dateOffsetMinutes": 120
+    }
+  ],
+  "sampleHeadlines": [
+    {
+      "title": "US Treasury yields edge higher ahead of FOMC minutes",
+      "source": "MarketWire",
+      "publishedAt": 1768384800000
+    },
+    {
+      "title": "Gold steady near key resistance as dollar consolidates",
+      "source": "MetalDesk",
+      "publishedAt": 1768388400000
+    }
+  ]
+}

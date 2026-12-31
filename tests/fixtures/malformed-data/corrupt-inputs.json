@@ -1,0 +1,62 @@
+{
+  "nanPriceTick": {
+    "symbol": "BTCUSDT",
+    "price": null,
+    "timestamp": 1768380000000
+  },
+  "negativePriceTick": {
+    "symbol": "BTCUSDT",
+    "price": -500,
+    "timestamp": 1768380000000
+  },
+  "invertedSpreadTick": {
+    "symbol": "EURUSD",
+    "price": 1.0842,
+    "bid": 1.085,
+    "ask": 1.083,
+    "timestamp": 1768380000000
+  },
+  "highLessThanLowCandle": {
+    "symbol": "XAUUSD",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 2740,
+    "high": 2735,
+    "low": 2745,
+    "close": 2740,
+    "volume": 100
+  },
+  "openOutOfBoundsCandle": {
+    "symbol": "ETHUSDT",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 3300,
+    "high": 3200,
+    "low": 3150,
+    "close": 3180,
+    "volume": 50
+  },
+  "negativeVolumeCandle": {
+    "symbol": "SOLUSDT",
+    "timeframe": "5m",
+    "timestamp": 1768380000000,
+    "open": 148,
+    "high": 150,
+    "low": 147,
+    "close": 149,
+    "volume": -10
+  },
+  "futureDriftCandle": {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "timestamp": 4070908800000,
+    "open": 64000,
+    "high": 64100,
+    "low": 63900,
+    "close": 64050,
+    "volume": 10
+  },
+  "xssString": "<script>alert(1)</script>",
+  "sqlInjectionString": "BTCUSDT'; DROP TABLE app_snapshots; --",
+  "pathTraversalString": "../../.env"
+}

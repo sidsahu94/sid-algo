@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="theme-color" content="#101316" />
+    <meta name="description" content="SID ALGO: Quantitative Intelligence Platform. Market analysis, orderflow footprint, backtesting, and risk management." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SID ALGO" />
+    <title>SID ALGO: Quantitative Intelligence</title>
+    <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      html, body { background: #070A0F; color: #EDF2F6; margin: 0; height: 100%; font-family: 'IBM Plex Sans', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color-scheme: dark; }
+      #sid-boot-splash {
+        min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #070A0F;
+        padding: 24px; text-align: center;
+      }
+      #sid-boot-splash img { width: min(216px, 58vw); height: auto; object-fit: contain; margin-bottom: 16px; border-radius: 3px; }
+      #sid-boot-splash .tagline { font-size: 12px; letter-spacing: 0.04em; color: #788695; margin-bottom: 16px; position: relative; min-height: 18px; }
+      #sid-boot-splash .tagline-slow {
+        display: block; font-size: 11px; color: #94A3B8; margin-top: 6px;
+        opacity: 0; animation: sidSlowWarmup 0.4s ease 3.5s forwards;
+      }
+      @keyframes sidSlowWarmup { to { opacity: 1; } }
+      #sid-boot-splash .bar { width: 160px; height: 2px; background: #121A24; overflow: hidden; border-radius: 2px; }
+      #sid-boot-splash .bar::after {
+        content: ""; display: block; width: 48%; height: 100%;
+        background: #21C6A5;
+        animation: sidSplash 1.15s ease-in-out infinite;
+      }
+      @keyframes sidSplash { 0% { transform: translateX(-100%); } 100% { transform: translateX(220%); } }
+      @media (prefers-reduced-motion: reduce) {
+        #sid-boot-splash .bar::after { animation: none; transform: translateX(0); width: 100%; }
+        #sid-boot-splash .tagline-slow { animation: none; opacity: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="sid-boot-splash" role="status" aria-label="Loading SID ALGO" style="position:fixed;inset:0;z-index:9999;">
+      <img src="/logo-sid-algo.png" width="216" height="96" alt="SID ALGO Quantitative Intelligence" />
+      <div class="tagline" id="sid-boot-status">
+        Initializing workstation…
+        <span class="tagline-slow">Waking quantitative feed server &amp; syncing live bars…</span>
+      </div>
+      <div class="bar"></div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

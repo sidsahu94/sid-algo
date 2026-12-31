@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" fill="none">
+  <rect width="800" height="420" rx="10" fill="#101316"/>
+  <text x="26" y="36" fill="#F3F5F7" font-family="sans-serif" font-size="15" font-weight="bold">13-Gate Pre-Trade Risk Firewall &amp; Execution Safeguards</text>
+
+  <rect x="26" y="58" width="165" height="90" rx="6" fill="#1D232A" stroke="#303840"/>
+  <text x="38" y="82" fill="#20C9A6" font-family="sans-serif" font-size="11" font-weight="bold">1. Size Order</text>
+  <text x="38" y="102" fill="#B9C3CC" font-family="sans-serif" font-size="10">Risk Budget ($) ÷</text>
+  <text x="38" y="118" fill="#B9C3CC" font-family="sans-serif" font-size="10">(Stop Dist × FX Rate)</text>
+
+  <line x1="191" y1="103" x2="225" y2="103" stroke="#20C9A6" stroke-width="2"/>
+
+  <rect x="225" y="58" width="320" height="190" rx="6" fill="#171B20" stroke="#D6B46A"/>
+  <text x="240" y="82" fill="#D6B46A" font-family="sans-serif" font-size="12" font-weight="bold">2. 13-Gate Risk Firewall Verification</text>
+  <text x="240" y="106" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 0: Kill Switch Disarmed</text>
+  <text x="240" y="126" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 2: Mandatory Stop-Loss Present</text>
+  <text x="240" y="146" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 4: R:R Ratio &gt;= Min Threshold</text>
+  <text x="240" y="166" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 6: Max Loss/Trade &amp; Daily Loss</text>
+  <text x="240" y="186" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 9: Pending Margin Reserve Check</text>
+  <text x="240" y="206" fill="#F3F5F7" font-family="monospace" font-size="10">[✓] Gate 11: News Calendar Embargo Clear</text>
+  <text x="240" y="226" fill="#20C997" font-family="monospace" font-size="10">[✓] Gate 13: Operating Mode Authorized</text>
+
+  <line x1="545" y1="103" x2="580" y2="103" stroke="#20C9A6" stroke-width="2"/>
+
+  <rect x="580" y="58" width="194" height="190" rx="6" fill="#1D232A" stroke="#20C997"/>
+  <text x="595" y="82" fill="#20C997" font-family="sans-serif" font-size="11" font-weight="bold">3. Server Authoritative Fill</text>
+  <text x="595" y="106" fill="#B9C3CC" font-family="sans-serif" font-size="10">Orders execute strictly at</text>
+  <text x="595" y="122" fill="#B9C3CC" font-family="sans-serif" font-size="10">live server Bid/Ask + slippage.</text>
+  <text x="595" y="146" fill="#B9C3CC" font-family="sans-serif" font-size="10">Client prices cannot</text>
+  <text x="595" y="162" fill="#B9C3CC" font-family="sans-serif" font-size="10">override market marks.</text>
+  <rect x="595" y="182" width="164" height="48" rx="4" fill="#101316" stroke="#303840"/>
+  <text x="605" y="202" fill="#F3F5F7" font-family="monospace" font-size="10" font-weight="bold">PAPER SIMULATION</text>
+  <text x="605" y="218" fill="#D6B46A" font-family="monospace" font-size="9">LIVE BROKER LOCKED</text>
+
+  <rect x="26" y="274" width="748" height="118" rx="6" fill="#1D232A" stroke="#F06464"/>
+  <text x="44" y="300" fill="#F06464" font-family="sans-serif" font-size="13" font-weight="bold">Emergency Kill Switch &amp; Two-Mode Safety Isolation</text>
+  <text x="44" y="324" fill="#B9C3CC" font-family="sans-serif" font-size="11">• ANALYSIS_ONLY blocks all order placement cleanly by default on boot.</text>
+  <text x="44" y="344" fill="#B9C3CC" font-family="sans-serif" font-size="11">• MANUAL requires explicit operator confirmation on every order ticket.</text>
+  <text x="44" y="364" fill="#B9C3CC" font-family="sans-serif" font-size="11">• EMERGENCY KILL SWITCH pauses bots, cancels pending orders, flattens open paper risk &amp; logs audit state.</text>
+</svg>

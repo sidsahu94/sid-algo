@@ -1,0 +1,13 @@
+{
+  "name": "@trading-platform/engine",
+  "version": "1.0.0",
+  "description": "Pure, I/O-free technical analysis, SMC, and point-in-time calculation engine",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@trading-platform/shared": "1.0.0"
+  }
+}

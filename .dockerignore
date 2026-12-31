@@ -1,0 +1,16 @@
+node_modules
+frontend/dist
+database/runtime-snapshot.json
+database/.vault.key
+**/.vault.key
+database/attachments
+.git
+.env
+.env.*
+!.env.example
+CODEBASE_FULL.md
+*.log
+services/kronos/.venv
+services/kronos/.hf_cache
+**/__pycache__
+*.pyc

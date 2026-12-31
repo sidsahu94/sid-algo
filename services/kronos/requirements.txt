@@ -1,0 +1,12 @@
+# Kronos Foundation Model Sidecar (CPU-compatible with torch CPU wheel)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch>=2.2.0
+numpy>=1.26.0
+pandas>=2.2.2
+einops==0.8.1
+huggingface_hub==0.33.1
+safetensors==0.6.2
+tqdm==4.67.1
+fastapi>=0.115.0
+uvicorn>=0.32.0
+pydantic>=2.9.0

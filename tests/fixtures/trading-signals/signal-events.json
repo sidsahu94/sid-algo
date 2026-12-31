@@ -1,0 +1,46 @@
+[
+  {
+    "symbol": "BTCUSDT",
+    "timeframe": "5m",
+    "barCloseTime": 1768392000000,
+    "evidenceList": [
+      {
+        "group": "STRUCTURE",
+        "strength": 0.9,
+        "direction": "bull",
+        "text": "Bullish BOS above swing high"
+      },
+      {
+        "group": "LIQUIDITY",
+        "strength": 0.85,
+        "direction": "bull",
+        "text": "Sell-side sweep + reclaim"
+      },
+      {
+        "group": "ZONES",
+        "strength": 0.85,
+        "direction": "bull",
+        "text": "Bullish Order Block mitigated"
+      },
+      {
+        "group": "MTF",
+        "strength": 0.8,
+        "direction": "bull",
+        "text": "1H structure aligned bullish"
+      },
+      {
+        "group": "VOLUME",
+        "strength": 0.75,
+        "direction": "bull",
+        "text": "Expansion RVOL 1.8x"
+      },
+      {
+        "group": "TREND_FILTER",
+        "strength": 0.8,
+        "direction": "bull",
+        "text": "Close above EMA20"
+      }
+    ],
+    "vetoes": []
+  }
+]

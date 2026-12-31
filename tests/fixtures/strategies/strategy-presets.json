@@ -1,0 +1,18 @@
+[
+  {
+    "name": "SMC Institutional Confluence v1",
+    "category": "SMC_ICT",
+    "timeframe": "5m",
+    "minConfluence": 70,
+    "minRRR": 2,
+    "enabled": true
+  },
+  {
+    "name": "NY ORB Momentum Breakout",
+    "category": "ORB",
+    "timeframe": "15m",
+    "minConfluence": 65,
+    "minRRR": 1.8,
+    "enabled": true
+  }
+]

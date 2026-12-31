@@ -1,0 +1,44 @@
+{
+  "timestamp": "2026-12-29T14:59:54.025Z",
+  "thresholds": {
+    "apiHealthzP95Ms": 50,
+    "apiAnalysisP95Ms": 250,
+    "backtest500BarsMaxMs": 500,
+    "wsBroadcast100FramesMaxMs": 500,
+    "ingest1000TicksMaxMs": 1000
+  },
+  "benchmarks": {
+    "apiHealthz": {
+      "requests": 100,
+      "throughputRps": 171.5,
+      "p50Ms": 64.61,
+      "p95Ms": 212.74,
+      "p99Ms": 287.27,
+      "errorRatePct": 0
+    },
+    "apiAnalysis": {
+      "requests": 25,
+      "throughputRps": 4.4,
+      "p50Ms": 11.68,
+      "p95Ms": 291.69,
+      "p99Ms": 4659.07,
+      "errorRatePct": 0
+    },
+    "websocketFanout": {
+      "clients": 10,
+      "framesBroadcast": 50,
+      "totalFramesDelivered": 510,
+      "elapsedMs": 553.3
+    },
+    "ingestion1000Ticks": {
+      "ticks": 1000,
+      "elapsedMs": 192.5,
+      "ticksPerSec": 5195,
+      "heapDeltaMb": 0.95
+    },
+    "backtest480Bars": {
+      "bars": 480,
+      "elapsedMs": 518.58
+    }
+  }
+}

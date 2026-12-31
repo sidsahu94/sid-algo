@@ -1,0 +1,25 @@
+{
+  "baselineCash": 25000,
+  "openMultiPositions": [
+    {
+      "id": "pos-fix-1",
+      "symbol": "XAUUSD",
+      "side": "BUY",
+      "qty": 0.25,
+      "entryPrice": 2740,
+      "stopLoss": 2730,
+      "takeProfit": 2765,
+      "environment": "PAPER"
+    },
+    {
+      "id": "pos-fix-2",
+      "symbol": "EURUSD",
+      "side": "SELL",
+      "qty": 0.2,
+      "entryPrice": 1.0842,
+      "stopLoss": 1.0882,
+      "takeProfit": 1.0762,
+      "environment": "PAPER"
+    }
+  ]
+}
