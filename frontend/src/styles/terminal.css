@@ -26,9 +26,15 @@
   --accent-sky: #42C8E8;
   --ema200-text: #FFFFFF;
   --surface-pill: #141A23;
-  --surface-specular: rgba(234, 229, 218, 0.04);
-  --radius-xs: 2px;
-  --radius-sm: 4px;
+  --surface-specular: rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 8px 24px rgba(3, 6, 12, 0.36);
+  --shadow-glow-teal: 0 0 18px rgba(0, 201, 135, 0.16);
+  --shadow-glow-gold: 0 0 18px rgba(214, 179, 106, 0.15);
+  --shadow-glow-cyan: 0 0 18px rgba(66, 200, 232, 0.15);
+  --glass-bg: rgba(16, 24, 39, 0.78);
+  --radius-xs: 4px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -69,7 +75,12 @@ html[data-theme="light"] {
   --accent-sky: #1E5F82;
   --ema200-text: #10151B;
   --surface-pill: #E0DCD1;
-  --surface-specular: rgba(16, 20, 26, 0.03);
+  --surface-specular: rgba(255, 255, 255, 0.65);
+  --shadow-card: 0 4px 14px rgba(16, 21, 27, 0.06);
+  --shadow-glow-teal: 0 0 12px rgba(13, 122, 99, 0.12);
+  --shadow-glow-gold: 0 0 12px rgba(138, 101, 28, 0.12);
+  --shadow-glow-cyan: 0 0 12px rgba(30, 95, 130, 0.12);
+  --glass-bg: rgba(250, 248, 242, 0.84);
 }
 
 html[data-theme="light"] input,
@@ -425,13 +436,26 @@ select {
 
 .sid-band {
   width: 100%;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border-color);
   padding: 16px 20px;
 }
 
 .sid-band-petrol {
-  background: var(--bg-petrol);
-  border-bottom: 1px solid var(--border-color);
+  position: relative;
+  background:
+    radial-gradient(ellipse 68% 120% at 88% 0%, rgba(0, 201, 135, 0.12), transparent 60%),
+    radial-gradient(ellipse 52% 110% at 14% 0%, rgba(214, 179, 106, 0.09), transparent 58%),
+    linear-gradient(180deg, rgba(22, 34, 52, 0.92) 0%, var(--bg-petrol) 100%);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 0 var(--surface-specular);
+  overflow: hidden;
+}
+html[data-theme="light"] .sid-band-petrol {
+  background:
+    radial-gradient(ellipse 65% 110% at 88% 0%, rgba(13, 122, 99, 0.09), transparent 60%),
+    radial-gradient(ellipse 50% 100% at 14% 0%, rgba(138, 101, 28, 0.08), transparent 58%),
+    var(--bg-petrol);
 }
 
 .sid-editorial-title {
@@ -464,6 +488,7 @@ select {
   grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
   gap: 0;
   width: 100%;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border-color);
 }
 .sid-split-left {
@@ -615,20 +640,96 @@ select {
 }
 
 .card, .panel {
-  background: var(--bg-card);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.022) 0%, rgba(255, 255, 255, 0) 42%), var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   padding: 12px 16px;
+  box-shadow: inset 0 1px 0 var(--surface-specular), var(--shadow-card);
+}
+html[data-theme="light"] .card,
+html[data-theme="light"] .panel {
+  background: var(--bg-card);
 }
 .card-interactive {
-  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
 }
 .card-interactive:hover {
   border-color: var(--accent-cyan);
   background: var(--bg-hover);
+  box-shadow: inset 0 1px 0 var(--surface-specular), var(--shadow-glow-teal), var(--shadow-card);
 }
 .card-interactive:active {
   transform: translateY(1px);
+}
+
+/* Semantic Rim Surfaces (Controlled Institutional Glow Accents) */
+.rim-gold {
+  border-color: rgba(214, 179, 106, 0.52) !important;
+  box-shadow: inset 0 1px 0 rgba(214, 179, 106, 0.22), var(--shadow-glow-gold), var(--shadow-card);
+}
+.rim-teal {
+  border-color: rgba(0, 201, 135, 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(0, 201, 135, 0.2), var(--shadow-glow-teal), var(--shadow-card);
+}
+.rim-cyan {
+  border-color: rgba(66, 200, 232, 0.45) !important;
+  box-shadow: inset 0 1px 0 rgba(66, 200, 232, 0.2), var(--shadow-glow-cyan), var(--shadow-card);
+}
+.rim-silver {
+  border-color: rgba(197, 203, 212, 0.36) !important;
+  box-shadow: inset 0 1px 0 var(--surface-specular), var(--shadow-card);
+}
+
+/* Desktop Vertical Drawing Tool Rail for Charts */
+.chart-workspace-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+.chart-draw-rail {
+  width: 42px;
+  background: var(--bg-secondary);
+  border-right: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 6px 4px;
+  gap: 4px;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+.chart-draw-btn {
+  width: 32px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+.chart-draw-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-main);
+}
+.chart-draw-btn.active {
+  background: rgba(0, 201, 135, 0.16);
+  border-color: var(--accent-cyan);
+  color: var(--accent-cyan);
+}
+.chart-mobile-draw-select {
+  display: none;
+}
+@media (max-width: 960px) {
+  .chart-draw-rail { display: none; }
+  .chart-mobile-draw-select { display: inline-block; }
 }
 
 .btn {
@@ -667,19 +768,21 @@ select {
   cursor: not-allowed;
 }
 .btn-primary {
-  background: var(--accent-cyan);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 100%), var(--accent-cyan);
   color: var(--on-accent);
   border-color: var(--accent-cyan);
   font-weight: 600;
+  box-shadow: var(--shadow-glow-teal);
 }
 .btn-primary:hover:not(:disabled) {
   background: var(--accent-cyan-hover);
   border-color: var(--accent-cyan-hover);
 }
 .btn-gold {
-  background: rgba(201, 164, 92, 0.12);
+  background: linear-gradient(180deg, rgba(214, 179, 106, 0.22) 0%, rgba(201, 164, 92, 0.08) 100%);
   color: var(--accent-gold);
-  border-color: rgba(201, 164, 92, 0.36);
+  border-color: rgba(214, 179, 106, 0.48);
+  box-shadow: var(--shadow-glow-gold);
 }
 .btn-gold:hover:not(:disabled) {
   background: rgba(201, 164, 92, 0.2);
@@ -797,7 +900,9 @@ select {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(7, 10, 15, 0.88);
+  background: rgba(7, 10, 15, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   z-index: 9000;
   display: flex;
   justify-content: center;
@@ -805,9 +910,12 @@ select {
   padding: 16px;
 }
 .modal-panel {
-  background: var(--bg-secondary);
+  background: var(--glass-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
+  box-shadow: inset 0 1px 0 var(--surface-specular), 0 24px 48px rgba(3, 6, 12, 0.55);
   width: 100%;
   max-width: 720px;
   max-height: 88dvh;

@@ -78,7 +78,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
       {/* Marketplace Editorial Header */}
       <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
-          <SidCgiGraphic variant="strategy" width={116} height={56} />
+          <SidCgiGraphic variant="strategy" width={148} height={74} />
           <div style={{ minWidth: 0 }}>
             <span className="sid-eyebrow">STRATEGY MARKETPLACE</span>
             <h2 className="sid-editorial-title" style={{ fontSize: 'clamp(16px, 2vw, 21px)', margin: '2px 0' }}>Verified Systematic &amp; Observation Engines</h2>

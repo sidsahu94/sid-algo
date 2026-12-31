@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AssetEmblem, SidCgiGraphic } from '../Shell/Icons.jsx';
+import { AssetEmblem, NewsTopicThumb, SidCgiGraphic } from '../Shell/Icons.jsx';
 
 function isSafeHttpUrl(raw) {
   if (typeof raw !== 'string') return false;
@@ -123,7 +123,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
       {/* Financial Research Broadsheet Masthead */}
       <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-          <SidCgiGraphic variant="globe" width={116} height={58} />
+          <SidCgiGraphic variant="globe" width={148} height={74} />
           <div>
             <div className="sid-eyebrow">SID ALGO INTELLIGENCE DESK</div>
             <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
@@ -311,8 +311,8 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '8px' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 600, color: 'var(--accent-gold)' }}>
-                      <AssetEmblem symbol={leadStory.ticker || selectedSymbol} size={20} />
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+                      <NewsTopicThumb ticker={leadStory.ticker || selectedSymbol} title={leadStory.title} size={32} />
                       LEAD DISPATCH · {leadStory.ticker || selectedSymbol}
                     </span>
                     <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
@@ -351,7 +351,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                       touchAction: 'manipulation'
                     }}
                   >
-                    <AssetEmblem symbol={h.ticker || selectedSymbol} size={24} />
+                    <NewsTopicThumb ticker={h.ticker || selectedSymbol} title={h.title} size={46} />
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px', gap: '6px' }}>
                         <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontWeight: 600 }}>{h.ticker}</span>

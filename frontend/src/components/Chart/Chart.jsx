@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useMemo } from 'react';
 import { calculateEMA, calculateBollingerBands, calculateRSI, calculateKeltnerChannels } from '@trading-platform/engine';
 import { getSymbolSpec, TIMEFRAME_MS } from '@trading-platform/shared';
+import { Icon } from '../Shell/Icons.jsx';
 
 const CHART_LINES_STORE = 'sid_algo_drawings_v1';
 
@@ -1201,6 +1202,12 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
               <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '4px', background: inspectedCandle.state === 'FORMING' ? 'rgba(32,201,166,0.14)' : 'rgba(132,144,158,0.14)', color: inspectedCandle.state === 'FORMING' ? 'var(--accent-cyan)' : 'var(--text-muted)' }}>
                 {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
               </span>
+              {overlays.ema !== false && (
+                <span className="hide-on-mobile" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '10px' }}>
+                  <span style={{ color: '#EF4444', fontWeight: 600 }}>● 10 EMA</span>
+                  <span style={{ color: 'var(--ema200-text)', fontWeight: 600 }}>● MAGNETIC LINE (200)</span>
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -1220,6 +1227,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           </select>
           <select
             aria-label="Drawing tool"
+            className="chart-mobile-draw-select"
             value={drawTool}
             onChange={(e) => { setDrawTool(e.target.value); setPendingAnchor(null); }}
             style={{ padding: '2px 6px', fontSize: '10px', background: drawTool !== 'NONE' ? 'rgba(32,201,166,0.16)' : 'var(--bg-card)', color: drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--text-main)', border: `1px solid ${drawTool !== 'NONE' ? 'var(--accent-cyan)' : 'var(--border-color)'}`, borderRadius: '4px' }}
@@ -1312,8 +1320,54 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
         </div>
       </div>
 
-      {/* Stacked Dual Canvas Container (Base Chart + Overlay Crosshair) */}
-      <div style={{ flex: 1, position: 'relative', width: '100%', minHeight: 0 }}>
+      {/* Stacked Dual Canvas Container with Docked Left Drawing Rail on Desktop */}
+      <div className="chart-workspace-body">
+        <aside className="chart-draw-rail" aria-label="Chart drawing tools">
+          {[
+            { id: 'NONE', icon: 'crosshair', title: 'Crosshair / Pan' },
+            { id: 'HLINE', icon: 'hline', title: 'Horizontal Line' },
+            { id: 'VLINE', icon: 'vline', title: 'Vertical Line' },
+            { id: 'TRENDLINE', icon: 'trend', title: 'Trendline (2 clicks)' },
+            { id: 'FIB', icon: 'fib', title: 'Fibonacci Retracement (2 clicks)' },
+            { id: 'RECT', icon: 'rect', title: 'Price Zone Box (2 clicks)' },
+            { id: 'TEXT', icon: 'type', title: 'Text Annotation' }
+          ].map((tool) => (
+            <button
+              key={tool.id}
+              type="button"
+              className={`chart-draw-btn${drawTool === tool.id ? ' active' : ''}`}
+              title={tool.title}
+              aria-label={tool.title}
+              aria-pressed={drawTool === tool.id}
+              onClick={() => { setDrawTool(tool.id); setPendingAnchor(null); }}
+            >
+              <Icon name={tool.icon} size={15} />
+            </button>
+          ))}
+          <button
+            type="button"
+            className={`chart-draw-btn${drawTool === 'FIB_EXT' ? ' active' : ''}`}
+            title="Fibonacci Extension (2 clicks)"
+            aria-label="Fibonacci Extension"
+            aria-pressed={drawTool === 'FIB_EXT'}
+            onClick={() => { setDrawTool('FIB_EXT'); setPendingAnchor(null); }}
+          >
+            <span style={{ fontSize: '9px', fontFamily: 'var(--font-mono)' }}>EXT</span>
+          </button>
+          {(drawnLines[symbol]?.length || 0) > 0 && (
+            <button
+              type="button"
+              className="chart-draw-btn"
+              style={{ color: 'var(--accent-red)', marginTop: 'auto' }}
+              title="Clear all drawings on symbol"
+              aria-label="Clear drawings"
+              onClick={() => { setDrawnLines(prev => ({ ...prev, [symbol]: [] })); setPendingAnchor(null); }}
+            >
+              <Icon name="trash" size={14} />
+            </button>
+          )}
+        </aside>
+        <div style={{ flex: 1, position: 'relative', width: '100%', minHeight: 0 }}>
         {visibleCandles.length === 0 && (
           <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', zIndex: 2, color: 'var(--text-muted)', fontSize: '12px', padding: '16px', textAlign: 'center' }}>
             <div className="skeleton" style={{ width: '60%', height: '140px' }} />
@@ -1385,6 +1439,7 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
           onDoubleClick={() => setViewState({ count: 90, offset: 0 })}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', cursor: 'crosshair', touchAction: 'none' }}
         />
+        </div>
       </div>
     </div>
   );

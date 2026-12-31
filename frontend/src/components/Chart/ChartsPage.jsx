@@ -26,6 +26,7 @@ export function ChartsPage({
   tradeMarkers
 }) {
   const [toolsExpanded, setToolsExpanded] = useState(false);
+  const [sidePanelOpen, setSidePanelOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1180 : false));
   const [menuStyle, setMenuStyle] = useState({ left: 0, right: 'auto' });
   const menuWrapRef = useRef(null);
   const { forecast: kronosForecast, loading: kronosLoading, error: kronosError, runForecast: runKronosForecast } = useKronosForecast({
@@ -163,7 +164,16 @@ export function ChartsPage({
             {kronosLoading ? 'Kronos Running…' : 'Kronos Forecast'}
           </button>
 
-          <div ref={menuWrapRef} style={{ position: 'relative' }}>
+          <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
+            <button
+              type="button"
+              onClick={() => setSidePanelOpen((v) => !v)}
+              aria-expanded={sidePanelOpen}
+              className="btn hide-on-mobile"
+              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', borderColor: sidePanelOpen ? 'var(--accent-cyan)' : undefined }}
+            >
+              Watchlist Panel
+            </button>
             <button
               type="button"
               onClick={handleToggleTools}
@@ -262,24 +272,96 @@ export function ChartsPage({
         </div>
       )}
 
-      {/* Full-Height Dedicated Chart Area */}
-      <div style={{ flex: 1, minHeight: 0, width: '100%' }}>
-        <Chart
-          symbol={selectedSymbol}
-          timeframe={selectedTimeframe}
-          candles={candles}
-          overlays={overlays}
-          analysis={analysis}
-          dataMode={dataMode}
-          dataHealth={dataHealth}
-          chartPrefs={userPrefs}
-          activePositions={paperPortfolio?.positions || []}
-          pendingOrders={paperPortfolio?.pendingOrders || []}
-          tradeMarkers={tradeMarkers}
-          kronosForecast={kronosForecast}
-          footprintData={footprint}
-          compactToolbar={true}
-        />
+      {/* Full-Height Dedicated Chart Area + Contextual Watchlist / Telemetry Drawer */}
+      <div style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', overflow: 'hidden' }}>
+        <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+          <Chart
+            symbol={selectedSymbol}
+            timeframe={selectedTimeframe}
+            candles={candles}
+            overlays={overlays}
+            analysis={analysis}
+            dataMode={dataMode}
+            dataHealth={dataHealth}
+            chartPrefs={userPrefs}
+            activePositions={paperPortfolio?.positions || []}
+            pendingOrders={paperPortfolio?.pendingOrders || []}
+            tradeMarkers={tradeMarkers}
+            kronosForecast={kronosForecast}
+            footprintData={footprint}
+            compactToolbar={true}
+          />
+        </div>
+        {sidePanelOpen && (
+          <aside className="hide-on-mobile" aria-label="Chart watchlist and structure" style={{ width: '256px', flexShrink: 0, borderLeft: '1px solid var(--border-color)', background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
+            <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.04em', color: 'var(--accent-gold)' }}>WATCHLIST TAPE</span>
+              <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{watchlist.length} pairs</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {watchlist.slice(0, 12).map((item) => {
+                const act = item.symbol === selectedSymbol;
+                const prec = item.pricePrecision ?? getSymbolSpec(item.symbol)?.pricePrecision ?? 2;
+                const chg = item.changePct;
+                return (
+                  <button
+                    key={item.symbol}
+                    type="button"
+                    onClick={() => setSelectedSymbol(item.symbol)}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '8px 12px',
+                      background: act ? 'var(--bg-petrol)' : 'transparent',
+                      border: 'none',
+                      borderBottom: '1px solid var(--border-color)',
+                      borderLeft: act ? '2px solid var(--accent-cyan)' : '2px solid transparent',
+                      color: 'var(--text-main)',
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      gap: '8px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                      <AssetEmblem symbol={item.symbol} size={18} />
+                      <span style={{ fontSize: '12px', fontWeight: act ? 700 : 500 }}>{item.symbol}</span>
+                    </div>
+                    <div className="mono" style={{ textAlign: 'right', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                      <div>{Number.isFinite(item.price) ? Number(item.price).toFixed(prec) : '--'}</div>
+                      {chg != null && (
+                        <div style={{ fontSize: '10px', color: chg >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
+                          {chg >= 0 ? `+${chg}%` : `${chg}%`}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            {analysis?.decisionSummary?.marketAnalysis && (
+              <div style={{ padding: '12px', borderTop: '1px solid var(--border-strong)', marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '6px', background: 'var(--bg-primary)' }}>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: 'var(--accent-cyan)' }}>STRUCTURE TELEMETRY</div>
+                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Trend</span>
+                  <strong>{analysis.decisionSummary.marketAnalysis.trend || '--'}</strong>
+                </div>
+                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>RSI(14)</span>
+                  <strong style={{ color: 'var(--accent-sky)' }}>{analysis.decisionSummary.marketAnalysis.rsi ?? '--'}</strong>
+                </div>
+                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Support</span>
+                  <strong style={{ color: 'var(--accent-green)' }}>{analysis.decisionSummary.marketAnalysis.keySupport ?? '--'}</strong>
+                </div>
+                <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px' }}>
+                  <span style={{ color: 'var(--text-muted)' }}>Resistance</span>
+                  <strong style={{ color: 'var(--accent-red)' }}>{analysis.decisionSummary.marketAnalysis.keyResistance ?? '--'}</strong>
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
       </div>
     </div>
   );

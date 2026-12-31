@@ -390,11 +390,11 @@ export function EmaObserverView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
       {/* Strategy Owner Identity Banner */}
-      <div className="panel" style={{ padding: '16px', background: 'var(--bg-card)', border: '1px solid var(--border-color)' }}>
+      <div className="panel sid-band-petrol rim-gold" style={{ padding: '16px', borderRadius: 'var(--radius-sm)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '11px', fontWeight: 500, color: 'var(--accent-gold)' }}>
+              <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--accent-gold)', letterSpacing: '0.03em' }}>
                 Strategy Owner · Shubham Gadekar
               </span>
               <span className={`badge ${wsStatus === 'connected' ? 'badge-live' : 'badge-synthetic'}`}>
@@ -405,7 +405,7 @@ export function EmaObserverView({
                 <span className="badge badge-synthetic">MODIFIED EMA PERIODS</span>
               )}
             </div>
-            <h1 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: 'var(--text-main)' }}>
+            <h1 style={{ margin: 0, fontSize: 'clamp(17px, 2vw, 22px)', fontWeight: 600, color: 'var(--text-main)' }}>
               10 EMA Rejection + 200 EMA Magnetic Line
             </h1>
             <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -414,12 +414,12 @@ export function EmaObserverView({
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div className="mono" style={{ display: 'flex', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-secondary)', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-color)' }}>
-              <span style={{ color: 'var(--accent-red)', fontWeight: 600 }}>● {cfg?.ema10Period || 10} EMA</span>
+            <div className="mono" style={{ display: 'flex', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', background: 'var(--bg-canvas)', padding: '6px 10px', borderRadius: 'var(--radius-xs)', border: '1px solid var(--border-strong)' }}>
+              <span style={{ color: '#EF4444', fontWeight: 700 }}>● {cfg?.ema10Period || 10} EMA</span>
               <span style={{ color: 'var(--border-strong)' }}>|</span>
-              <span style={{ color: 'var(--text-main)', fontWeight: 600 }}>● {cfg?.ema200Period || 200} Magnetic Line</span>
+              <span style={{ color: 'var(--ema200-text)', fontWeight: 700 }}>● {cfg?.ema200Period || 200} MAGNETIC LINE</span>
             </div>
-            <button type="button" className="btn" onClick={handleEvaluateNow} disabled={evaluating} style={{ fontSize: '12px' }}>
+            <button type="button" className="btn btn-primary" aria-busy={evaluating} onClick={handleEvaluateNow} disabled={evaluating} style={{ fontSize: '12px' }}>
               {evaluating ? 'Scanning…' : 'Scan Now'}
             </button>
           </div>

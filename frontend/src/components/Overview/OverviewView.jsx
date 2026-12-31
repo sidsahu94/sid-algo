@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
-import { AssetEmblem, Icon, SidCgiGraphic } from '../Shell/Icons.jsx';
+import { AmbientHorizonCanvas, AssetEmblem, Icon, SidCgiGraphic } from '../Shell/Icons.jsx';
 
 const CORE_INSTRUMENTS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XAGUSD', 'EURUSD', 'GBPUSD'];
 const HOME_CATEGORIES = [
@@ -305,9 +305,10 @@ export function OverviewView({
   return (
     <div className="sid-stage-scroll sid-constrained-view">
       {/* Editorial Top Command Ribbon — XAUUSD Spot Gold Anchor */}
-      <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', minWidth: 0 }}>
-          <SidCgiGraphic variant="matrix" width={120} height={54} />
+      <section className="sid-band sid-band-petrol" style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px' }}>
+        <AmbientHorizonCanvas accentColor="#00C987" />
+        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', minWidth: 0 }}>
+          <SidCgiGraphic variant="matrix" width={144} height={66} />
           <div style={{ minWidth: 0 }}>
             <div className="sid-eyebrow">SID ALGO · PRIMARY MARKET INTELLIGENCE</div>
             <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
@@ -319,7 +320,7 @@ export function OverviewView({
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => onSelectInstrument('XAUUSD', true)}
@@ -443,8 +444,24 @@ export function OverviewView({
             </div>
 
             <div>
-              <div style={{ fontSize: '15px', fontWeight: 600, color: decisionAccent, marginBottom: '6px' }}>
-                {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'Evaluating verified market structure')}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                <div style={{ fontSize: '15px', fontWeight: 600, color: decisionAccent }}>
+                  {decision?.label || (analysis ? (analysis.signal?.state || 'ANALYZING') : 'Evaluating verified market structure')}
+                </div>
+                {Number.isFinite(analysis?.confluenceScore) && (
+                  <span className="mono" style={{ fontSize: '11px', color: decisionAccent, fontWeight: 600 }}>
+                    Confluence {Math.round(analysis.confluenceScore)}/100
+                  </span>
+                )}
+              </div>
+              <div className="progress-track" style={{ marginBottom: '10px', height: '5px' }}>
+                <div
+                  className="progress-fill"
+                  style={{
+                    width: `${Math.min(100, Math.max(8, Number(analysis?.confluenceScore) || (decision?.status === 'BUY_OPPORTUNITY' || decision?.status === 'SELL_OPPORTUNITY' ? 84 : 42)))}%`,
+                    background: decisionAccent
+                  }}
+                />
               </div>
               <div className="responsive-2col" style={{ gap: '12px', fontSize: '12px' }}>
                 <div>
@@ -516,6 +533,13 @@ export function OverviewView({
               const isSelected = activeFocusSym === row.feedSymbol || activeFocusSym === row.displaySymbol;
               const up = (row.changePct ?? 0) >= 0;
               const pulse = tickPulse[row.feedSymbol];
+              const rimClass = row.displaySymbol === 'XAUUSD'
+                ? 'rim-gold'
+                : row.displaySymbol === 'ETHUSDT'
+                ? 'rim-cyan'
+                : (row.displaySymbol === 'BTCUSDT' || row.displaySymbol === 'SOLUSDT')
+                ? 'rim-teal'
+                : 'rim-silver';
               return (
                 <button
                   key={row.displaySymbol}
@@ -524,7 +548,7 @@ export function OverviewView({
                   aria-label={`Open ${row.displaySymbol} chart`}
                   aria-pressed={isSelected}
                   onClick={() => onSelectInstrument(row.feedSymbol, true)}
-                  className="card-interactive"
+                  className={`card-interactive ${rimClass}`}
                   style={{
                     textAlign: 'left',
                     padding: '10px 12px',
@@ -534,16 +558,16 @@ export function OverviewView({
                       ? 'rgba(255, 93, 104, 0.14)'
                       : isSelected
                       ? 'var(--bg-petrol)'
-                      : 'var(--bg-primary)',
-                    border: `1px solid ${isSelected ? 'var(--accent-cyan)' : (row.displaySymbol === 'XAUUSD' ? 'var(--accent-gold)' : 'var(--border-color)')}`,
-                    borderRadius: '3px',
+                      : 'var(--bg-card)',
+                    border: `1px solid ${isSelected ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
+                    borderRadius: 'var(--radius-sm)',
                     color: 'var(--text-main)',
                     cursor: 'pointer',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '6px',
                     touchAction: 'manipulation',
-                    transition: 'background-color 220ms ease-out, border-color 140ms ease-out'
+                    transition: 'background-color 220ms ease-out, border-color 140ms ease-out, box-shadow 180ms ease-out'
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '8px' }}>

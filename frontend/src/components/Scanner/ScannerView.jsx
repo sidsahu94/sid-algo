@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AssetEmblem, Icon } from '../Shell/Icons.jsx';
+import { AssetEmblem, Icon, SidCgiGraphic } from '../Shell/Icons.jsx';
 
 function assetTagStyle(assetClass) {
   if (assetClass === 'CRYPTO') return { bg: 'rgba(111, 130, 186, 0.14)', color: 'var(--accent-violet)', border: 'rgba(111, 130, 186, 0.30)' };
@@ -69,14 +69,17 @@ export function ScannerView({ onSelectSymbol, onOpenChart, onOpenTimeMachine, on
     <div className="sid-stage-scroll sid-constrained-view">
       {/* Exchange Market Discovery Toolbar */}
       <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <div className="sid-eyebrow">Exchange Screener &amp; Heatmap</div>
-          <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
-            Markets Discovery &amp; Confluence Matrix
-          </h2>
-          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px' }}>
-            Live breadth, sector heatmaps, ORB breakouts, and click-to-chart instrument lookup
-          </p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
+          <SidCgiGraphic variant="regime" width={132} height={62} />
+          <div style={{ minWidth: 0 }}>
+            <div className="sid-eyebrow">Exchange Screener &amp; Heatmap</div>
+            <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
+              Markets Discovery &amp; Confluence Matrix
+            </h2>
+            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px' }}>
+              Live breadth, sector heatmaps, ORB breakouts, and click-to-chart instrument lookup
+            </p>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
