@@ -103,14 +103,12 @@ export function ChartsPage({
               <strong style={{ color: 'var(--text-main)' }}>{Number(liveQuote.price).toFixed(quotePrec)}</strong>
               {pct != null && (
                 <span style={{ color: pct >= 0 ? 'var(--accent-green)' : 'var(--accent-red)', fontSize: '11px', fontWeight: 600 }}>
-                  {pct >= 0 ? `+${pct}%` : `${pct}%`}
+                  {pct >= 0 ? `▲ +${pct}%` : `▼ ${pct}%`}
                 </span>
               )}
-              {Number.isFinite(liveQuote?.bid) && Number.isFinite(liveQuote?.ask) && (
-                <span className="hide-on-mobile" style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
-                  B {Number(liveQuote.bid).toFixed(quotePrec)} / A {Number(liveQuote.ask).toFixed(quotePrec)}
-                </span>
-              )}
+              <span className="hide-on-mobile" style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
+                {wlMatch?.feed || analysis?.dataSource || 'sync'} · {(wlMatch?.timestamp || analysis?.timestamp) ? new Date(wlMatch?.timestamp || analysis?.timestamp).toLocaleTimeString() : '--'}
+              </span>
             </div>
           )}
 
@@ -156,12 +154,12 @@ export function ChartsPage({
               minHeight: '30px',
               padding: '4px 10px',
               fontSize: '11px',
-              borderColor: overlays.kronos ? 'var(--accent-gold)' : undefined,
-              color: overlays.kronos ? 'var(--accent-gold)' : undefined
+              borderColor: overlays.kronos ? 'var(--accent-violet)' : undefined,
+              color: overlays.kronos ? 'var(--accent-violet)' : undefined
             }}
-            title="Run Kronos foundation-model K-line continuation overlay"
+            title="Run Kronos foundation-model K-line continuation overlay (AI/model-derived)"
           >
-            {kronosLoading ? 'Kronos Running…' : 'Kronos Forecast'}
+            {kronosLoading ? 'Kronos Running…' : 'Kronos Model'}
           </button>
 
           <div ref={menuWrapRef} style={{ position: 'relative', display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -170,7 +168,7 @@ export function ChartsPage({
               onClick={() => setSidePanelOpen((v) => !v)}
               aria-expanded={sidePanelOpen}
               className="btn hide-on-mobile"
-              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', borderColor: sidePanelOpen ? 'var(--accent-cyan)' : undefined }}
+              style={{ minHeight: '30px', padding: '4px 10px', fontSize: '11px', borderColor: sidePanelOpen ? 'var(--accent-sky)' : undefined, color: sidePanelOpen ? 'var(--accent-sky)' : undefined }}
             >
               Watchlist Panel
             </button>
@@ -235,9 +233,9 @@ export function ChartsPage({
                   fontSize: '11px',
                   fontFamily: 'var(--font-mono)',
                   borderRadius: '2px',
-                  border: `1px solid ${act ? 'var(--accent-cyan)' : 'var(--border-color)'}`,
-                  background: act ? 'var(--bg-petrol)' : 'transparent',
-                  color: act ? 'var(--accent-cyan)' : 'var(--text-muted)',
+                  border: `1px solid ${act ? 'var(--accent-sky)' : 'var(--border-color)'}`,
+                  background: act ? 'rgba(56, 189, 248, 0.12)' : 'transparent',
+                  color: act ? 'var(--accent-sky)' : 'var(--text-muted)',
                   cursor: 'pointer',
                   flexShrink: 0,
                   touchAction: 'manipulation'
@@ -257,7 +255,8 @@ export function ChartsPage({
           )}
           {!kronosError && overlays.kronos && kronosForecast && (
             <span style={{ color: 'var(--text-muted)' }}>
-              <strong style={{ color: 'var(--accent-gold)' }}>{kronosForecast.modelName}</strong> ({kronosForecast.device}) · Horizon: <strong>{kronosForecast.predLen} bars</strong> · End Close: <strong className="mono">{kronosForecast.forecastCloseEnd?.toFixed(2)}</strong> ({kronosForecast.expectedReturnPct >= 0 ? '+' : ''}{kronosForecast.expectedReturnPct}%) · {kronosForecast.latencyMs}ms
+              <span className="badge badge-ai-derived" style={{ fontSize: '9px', marginRight: '6px', padding: '1px 6px' }}>MODEL-DERIVED</span>
+              <strong style={{ color: 'var(--accent-violet)' }}>{kronosForecast.modelName}</strong> ({kronosForecast.device}) · Horizon: <strong>{kronosForecast.predLen} bars</strong> · End Close: <strong className="mono">{kronosForecast.forecastCloseEnd?.toFixed(2)}</strong> ({kronosForecast.expectedReturnPct >= 0 ? `▲ +${kronosForecast.expectedReturnPct}%` : `▼ ${kronosForecast.expectedReturnPct}%`}) · {kronosForecast.latencyMs}ms
             </span>
           )}
           {overlays.footprint && (
@@ -295,7 +294,7 @@ export function ChartsPage({
         {sidePanelOpen && (
           <aside className="hide-on-mobile" aria-label="Chart watchlist and structure" style={{ width: '256px', flexShrink: 0, borderLeft: '1px solid var(--border-color)', background: 'var(--bg-secondary)', display: 'flex', flexDirection: 'column', overflowY: 'auto' }}>
             <div style={{ padding: '10px 12px', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.04em', color: 'var(--accent-gold)' }}>WATCHLIST TAPE</span>
+              <span style={{ fontSize: '11px', fontWeight: 700, letterSpacing: '0.04em', color: 'var(--accent-sky)' }}>WATCHLIST TAPE</span>
               <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{watchlist.length} pairs</span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -313,10 +312,10 @@ export function ChartsPage({
                       justifyContent: 'space-between',
                       alignItems: 'center',
                       padding: '8px 12px',
-                      background: act ? 'var(--bg-petrol)' : 'transparent',
+                      background: act ? 'rgba(56, 189, 248, 0.08)' : 'transparent',
                       border: 'none',
                       borderBottom: '1px solid var(--border-color)',
-                      borderLeft: act ? '2px solid var(--accent-cyan)' : '2px solid transparent',
+                      borderLeft: act ? '2px solid var(--accent-sky)' : '2px solid transparent',
                       color: 'var(--text-main)',
                       cursor: 'pointer',
                       textAlign: 'left',
@@ -325,13 +324,13 @@ export function ChartsPage({
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
                       <AssetEmblem symbol={item.symbol} size={18} />
-                      <span style={{ fontSize: '12px', fontWeight: act ? 700 : 500 }}>{item.symbol}</span>
+                      <span style={{ fontSize: '12px', fontWeight: act ? 700 : 500, color: act ? 'var(--accent-sky)' : 'var(--text-main)' }}>{item.symbol}</span>
                     </div>
                     <div className="mono" style={{ textAlign: 'right', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
                       <div>{Number.isFinite(item.price) ? Number(item.price).toFixed(prec) : '--'}</div>
                       {chg != null && (
                         <div style={{ fontSize: '10px', color: chg >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                          {chg >= 0 ? `+${chg}%` : `${chg}%`}
+                          {chg >= 0 ? `▲ +${chg}%` : `▼ ${chg}%`}
                         </div>
                       )}
                     </div>

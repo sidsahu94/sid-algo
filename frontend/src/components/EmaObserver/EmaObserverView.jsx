@@ -390,7 +390,7 @@ export function EmaObserverView({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '14px', maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
       {/* Strategy Owner Identity Banner */}
-      <div className="panel sid-band-petrol rim-gold" style={{ padding: '16px', borderRadius: 'var(--radius-sm)' }}>
+      <div className="panel" style={{ padding: '16px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { getSymbolSpec } from '@trading-platform/shared';
-import { AssetEmblem, SidCgiGraphic } from '../Shell/Icons.jsx';
+import { AssetEmblem } from '../Shell/Icons.jsx';
 
 export function PaperDesk({
   selectedSymbol,
@@ -529,17 +529,17 @@ export function PaperDesk({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      {/* Wealth Management & Allocation Ring Header */}
-      <div className="sid-band sid-band-petrol" style={{ border: '1px solid var(--border-strong)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+      {/* Risk Exposure & Guardrails Header (DESIGN.md Section 4: Exposure, drawdown & risk limits prioritised) */}
+      <div className="sid-band" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
-          <svg width="68" height="68" viewBox="0 0 68 68" aria-label={`Cash ${cashPct}%, Allocated Margin ${deployedPct}%`} role="img" style={{ flexShrink: 0 }}>
-            <circle cx="34" cy="34" r={ringR} fill="none" stroke="var(--accent-cyan)" strokeWidth="7" opacity="0.28" />
+          <svg width="64" height="64" viewBox="0 0 68 68" aria-label={`Cash ${cashPct}%, Allocated Margin ${deployedPct}%`} role="img" style={{ flexShrink: 0 }}>
+            <circle cx="34" cy="34" r={ringR} fill="none" stroke="var(--border-strong)" strokeWidth="7" />
             <circle
               cx="34"
               cy="34"
               r={ringR}
               fill="none"
-              stroke="var(--accent-gold)"
+              stroke="var(--accent-sky)"
               strokeWidth="7"
               strokeDasharray={`${deployedStroke} ${ringC}`}
               transform="rotate(-90 34 34)"
@@ -549,19 +549,25 @@ export function PaperDesk({
             </text>
           </svg>
           <div>
-            <div className="sid-eyebrow">Wealth &amp; Risk Allocation</div>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '12px', flexWrap: 'wrap', marginTop: '2px' }}>
-              <span className="sid-price-hero">${equityVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-              <span className="mono" style={{ fontSize: '13px', fontWeight: 600, color: openPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>
-                {openPnl >= 0 ? `+$${openPnl.toFixed(2)}` : `-$${Math.abs(openPnl).toFixed(2)}`} open P&amp;L
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span className="sid-eyebrow" style={{ color: 'var(--accent-sky)' }}>RISK DESK &amp; EXPOSURE GUARDRAILS</span>
+              <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                Source: Portfolio Engine · {lastMessageTs ? new Date(lastMessageTs).toLocaleTimeString() : 'Synced'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: '14px', flexWrap: 'wrap', marginTop: '4px' }}>
+              <span className="mono" style={{ fontSize: '20px', fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
+                Max Loss/Trade: ${currentMaxLoss} ({riskPctEstimate}% · {riskLevelLabel})
+              </span>
+              <span className="mono" style={{ fontSize: '12px', fontWeight: 600, color: killActive ? 'var(--accent-red)' : 'var(--accent-green)' }}>
+                Kill Switch: {killActive ? 'ACTIVE VETO' : 'STANDBY'}
               </span>
             </div>
             <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
-              Available Cash: ${cashVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({cashPct}%) · Deployed Margin: ${usedMarginVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({deployedPct}%)
+              Equity: ${equityVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} · Cash: ${cashVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({cashPct}%) · Exposure: ${usedMarginVal.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({deployedPct}%) · Open P&amp;L: <span style={{ color: openPnl >= 0 ? 'var(--accent-green)' : 'var(--accent-red)' }}>{openPnl >= 0 ? `+$${openPnl.toFixed(2)}` : `-$${Math.abs(openPnl).toFixed(2)}`}</span>
             </div>
           </div>
         </div>
-        <SidCgiGraphic variant="vault" width={118} height={60} />
       </div>
 
       {/* Clean Simple Strategy & Risk Summary Card */}

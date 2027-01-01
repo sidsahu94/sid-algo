@@ -855,8 +855,14 @@ export function App() {
                 <OverviewView
                   watchlist={watchlist}
                   selectedSymbol={selectedSymbol}
+                  selectedTimeframe={selectedTimeframe}
+                  setSelectedTimeframe={handleSelectTimeframeSynced}
                   candles={candles}
+                  activeTick={activeTick}
                   analysis={analysis}
+                  overlays={overlays}
+                  dataMode={dataMode}
+                  tradeMarkers={tradeMarkers}
                   paperPortfolio={paperPortfolio}
                   executionState={executionState}
                   autoTraderStatus={autoTraderStatus}

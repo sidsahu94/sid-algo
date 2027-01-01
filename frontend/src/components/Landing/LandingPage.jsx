@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { AmbientHorizonCanvas, AssetEmblem, Icon } from '../Shell/Icons.jsx';
+import { AssetEmblem, Icon } from '../Shell/Icons.jsx';
 
 const PREVIEW_SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'XAGUSD', 'EURUSD'];
 
@@ -80,8 +80,8 @@ export function LandingPage({
 
   return (
     <div className="landing-shell">
-      {/* Top Navigation (Frosted Glass Sticky Header) */}
-      <header style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--glass-bg)', backdropFilter: 'blur(12px)', WebkitBackdropFilter: 'blur(12px)', position: 'sticky', top: 0, zIndex: 40 }}>
+      {/* Top Navigation */}
+      <header style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: 40 }}>
         <div className="landing-container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: '60px', paddingTop: '8px', paddingBottom: '8px', gap: '12px', flexWrap: 'wrap' }}>
           <a href="#top" style={{ display: 'flex', alignItems: 'center', gap: '8px', textDecoration: 'none', color: 'var(--text-main)' }}>
             <img src="/icon-192.png" width="28" height="28" alt="SID ALGO" style={{ height: '28px', width: '28px', objectFit: 'contain', borderRadius: '3px' }} />
@@ -134,9 +134,8 @@ export function LandingPage({
 
       <main>
       {/* Hero Section */}
-      <section id="top" className="sid-band-petrol" style={{ borderBottom: '1px solid var(--border-color)', position: 'relative' }}>
-      <AmbientHorizonCanvas accentColor="#00C987" />
-      <div className="landing-container" style={{ position: 'relative', zIndex: 1, paddingTop: '44px', paddingBottom: '44px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '32px', alignItems: 'center' }}>
+      <section id="top" style={{ borderBottom: '1px solid var(--border-color)', background: 'var(--bg-primary)' }}>
+      <div className="landing-container" style={{ paddingTop: '44px', paddingBottom: '44px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '32px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div className="sid-eyebrow">SID ALGO · THE INSTITUTIONAL EDGE</div>
           <h1 style={{ fontSize: 'clamp(28px, 4vw, 44px)', lineHeight: 1.1, fontWeight: 600, letterSpacing: '-0.025em' }}>
@@ -161,7 +160,7 @@ export function LandingPage({
         </div>
 
         {/* Live Product Preview Powered by Real Server Telemetry */}
-        <div className={`panel ${previewSymbol === 'XAUUSD' ? 'rim-gold' : 'rim-teal'}`} style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-petrol)', borderRadius: 'var(--radius-sm)' }}>
+        <div className="panel" style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '12px', background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: '10px' }}>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
               <AssetEmblem symbol={previewSymbol} size={22} />

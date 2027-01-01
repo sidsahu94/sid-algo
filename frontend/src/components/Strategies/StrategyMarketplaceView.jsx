@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { SidCgiGraphic } from '../Shell/Icons.jsx';
 
 export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice }) {
   const [catalog, setCatalog] = useState([]);
@@ -7,6 +6,7 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
   const [filterCat, setFilterCat] = useState('ALL');
   const [sortBy, setSortBy] = useState('PROFIT_FACTOR');
   const [detailStrat, setDetailStrat] = useState(null);
+  const [expandedId, setExpandedId] = useState(null);
 
   const loadCatalog = async () => {
     setLoading(true);
@@ -75,17 +75,14 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
 
   return (
     <div className="sid-stage-scroll sid-constrained-view">
-      {/* Marketplace Editorial Header */}
-      <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', minWidth: 0 }}>
-          <SidCgiGraphic variant="strategy" width={148} height={74} />
-          <div style={{ minWidth: 0 }}>
-            <span className="sid-eyebrow">STRATEGY MARKETPLACE</span>
-            <h2 className="sid-editorial-title" style={{ fontSize: 'clamp(16px, 2vw, 21px)', margin: '2px 0' }}>Verified Systematic &amp; Observation Engines</h2>
-            <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Compare backtest metrics, risk drawdown, and live EMA regime diagnostics</span>
-          </div>
+      {/* Marketplace Precision Header */}
+      <section className="sid-band" style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div style={{ minWidth: 0 }}>
+          <span className="sid-eyebrow" style={{ color: 'var(--accent-sky)' }}>STRATEGY MARKETPLACE · COMPARISON MATRIX</span>
+          <h2 className="sid-editorial-title" style={{ fontSize: 'clamp(16px, 2vw, 20px)', margin: '2px 0' }}>Systematic &amp; Observation Engines</h2>
+          <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Evidence-backed performance metrics, drawdown bounds, and live 10/200 EMA regime diagnostics</span>
         </div>
-        <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-gold" style={{ fontSize: '11px', padding: '5px 10px' }}>
+        <button type="button" onClick={() => onNavigate('/backtesting')} className="btn btn-primary" style={{ fontSize: '11px', padding: '6px 12px' }}>
           + Create Custom in AI Backtesting
         </button>
       </section>
@@ -132,159 +129,159 @@ export function StrategyMarketplaceView({ onNavigate, onSelectStrategy, onNotice
         </div>
       </section>
 
-      {/* Strategy Marketplace Grid */}
-      <div style={{ padding: '16px 20px' }}>
+      {/* Strategy Comparison Table */}
+      <div style={{ padding: '14px 16px' }}>
       {loading ? (
-        <div className="responsive-2col">
-          <div className="skeleton" style={{ height: '180px' }} />
-          <div className="skeleton" style={{ height: '180px' }} />
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div className="skeleton" style={{ height: '42px' }} />
+          <div className="skeleton" style={{ height: '42px' }} />
+          <div className="skeleton" style={{ height: '42px' }} />
         </div>
       ) : (
-        <div className="responsive-2col">
-          {filtered.map((st) => {
-            const perf = st.performance || {};
-            const hasVerifiedStats = perf.sampleStatus === 'VERIFIED';
-            return (
-              <div
-                key={st.id}
-                className="card"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  gap: '12px',
-                  borderColor: st.reserved ? 'var(--accent-gold)' : (st.enabled ? 'var(--accent-cyan)' : 'var(--border-color)')
-                }}
-              >
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
-                    <div>
-                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <strong style={{ fontSize: '15px' }}>{st.name}</strong>
-                        <span className="badge" style={{ fontSize: '10px', background: st.reserved ? 'rgba(201,164,92,0.16)' : (st.observationOnly ? 'rgba(56,189,248,0.14)' : 'rgba(33,198,165,0.12)'), color: st.reserved ? 'var(--accent-gold)' : (st.observationOnly ? 'var(--accent-sky)' : 'var(--accent-cyan)') }}>
-                          {st.reserved ? 'RESERVED SLOT' : (st.observationOnly ? 'OBSERVATION ENGINE' : (st.pricingTier || 'FREE'))}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px' }}>
-                        {st.styleTag || st.category} · {(st.assets || []).slice(0, 4).join(', ')} · TF: {(st.timeframes || []).join(', ')}
-                      </div>
-                    </div>
-                    <span className="badge" style={{ fontSize: '9px', background: st.enabled ? 'rgba(32,201,151,0.16)' : 'var(--bg-secondary)', color: st.enabled ? 'var(--accent-green)' : 'var(--text-muted)' }}>
-                      {st.reserved ? 'UNAVAILABLE' : (st.enabled ? 'ACTIVE' : 'PAUSED')}
-                    </span>
-                  </div>
-
-                  <p style={{ fontSize: '12px', color: 'var(--accent-silver)', lineHeight: 1.5 }}>{st.description}</p>
-
-                  {st.reserved ? (
-                    <div style={{ padding: '10px', background: 'rgba(201,164,92,0.08)', border: '1px dashed rgba(201,164,92,0.4)', borderRadius: '4px', fontSize: '11px', color: 'var(--accent-gold)' }}>
-                      Awaiting explicit entry/exit rules &amp; verification. No metrics or win rates are fabricated.
-                    </div>
-                  ) : st.observationOnly || st.category === 'EMA_OBSERVER' ? (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', padding: '10px 0', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)' }}>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>RETAINED ALERTS</span>
-                        <strong className="mono" style={{ color: 'var(--accent-cyan)' }}>{perf.totalTrades ?? 0}</strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>NOISE FILTERED</span>
-                        <strong className="mono" style={{ color: 'var(--accent-green)' }}>{perf.noiseReductionPct != null ? `${perf.noiseReductionPct}%` : '--'}</strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>200 MAGNETIC</span>
-                        <strong className="mono" style={{ color: 'var(--accent-gold)' }}>{perf.magneticEventsRetained ?? 0}</strong>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SIDEWAYS %</span>
-                        <strong className="mono">{perf.sidewaysPct != null ? `${perf.sidewaysPct}%` : '--'}</strong>
-                      </div>
-                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '6px' }}>
-                        <span>Validated ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}</span>
-                        {st.liveObserver?.regime && (
-                          <span className="mono" style={{ color: 'var(--accent-gold)' }}>
-                            Live regime: {st.liveObserver.regime}
+        <div style={{ overflowX: 'auto', border: '1px solid var(--border-color)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-card)' }}>
+          <table className="data-table" style={{ minWidth: '860px' }}>
+            <thead>
+              <tr>
+                <th>Strategy &amp; Category</th>
+                <th>Instruments / TF</th>
+                <th style={{ textAlign: 'right' }}>Win Rate</th>
+                <th style={{ textAlign: 'right' }}>Profit Factor</th>
+                <th style={{ textAlign: 'right' }}>Max DD</th>
+                <th style={{ textAlign: 'right' }}>Trades</th>
+                <th>Testing Period</th>
+                <th>Status</th>
+                <th style={{ textAlign: 'right' }}>Controls</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((st) => {
+                const perf = st.performance || {};
+                const hasVerifiedStats = perf.sampleStatus === 'VERIFIED';
+                const isObs = Boolean(st.observationOnly || st.category === 'EMA_OBSERVER');
+                const isExpanded = expandedId === st.id;
+                return (
+                  <React.Fragment key={st.id}>
+                    <tr
+                      onClick={() => setExpandedId(isExpanded ? null : st.id)}
+                      style={{
+                        cursor: 'pointer',
+                        background: isExpanded ? 'rgba(56, 189, 248, 0.06)' : undefined
+                      }}
+                    >
+                      <td>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>{isExpanded ? '▼' : '▶'}</span>
+                          <strong style={{ fontSize: '13px' }}>{st.name}</strong>
+                          <span className="badge" style={{
+                            fontSize: '9px',
+                            background: st.reserved ? 'rgba(214,179,106,0.14)' : (isObs ? 'rgba(56,189,248,0.14)' : 'var(--bg-secondary)'),
+                            color: st.reserved ? 'var(--accent-gold)' : (isObs ? 'var(--accent-sky)' : 'var(--text-muted)')
+                          }}>
+                            {st.reserved ? 'RESERVED' : (isObs ? 'OBSERVER' : (st.styleTag || st.category))}
                           </span>
-                        )}
-                      </div>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '11px', padding: '10px 0', borderTop: '1px solid var(--border-color)', borderBottom: '1px solid var(--border-color)' }}>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>WIN RATE</span>
-                        <strong className="mono">{hasVerifiedStats ? `${perf.winRate}%` : '--'}</strong>
-                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
-                          <div className="progress-fill" style={{ width: `${hasVerifiedStats ? Math.min(100, Math.max(0, Number(perf.winRate) || 0)) : 0}%`, background: 'var(--accent-green)' }} />
                         </div>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>PROFIT FACTOR</span>
-                        <strong className="mono">{hasVerifiedStats ? perf.profitFactor : '--'}</strong>
-                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
-                          <div className="progress-fill" style={{ width: `${hasVerifiedStats ? Math.min(100, Math.max(0, (Number(perf.profitFactor) || 0) * 25)) : 0}%`, background: 'var(--accent-cyan)' }} />
+                        <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {st.description}
                         </div>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>MAX DD</span>
-                        <strong className="mono" style={{ color: 'var(--accent-red)' }}>{perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--'}</strong>
-                        <div className="progress-track" style={{ marginTop: '4px', height: '3px' }}>
-                          <div className="progress-fill" style={{ width: `${perf.maxDrawdownPct != null ? Math.min(100, Math.max(0, Number(perf.maxDrawdownPct) * 4)) : 0}%`, background: 'var(--accent-red)' }} />
-                        </div>
-                      </div>
-                      <div>
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)', display: 'block' }}>SAMPLE</span>
-                        <strong className="mono">{perf.totalTrades ?? 0} trades</strong>
-                      </div>
-                      <div style={{ gridColumn: '1 / -1', fontSize: '10px', color: 'var(--text-muted)', borderTop: '1px solid var(--border-color)', paddingTop: '6px' }}>
-                        Testing Period ({perf.symbolTested} {perf.timeframeTested}): {perf.testingPeriod || 'Pending bars'}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', borderTop: '1px solid var(--border-color)', paddingTop: '10px' }}>
-                  <button type="button" onClick={() => setDetailStrat(st)} className="btn" style={{ fontSize: '11px', padding: '5px 10px' }}>
-                    Strategy Details →
-                  </button>
-                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    {!st.reserved && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleActive(st)}
-                          className={st.enabled ? 'btn' : 'btn btn-primary'}
-                          style={{ fontSize: '11px', padding: '5px 12px' }}
-                        >
-                          {st.enabled ? 'Pause Strategy' : 'Select Strategy'}
-                        </button>
-                        {st.observationOnly || st.category === 'EMA_OBSERVER' ? (
-                          <button
-                            type="button"
-                            onClick={() => onNavigate('/ema-observer')}
-                            className="btn btn-primary"
-                            style={{ fontSize: '11px', padding: '5px 10px' }}
-                          >
-                            Open 10/200 Observer →
+                      </td>
+                      <td className="mono" style={{ fontSize: '11px' }}>
+                        <div>{(st.assets || []).slice(0, 3).join(', ')}{(st.assets || []).length > 3 ? ` +${st.assets.length - 3}` : ''}</div>
+                        <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>TF: {(st.timeframes || []).join(', ') || '--'}</div>
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600 }}>
+                        {st.reserved ? '--' : isObs ? (perf.noiseReductionPct != null ? `${perf.noiseReductionPct}% filt` : '--') : (hasVerifiedStats ? `${perf.winRate}%` : 'Unverified')}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', fontWeight: 600, color: hasVerifiedStats && Number(perf.profitFactor) >= 1.2 ? 'var(--accent-green)' : 'var(--text-main)' }}>
+                        {st.reserved ? '--' : isObs ? `${perf.magneticEventsRetained ?? 0} mag` : (hasVerifiedStats ? perf.profitFactor : '--')}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right', color: perf.maxDrawdownPct != null ? 'var(--accent-red)' : 'var(--text-muted)' }}>
+                        {st.reserved ? '--' : isObs ? (perf.sidewaysPct != null ? `${perf.sidewaysPct}% sw` : '--') : (perf.maxDrawdownPct != null ? `${perf.maxDrawdownPct}%` : '--')}
+                      </td>
+                      <td className="mono" style={{ textAlign: 'right' }}>
+                        {perf.totalTrades ?? 0}
+                      </td>
+                      <td className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {st.reserved ? 'Awaiting rules' : `${perf.symbolTested || '--'} ${perf.timeframeTested || ''}`}
+                        <div style={{ fontSize: '10px' }}>{perf.testingPeriod || 'Pending bars'}</div>
+                      </td>
+                      <td>
+                        <span className="badge" style={{
+                          fontSize: '9px',
+                          background: st.reserved ? 'rgba(214,179,106,0.12)' : (st.enabled ? 'rgba(32,201,151,0.14)' : 'var(--bg-secondary)'),
+                          color: st.reserved ? 'var(--accent-gold)' : (st.enabled ? 'var(--accent-green)' : 'var(--text-muted)')
+                        }}>
+                          {st.reserved ? 'UNAVAILABLE' : (st.enabled ? '▲ ACTIVE' : 'PAUSED')}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: 'right' }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'inline-flex', gap: '4px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          <button type="button" onClick={() => setDetailStrat(st)} className="btn" style={{ fontSize: '10px', padding: '3px 8px' }}>
+                            Rules
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectStrategy?.(st);
-                              onNavigate('/paper');
-                            }}
-                            className="btn"
-                            style={{ fontSize: '11px', padding: '5px 10px' }}
-                          >
-                            Configure Risk
-                          </button>
-                        )}
-                      </>
+                          {!st.reserved && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleActive(st)}
+                                className={st.enabled ? 'btn' : 'btn btn-primary'}
+                                style={{ fontSize: '10px', padding: '3px 8px' }}
+                              >
+                                {st.enabled ? 'Pause' : 'Enable'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isObs) {
+                                    onNavigate('/ema-observer');
+                                  } else {
+                                    onSelectStrategy?.(st);
+                                    onNavigate('/paper');
+                                  }
+                                }}
+                                className="btn"
+                                style={{ fontSize: '10px', padding: '3px 8px' }}
+                              >
+                                {isObs ? 'Observer' : 'Risk'}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr>
+                        <td colSpan={9} style={{ background: 'var(--bg-secondary)', padding: '12px 16px' }}>
+                          {st.reserved ? (
+                            <div style={{ fontSize: '11px', color: 'var(--accent-gold)' }}>
+                              Awaiting explicit entry/exit rules &amp; walk-forward verification. No metrics or win rates are fabricated.
+                            </div>
+                          ) : (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', fontSize: '11px' }}>
+                              <div>
+                                <div style={{ color: 'var(--accent-sky)', fontWeight: 600, marginBottom: '4px' }}>ENTRY &amp; FILTER EVIDENCE</div>
+                                <ul style={{ paddingLeft: '16px', margin: 0, color: 'var(--text-main)' }}>
+                                  {(st.entryRules || []).slice(0, 3).map((r, idx) => <li key={idx}>{r}</li>)}
+                                </ul>
+                              </div>
+                              <div>
+                                <div style={{ color: 'var(--text-muted)', fontWeight: 600, marginBottom: '4px' }}>RISK &amp; EXIT CONTRACT</div>
+                                <div style={{ color: 'var(--text-main)' }}>
+                                  Stop Rule: <span className="mono">{st.stopRule || 'ATR/Structure'}</span> · Min R:R <span className="mono">{st.minRRR ?? '--'}</span>
+                                </div>
+                                <div style={{ color: 'var(--text-muted)', marginTop: '4px' }}>
+                                  {st.limitations || 'Deterministic spread & slippage simulation; historical sample does not establish forward returns.'}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
                     )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                  </React.Fragment>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
       </div>

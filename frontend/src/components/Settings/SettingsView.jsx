@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { SidCgiGraphic } from '../Shell/Icons.jsx';
 
 const SETTINGS_SECTIONS = [
   { id: 'APPEARANCE', label: 'Appearance & Chart' },
@@ -45,8 +44,10 @@ export function SettingsView({
   };
 
   useEffect(() => {
-    loadVault();
-  }, [authenticated]);
+    if (section === 'VAULT') {
+      loadVault();
+    }
+  }, [authenticated, section]);
 
   const handleSaveVaultBroker = async (e) => {
     e.preventDefault();
@@ -94,7 +95,7 @@ export function SettingsView({
   return (
     <div className="sid-stage-scroll sid-constrained-view">
       {/* Top Preferences Header Band */}
-      <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+      <section className="sid-band" style={{ background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <div className="sid-eyebrow">Workstation Configuration</div>
           <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
@@ -346,16 +347,13 @@ export function SettingsView({
           {section === 'VAULT' && (
             <div style={{ maxWidth: '720px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <SidCgiGraphic variant="vault" width={92} height={48} />
-                  <div>
-                    <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--accent-gold)' }}>
-                      Broker Credential Vault (AES-256-GCM)
-                    </h3>
-                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Encrypted server-side with domain-separated keys; secrets never leave backend
-                    </span>
-                  </div>
+                <div>
+                  <h3 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--accent-gold)' }}>
+                    Broker Credential Vault (AES-256-GCM)
+                  </h3>
+                  <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                    Encrypted server-side with domain-separated keys; secrets never leave backend
+                  </span>
                 </div>
                 <span className="badge badge-live">{vaultBrokers.length} Stored Profile(s)</span>
               </div>

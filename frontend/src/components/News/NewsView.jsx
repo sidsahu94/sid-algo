@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { AssetEmblem, NewsTopicThumb, SidCgiGraphic } from '../Shell/Icons.jsx';
+import { AssetEmblem } from '../Shell/Icons.jsx';
 
 function isSafeHttpUrl(raw) {
   if (typeof raw !== 'string') return false;
@@ -120,19 +120,16 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
 
   return (
     <div className="sid-stage-scroll sid-constrained-view">
-      {/* Financial Research Broadsheet Masthead */}
-      <section className="sid-band sid-band-petrol" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
-          <SidCgiGraphic variant="globe" width={148} height={74} />
-          <div>
-            <div className="sid-eyebrow">SID ALGO INTELLIGENCE DESK</div>
-            <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
-              Global Financial Research, Filings &amp; Macro Releases
-            </h2>
-            <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px' }}>
-              Live headlines, +15m/+30m/+60m event reaction windows, US 10-Q/10-K XBRL fundamentals &amp; House PTRs
-            </p>
-          </div>
+      {/* Time-Ordered Market Intelligence Header */}
+      <section className="sid-band" style={{ background: 'var(--bg-secondary)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="sid-eyebrow">SID ALGO INTELLIGENCE DESK</div>
+          <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
+            Market Wire, Filings &amp; Macro Timeline
+          </h2>
+          <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '3px' }}>
+            Chronological market wire with source attribution, affected instruments, US 10-Q/10-K XBRL &amp; calendar reaction windows
+          </p>
         </div>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           <input
@@ -311,9 +308,9 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', gap: '8px' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontWeight: 600, color: 'var(--accent-gold)' }}>
-                      <NewsTopicThumb ticker={leadStory.ticker || selectedSymbol} title={leadStory.title} size={32} />
-                      LEAD DISPATCH · {leadStory.ticker || selectedSymbol}
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontWeight: 600, color: 'var(--accent-sky)' }}>
+                      <AssetEmblem symbol={leadStory.ticker || selectedSymbol} size={18} />
+                      LEAD DISPATCH · {leadStory.ticker || selectedSymbol} · {leadStory.source || leadStory.provider || 'Market Wire'}
                     </span>
                     <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
                       {new Date(leadStory.timestamp).toLocaleString()}
@@ -339,7 +336,7 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                     style={{
                       width: '100%',
                       textAlign: 'left',
-                      padding: '11px 12px',
+                      padding: '9px 12px',
                       background: 'transparent',
                       border: 'none',
                       borderBottom: '1px solid var(--border-color)',
@@ -351,10 +348,12 @@ export function NewsView({ selectedSymbol = 'BTCUSDT', candles = [], lastEmaAler
                       touchAction: 'manipulation'
                     }}
                   >
-                    <NewsTopicThumb ticker={h.ticker || selectedSymbol} title={h.title} size={46} />
+                    <AssetEmblem symbol={h.ticker || selectedSymbol} size={18} />
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '3px', gap: '6px' }}>
-                        <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontWeight: 600 }}>{h.ticker}</span>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2px', gap: '6px', flexWrap: 'wrap' }}>
+                        <span className="mono" style={{ fontSize: '10px', color: 'var(--accent-sky)', fontWeight: 600 }}>
+                          {h.ticker || selectedSymbol} · {h.source || h.provider || 'Wire'}
+                        </span>
                         <span className="mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
                           {new Date(h.timestamp).toLocaleString()}
                         </span>

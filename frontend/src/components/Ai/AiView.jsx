@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import { SidCgiGraphic } from '../Shell/Icons.jsx';
 import { useKronosForecast } from '../../hooks/useKronosForecast.js';
 
 export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessages: extMsgs = null, setChatMessages: setExtMsgs = null, onOpenChart }) {
@@ -121,25 +120,25 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', padding: '16px 20px', gap: '16px', background: 'var(--bg-primary)', overflowY: 'auto' }}>
-      <div className="sid-band sid-band-petrol" style={{ border: '1px solid var(--border-strong)', borderRadius: '4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', minWidth: '240px', flex: '1 1 320px' }}>
-          <SidCgiGraphic variant="regime" width={114} height={58} />
-          <div>
-            <div className="sid-eyebrow">Quantitative Regime &amp; Setup Challenge</div>
-            <h2 className="sid-editorial-title" style={{ marginTop: '2px' }}>
-              Analytics, Adversarial Risk Officer &amp; Kronos
-            </h2>
-            <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-              <span>Focus: <strong style={{ color: 'var(--accent-cyan)' }}>{symbol}</strong></span>
-              <span>Regime: <strong style={{ color: 'var(--accent-gold)' }}>{analysis?.structure?.trend || '--'}</strong></span>
-              <span>ATR(14): <strong>{analysis?.indicators?.atr14 ?? '--'}</strong></span>
-              <span>ADX(14): <strong>{analysis?.indicators?.adx14 ?? '--'}</strong></span>
-            </div>
+      <div className="sid-band" style={{ background: 'var(--bg-secondary)', border: '1px solid var(--border-strong)', borderRadius: 'var(--radius-sm)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+        <div style={{ minWidth: '240px', flex: '1 1 320px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span className="badge badge-ai-derived" style={{ fontSize: '10px' }}>MODEL-DERIVED CONTEXT ONLY</span>
+            <span className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Non-advisory setup validation</span>
+          </div>
+          <h2 className="sid-editorial-title" style={{ marginTop: '4px' }}>
+            Analytics, Adversarial Risk Officer &amp; Kronos
+          </h2>
+          <div className="mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '3px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+            <span>Focus: <strong style={{ color: 'var(--accent-sky)' }}>{symbol}</strong></span>
+            <span>Regime: <strong style={{ color: 'var(--accent-gold)' }}>{analysis?.structure?.trend || '--'}</strong></span>
+            <span>ATR(14): <strong>{analysis?.indicators?.atr14 ?? '--'}</strong></span>
+            <span>ADX(14): <strong>{analysis?.indicators?.adx14 ?? '--'}</strong></span>
           </div>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           {onOpenChart && (
-            <button type="button" onClick={() => onOpenChart(symbol)} className="btn btn-primary">
+            <button type="button" onClick={() => onOpenChart(symbol)} className="btn">
               Inspect {symbol} Chart
             </button>
           )}
@@ -183,7 +182,7 @@ export function AiView({ selectedSymbol = 'BTCUSDT', analysis = null, chatMessag
             </div>
           </div>
 
-          <button type="button" onClick={handleChallenge} className="btn" style={{ background: 'var(--accent-gold)', color: 'var(--on-accent)', border: 'none', fontWeight: 600, minHeight: '36px' }}>
+          <button type="button" onClick={handleChallenge} className="btn btn-primary" style={{ minHeight: '36px' }}>
             Run Adversarial Stress Test
           </button>
 

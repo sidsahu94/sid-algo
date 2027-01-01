@@ -1190,17 +1190,17 @@ export function Chart({ symbol, timeframe, candles = [], overlays = {}, analysis
       {/* Top OHLCV Bar */}
       <div style={{ padding: '7px 14px', background: 'var(--bg-secondary)', borderBottom: '1px solid var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-          <h2 style={{ fontSize: '15px', fontWeight: 600 }}>{symbol}</h2>
+          <h2 style={{ fontSize: '15px', fontWeight: 600, color: 'var(--accent-sky)' }}>{symbol}</h2>
           <span className="mono" style={{ fontSize: '11px', color: 'var(--accent-cyan)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{timeframe}</span>
           {inspectedCandle && (
             <div className="mono" style={{ display: 'flex', gap: '8px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexWrap: 'wrap' }}>
               <span>O: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.open?.toFixed(precision)}</strong></span>
               <span>H: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.high?.toFixed(precision)}</strong></span>
               <span>L: <strong style={{ color: 'var(--text-main)', fontWeight: 600 }}>{inspectedCandle.low?.toFixed(precision)}</strong></span>
-              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor, fontWeight: 600 }}>{inspectedCandle.close?.toFixed(precision)}</strong></span>
+              <span>C: <strong style={{ color: inspectedCandle.close >= inspectedCandle.open ? bullColor : bearColor, fontWeight: 600 }}>{inspectedCandle.close >= inspectedCandle.open ? '▲ ' : '▼ '}{inspectedCandle.close?.toFixed(precision)}</strong></span>
               <span>Vol: <strong style={{ color: 'var(--accent-silver)', fontWeight: 600 }}>{Math.round(inspectedCandle.volume || 0).toLocaleString()}</strong></span>
-              <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '4px', background: inspectedCandle.state === 'FORMING' ? 'rgba(32,201,166,0.14)' : 'rgba(132,144,158,0.14)', color: inspectedCandle.state === 'FORMING' ? 'var(--accent-cyan)' : 'var(--text-muted)' }}>
-                {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
+              <span style={{ fontSize: '10px', padding: '1px 6px', borderRadius: '2px', background: inspectedCandle.state === 'FORMING' ? 'rgba(0, 201, 135, 0.14)' : 'rgba(135, 147, 162, 0.14)', color: inspectedCandle.state === 'FORMING' ? 'var(--accent-cyan)' : 'var(--neutral-500)' }}>
+                {inspectedCandle.state === 'FORMING' ? 'FORMING BAR' : 'CLOSED'} · {inspectedCandle.feed || analysis?.dataSource || 'feed'} · {new Date(inspectedCandle.timestamp).toISOString().slice(11, 16)}Z
               </span>
               {overlays.ema !== false && (
                 <span className="hide-on-mobile" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '10px' }}>
